@@ -415,6 +415,35 @@ podman restart gerrit
 - 容器内**没有** `java` 之外的运维工具（连 `ssh-keygen` 都没有），所有 Gerrit 管理命令都要 `podman exec gerrit java -jar /var/gerrit/bin/gerrit.war ...`；
 - 站点 `init` 时如果 JRE 镜像缺 `ssh-keygen`，先在宿主 `/data/gerrit/etc` 用宿主 `ssh-keygen` 生成 `ssh_host_rsa_key` / `ssh_host_ed25519_key`，再 `init` 就跳过生成。
 
+### 8.7 在 Web 上浏览仓库文件（gitiles 插件）
+
+Gerrit 本身只显示 change 的 diff，**整库文件树要靠 `gitiles` 插件**。3.9.11 的 war 里虽然带了 `WEB-INF/plugins/gitiles.jar`，但这套站点是用 `java -jar gerrit.war daemon` 直接跑的，bundled 插件没有落到 `/data/gerrit/plugins`（启动后 REST `/a/plugins/?all` 返回 `{}`）。手动解出来即可：
+
+```bash
+python3 - <<'PY'
+import zipfile, os
+z = zipfile.ZipFile('/data/gerrit/bin/gerrit.war')
+os.makedirs('/data/gerrit/plugins', exist_ok=True)
+for n in ['WEB-INF/plugins/gitiles.jar', 'WEB-INF/plugins/codemirror-editor.jar']:
+    with z.open(n) as f, open('/data/gerrit/plugins/' + os.path.basename(n), 'wb') as g:
+        g.write(f.read())
+PY
+podman restart gerrit     # 日志出现 "Loaded plugin gitiles, version v3.9.11"
+```
+
+装好后的入口（匿名可读，`read` 已对外开放）：
+
+| 用途 | URL |
+| --- | --- |
+| 文件树 / 目录浏览 | `http://192.168.200.12:8081/plugins/gitiles/sandbox/lab/+/master/` |
+| 单文件内容 | `http://192.168.200.12:8081/plugins/gitiles/sandbox/lab/+/master/README.md` |
+| 提交历史 | `http://192.168.200.12:8081/plugins/gitiles/sandbox/lab/+log/master` |
+| 某文件历史 / blame | 文件页右上角 `History` / `Blame` |
+
+Web 顶部 **BROWSE → Repositories** 的入口也走这套（点项目名即进文件树）。`codemirror-editor` 是同一批解出来的，给 diff 加了语法高亮，属于顺带收益。
+
+不改代码、只想看内容时还有两条更快的路：change 页的 **Files** 标签（看本次改动的完整 diff，`EXPAND ALL` 展开）；或者本地 `git show origin/master:README.md`、`git ls-tree -r origin/master`。
+
 ---
 
 ## 9. 本次实测记录（2026-11-27）
