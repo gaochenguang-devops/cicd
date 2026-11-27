@@ -37,6 +37,8 @@
 
 > 生产环境的正确配法通常是「作者只能 `-1..+1`、评审组才能 `+2`、只有 Maintainer 能 `submit`」。这里为了单人也能练全流程，把 `+2` 和 `submit` 放给了所有登录用户。
 
+> 界面只有英文（3.9 无 i18n）：浏览器整页翻译、20 个核心术语对照、以及「别装汉化包」的原因，都在[第 10 章](#10-中文使用姿势浏览器翻译--术语表)。
+
 ---
 
 ## 2. 开局三件事（5 分钟）
@@ -420,3 +422,71 @@ podman restart gerrit
 | Windows 侧全流程 | `ssh-keygen`（无口令）→ 粘贴公钥 → clone → `curl` 取钩子 → push → 打分 → 合入，全部通过 |
 | 一键重置 | 推一条 change 后执行 `/root/gerrit-lab-reset.sh`：`master` 回到 `49e5bf9`、change 列表清空、Web 200 |
 | 反向确认 | `scp` 取钩子、`auth.type=HTTP*`、`init --dev` 均确认不可用（见 8.4） |
+
+---
+
+## 10. 中文使用姿势（浏览器翻译 + 术语表）
+
+### 10.1 先说结论
+
+Gerrit 3.9.11 **没有原生中文界面**：`gerrit.config` 里没有 `locale` / `language` 之类的配置项，PolyGerrit 只维护英文一套文案，官方也不提供语言包。所以“设成中文”只能从浏览器侧解决，或者干脆记住英文术语。
+
+**不建议做的事**：找“Gerrit 汉化包”“中文语言包”去替换 `polygerrit_ui` 里的模板或注入 JS。3.x 没有这套 i18n 机制，网上流传的多数是 2.x GWT 时代的东西；注入式脚本会在升级、重启、换镜像后失效，还可能干扰 XSRF 校验与登录态。练习环境没必要引入这种不确定性。
+
+### 10.2 方案 A：浏览器整页翻译（日常最省事）
+
+**Edge**
+
+1. 打开 `http://192.168.200.12:8081`；
+2. 地址栏右侧出现翻译图标 → 点「翻译」；或页面空白处右键 → 「翻译为中文」；
+3. 想以后自动翻：设置 → 语言 → 「让我选择翻译哪些语言」里把 `192.168.200.12` 加进「始终翻译」列表。
+
+**Chrome**
+
+1. 右键页面 → 「翻译成中文」；
+2. 或设置 → 语言 → 「当网站使用其他语言时，询问是否翻译」→ 在站点设置里对该 IP 选「始终翻译」。
+
+两点实测提醒：
+
+- **翻译不会破坏登录和提交**：浏览器的页面翻译是在本地渲染层做的，请求体、CSRF token、cookie 都不变，`+2`、`Submit` 照常可用；
+- **写行内评论时建议关掉翻译**：翻译会把 diff 的行内控件文本一起替换，双击行号定位偶尔会偏；要看 diff 细节、要评论时点一下「显示原文」更稳。
+- 按钮的译名容易误导：`Submit` 可能被译成「提交」（这是**合入**，不是 `git commit`）；`Abandon` 可能译成「放弃」（是**弃用这条 change**，不是取消本地改动）。认位置比认字更可靠——`Submit` 永远在右上角 Reply 面板右侧。
+
+### 10.3 方案 B：术语表（认熟这 20 个词就够用）
+
+| 英文 | 直译 | 在 Gerrit 里的准确含义 | 对应命令 / 动作 |
+| --- | --- | --- | --- |
+| Change | 变更 | 一条评审单，由 `Change-Id` 唯一标识 | push 到 `refs/for/<branch>` 生成 |
+| Patch Set | 补丁集 | 同一条 change 的第 N 版（`Patch Set 1/2/3…`） | `git commit --amend` 后重推 |
+| Change-Id | 变更号 | 提交 footer 里的 `Ixxxx…`，跨 rebase 不变，是 change 的身份证 | `commit-msg` 钩子自动生成 |
+| Subject | 标题 | 提交信息第一行，也是 change 列表里显示的那句 | `git commit -m "..."` |
+| Code-Review | 代码评审分 | `-2` 禁止合入、`-1` 有意见、`0` 中立、`+1` 认可、`+2` 批准 | Reply 面板打分 / `gerrit review --code-review +2` |
+| Verified | 验证分 | 可选标签（本环境未启用），一般给 CI 用 | — |
+| Submit | 合入 | 把 change 合并进目标分支，状态变 `Merged` | 右上角 Submit / `gerrit review --submit` |
+| Abandon | 弃用 | 关掉这条 change，不再出现在待评审队列，可 `Restore` 恢复 | `gerrit review --abandon` |
+| Restore | 恢复 | 把 `Abandoned` 的 change 拉回 `NEW` | — |
+| Rebase | 变基 | 把 change 移到新 `master` 头上，生成新 Patch Set | `git rebase origin/master` + 重推 |
+| Cherry-pick | 摘取 | 把某条 change 的改动搬到另一个分支 | `git cherry-pick` / UI 按钮 |
+| Merge conflict | 合并冲突 | 两条 change 改同一处，合入时冲突；Gerrit 不替你解 | 本地 rebase 手工解（见第 5 章） |
+| Owner | 作者 | change 的提交人 | — |
+| Reviewer | 评审人 | 被请求评审的人（本环境自己也能评） | Reply 面板加人 |
+| CC | 抄送 | 只关注不强制评审 | — |
+| Attention Set | 待办集 | 「现在轮到谁处理」，用来互相提醒 | 头像旁的小铃铛 |
+| Relation chain | 依赖链 | 多条 change 之间的父子依赖，必须从下往上合 | 一次连推多个提交时出现 |
+| Topic | 主题 | 给多条 change 打同一个标签，便于批量查 | `git push ...%topic=xxx` |
+| Hashtag | 标签 | 更轻量的分类标记 | `%hashtag=...` |
+| Your → Changes | 我的变更 | 自己作为 Owner 的 change 列表 | 右上角菜单 |
+| Settings → SSH Keys | 公钥设置 | 加/删 SSH 公钥，push 的前提 | 见 2.3 |
+| Reply | 回复 | 一次提交评论 + 打分的面板（可存 draft 再发） | 页面右上角 |
+
+### 10.4 方案 C：命令行本来就不需要中文
+
+评审人常用的两条命令本身就是英文参数，翻译界面也帮不上：
+
+```powershell
+ssh -i C:/Users/morning/.ssh/gerrit-lab -p 29418 dev01@192.168.200.12 gerrit review 12,1 --code-review +2 --submit
+ssh -i C:/Users/morning/.ssh/gerrit-lab -p 29418 dev01@192.168.200.12 gerrit query --format=JSON project:sandbox/lab status:open
+```
+
+报错信息也建议**保持英文原样**去搜/去问：Gerrit 的错误串（`no common ancestry`、`missing Change-Id`、`submit not permitted`）是社区文档和 issue 里唯一能搜到的形态，翻成中文反而查不到（第 7 章的表就是按英文原串列的）。
+
