@@ -1,43 +1,41 @@
 # Gerrit 实操练习手册（sandbox/lab）
 
 > 这套环境是**给你随便练的沙箱**：项目 `sandbox/lab` 里的东西改坏了、推乱了、乱投 -2 都不影响其它系统，实在弄脏了还有一条命令重置回初始状态（见 8.5）。
->
+> 
 > 全部命令都在本机 Windows PowerShell 里敲（Git for Windows 自带 `git` / `ssh` / `curl.exe`），服务器侧的操作另标注。**照第 3~5 章顺序走，大约 20 分钟能把「推送评审 → 打分合入 → 冲突处理」完整练一遍。**
 
 ---
 
 ## 1. 开箱信息
 
-| 项 | 值 |
-| --- | --- |
-| Web 界面 | `http://192.168.200.12:8081` |
-| SSH（git push / gerrit 命令） | `ssh://dev01@192.168.200.12:29418`，端口 `29418` |
-| 匿名只读 clone（不登录，只能拉不能推） | `http://192.168.200.12:8081/sandbox/lab` |
-| 练习项目 | `sandbox/lab`（Gerrit 项目名，clone 路径 `/sandbox/lab`） |
-| 认证方式 | LDAP 表单登录，**第一次登录自动建号**（账号来自 `ou=people,dc=corp,dc=local`） |
-| 服务形态 | podman 容器 `gerrit`（`--restart=always`），站点目录 `/data/gerrit` |
+| 项                         | 值                                                          |
+| ------------------------- | ---------------------------------------------------------- |
+| Web 界面                    | `http://192.168.200.12:8081`                               |
+| SSH（git push / gerrit 命令） | `ssh://dev01@192.168.200.12:29418`，端口 `29418`              |
+| 匿名只读 clone（不登录，只能拉不能推）    | `http://192.168.200.12:8081/sandbox/lab`                   |
+| 练习项目                      | `sandbox/lab`（Gerrit 项目名，clone 路径 `/sandbox/lab`）          |
+| 认证方式                      | LDAP 表单登录，**第一次登录自动建号**（账号来自 `ou=people,dc=corp,dc=local`） |
+| 服务形态                      | podman 容器 `gerrit`（`--restart=always`），站点目录 `/data/gerrit` |
 
 练习账号（口令都是 LDAP 用户初始口令，真实值在根目录 `.env` 的 `LDAP_USER_INIT_PASS`，文档里统一写 `${LDAP_USER_INIT_PASS}`）：
 
-| 账号 | 姓名 | 在这套练习里的角色 |
-| --- | --- | --- |
-| `dev01` | 陈开发 | 作者：改代码、push 评审 |
+| 账号       | 姓名  | 在这套练习里的角色               |
+| -------- | --- | ----------------------- |
+| `dev01`  | 陈开发 | 作者：改代码、push 评审          |
 | `lead01` | 李平台 | 评审人：打分 `+2`、点 Submit 合入 |
-| `qa01` | 钱测试 | 旁观者：验证「没打分的人看得到但改不了」 |
+| `qa01`   | 钱测试 | 旁观者：验证「没打分的人看得到但改不了」    |
 
 项目 ACL（已预置，`Registered Users` 都能用，不需要管理员）：
 
-| 权限 | 授予 | 效果 |
-| --- | --- | --- |
-| `read` | Anonymous Users | 不登录也能 clone / 看代码 |
-| `push` / `pushMerge`（`refs/for/*`） | Registered Users | 任何登录用户都能推评审 |
-| `label-Code-Review` `-2..+2` | Registered Users | 任何登录用户都能打 -2 ~ +2 |
-| `submit` | Registered Users | 任何登录用户都能合入（练习环境故意放开，生产不会这么配） |
-| `requireChangeId` | 项目级 | 提交必须带 `Change-Id`（缺了推不上去） |
+| 权限                                 | 授予               | 效果                           |
+| ---------------------------------- | ---------------- | ---------------------------- |
+| `read`                             | Anonymous Users  | 不登录也能 clone / 看代码            |
+| `push` / `pushMerge`（`refs/for/*`） | Registered Users | 任何登录用户都能推评审                  |
+| `label-Code-Review` `-2..+2`       | Registered Users | 任何登录用户都能打 -2 ~ +2            |
+| `submit`                           | Registered Users | 任何登录用户都能合入（练习环境故意放开，生产不会这么配） |
+| `requireChangeId`                  | 项目级              | 提交必须带 `Change-Id`（缺了推不上去）    |
 
 > 生产环境的正确配法通常是「作者只能 `-1..+1`、评审组才能 `+2`、只有 Maintainer 能 `submit`」。这里为了单人也能练全流程，把 `+2` 和 `submit` 放给了所有登录用户。
-
-> 界面只有英文（3.9 无 i18n）：浏览器整页翻译、20 个核心术语对照、以及「别装汉化包」的原因，都在[第 10 章](#10-中文使用姿势浏览器翻译--术语表)。
 
 ---
 
@@ -97,7 +95,7 @@ cd lab
 
 # 钩子负责自动生成 Change-Id，没有它 push 一定失败
 curl.exe -s -o .git/hooks/commit-msg http://192.168.200.12:8081/tools/hooks/commit-msg
-
+如果是linux  chmod +x  .git/hooks/commit-msg 
 git config user.name  dev01
 git config user.email dev01@corp.local
 ```
@@ -159,6 +157,13 @@ git push origin HEAD:refs/for/master
    - 写一句评论，点 **Send**；
 4. 分数到位、且没有 `-2` 时，右上角出现 **Submit** 按钮，点它 → change 变 `Merged`，代码进 `master`；
 5. 回作者窗口：`git pull` 能看到自己那行已经在本地了。
+
+> **找不到 Submit 按钮？** 3.9 的 Submit 就在右上角、`EDIT` 左边，是灰色大写文字（不是蓝色按钮），别往 diff 区里找。两种常见变形：
+>
+> - 按钮写成 **`SUBMIT INCLUDING PARENTS`**：说明这条 change 在一条**关系链**上（右侧 `Relation chain` 里它下面还有父提交）。点它会连同父提交一起合；只想合这一条的话，先合链最底下的那条（它的按钮是纯 `SUBMIT`），再回来合它。
+> - 按钮**灰掉点不动**：左边 `Submit Requirements` 有未满足项（多半是缺 `Code-Review +2`），或有人打了 `-2`（`MaxWithBlock` 语义下 -2 一律禁合）。
+>
+> 命令行对应：父链要先合完，再 `gerrit review <change>,<patchset> --submit`。
 
 > 练习「打回」：在同一个 change 上选 `-2` + 说明原因，此时 Submit 会被禁用（`MaxWithBlock` 语义：有 -2 一律不许合）；作者 amend 修好后，你改成 `+2` 才能合。这是 Gerrit 和 GitHub PR 最大的行为差异之一。
 
@@ -288,42 +293,42 @@ git log --oneline -3            # 两条 change 的提交都在
 
 ### 5.6 冲突的三种收场方式（知道就行）
 
-| 情况 | 做法 |
-| --- | --- |
-| 我的改动不该要了 | `git rebase --abort`，然后 Web 上 **Abandon** 这条 change |
-| 对方改动该覆盖我的 | 解冲突时保留对方内容，`git add` + `rebase --continue` + 重推（本质是「我的补丁集改成空操作」） |
-| 想重来一次 | `git rebase --abort` → 基于新 `master` 重新 `git checkout -b` 改一遍（Change-Id 会变，等于新 change） |
+| 情况        | 做法                                                                                    |
+| --------- | ------------------------------------------------------------------------------------- |
+| 我的改动不该要了  | `git rebase --abort`，然后 Web 上 **Abandon** 这条 change                                   |
+| 对方改动该覆盖我的 | 解冲突时保留对方内容，`git add` + `rebase --continue` + 重推（本质是「我的补丁集改成空操作」）                      |
+| 想重来一次     | `git rebase --abort` → 基于新 `master` 重新 `git checkout -b` 改一遍（Change-Id 会变，等于新 change） |
 
 ---
 
 ## 6. 练完可以再试试这些（可选）
 
-| 练习 | 做法 | 观察点 |
-| --- | --- | --- |
-| 缺 Change-Id | `git commit --no-verify` 或删掉 footer 里的 `Change-Id` 再 push | 报 `missing Change-Id` / `no new changes`，钩子必须装 |
-| 忘记装钩子 | 同上 | 同上，`git commit --amend` 后重推即可补上 |
-| 一次推多条 | 基于 `master` 连做 3 个提交，`git push origin HEAD:refs/for/master` | Gerrit 生成 3 条 change，且互相是「依赖链」（后一条的 Relation chain 指向前一条） |
-| 同一 change 追加补丁 | `git commit --amend` 后重推 | change 号不变、`Patch Set 2`，旧分数失效 |
-| 弃用 change | Web 上 **Abandon**，或 `ssh ... gerrit review 21,1 --abandon` | 状态变 `Abandoned`，不再占评审队列 |
-| 只看不推 | 用 `qa01` 登录，clone 后直接 `git push` | 因为 ACL 放开了，这里也会成功（生产会拒绝，注意差别） |
+| 练习             | 做法                                                          | 观察点                                                       |
+| -------------- | ----------------------------------------------------------- | --------------------------------------------------------- |
+| 缺 Change-Id    | `git commit --no-verify` 或删掉 footer 里的 `Change-Id` 再 push   | 报 `missing Change-Id` / `no new changes`，钩子必须装            |
+| 忘记装钩子          | 同上                                                          | 同上，`git commit --amend` 后重推即可补上                           |
+| 一次推多条          | 基于 `master` 连做 3 个提交，`git push origin HEAD:refs/for/master` | Gerrit 生成 3 条 change，且互相是「依赖链」（后一条的 Relation chain 指向前一条） |
+| 同一 change 追加补丁 | `git commit --amend` 后重推                                    | change 号不变、`Patch Set 2`，旧分数失效                            |
+| 弃用 change      | Web 上 **Abandon**，或 `ssh ... gerrit review 21,1 --abandon`  | 状态变 `Abandoned`，不再占评审队列                                   |
+| 只看不推           | 用 `qa01` 登录，clone 后直接 `git push`                            | 因为 ACL 放开了，这里也会成功（生产会拒绝，注意差别）                             |
 
 ---
 
 ## 7. 排障速查表
 
-| 现象 | 原因 | 处理 |
-| --- | --- | --- |
-| `Permission denied (publickey)`，且 `ssh -vvv` 卡在 `sign_and_send_pubkey` | key 带口令，ssh 在等输入（本工具/脚本环境没有 TTY 就表现为卡死） | 重新生成不带口令的 key：`ssh-keygen -t ed25519`，两处提示都直接回车；或 `ssh-keygen -p -f <key>` 清空口令 |
-| `scp: Connection closed` | Gerrit 3.9 的 scp 通道不可用 | 用 `curl.exe -o .git/hooks/commit-msg http://192.168.200.12:8081/tools/hooks/commit-msg` |
-| `missing Change-Id in commit message footer` | 钩子没装 / 提交早于钩子 | 装钩子后 `git commit --amend --no-edit`，再推 |
-| `no new changes` | 推的提交远端已经有了（常见于「先推过一次、后来又没改动」） | 确认 `git log` 里有新提交；需要更新就 `--amend` 后重推 |
-| `no common ancestry` | 推的是**重写过的初始提交**（比如 clone 下来直接 `git commit --amend` 改第一个提交） | 别改历史根提交；基于 `origin/master` 做**新提交** |
-| `Applying label "Code-Review": 2 is restricted` | 项目 ACL 没生效（本次踩过：`refs/meta/config` 里缺 `groups` 文件，导致组名解析不到，ACL 被静默丢弃） | 见 8.3；把 `groups` 文件补进 `refs/meta/config` 后重启 |
-| `submit not permitted` | 同上，`submit` 规则没生效 | 同上 |
-| `"21" no such change` / `not a valid patch set` | change 号或补丁集号写错 | 以 Web 页面 `/c/.../+/NN` 和 `Patch Set N` 为准 |
-| Web 登录报 `No such user` | 账号不在 LDAP（这套环境只有 `dev01~dev05`、`lead01`、`ops01/02`、`qa01/02`） | 用第 1 章表里的账号 |
-| change 列表里还看得到某条 change，点进去却 `Not found` / 404 | 项目 `refs` 已删、changes 索引未清（重置后常见） | `podman stop gerrit` → `rm -rf /data/gerrit/index/changes_*` → `podman start gerrit`（8.5 的重置脚本已包含这一步） |
-| 端口 8081 打不开 | 容器没起 / 被别的服务占了 | 服务器上 `podman ps --filter name=gerrit`、`podman logs --tail 50 gerrit` |
+| 现象                                                                     | 原因                                                                    | 处理                                                                                                    |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `Permission denied (publickey)`，且 `ssh -vvv` 卡在 `sign_and_send_pubkey` | key 带口令，ssh 在等输入（本工具/脚本环境没有 TTY 就表现为卡死）                               | 重新生成不带口令的 key：`ssh-keygen -t ed25519`，两处提示都直接回车；或 `ssh-keygen -p -f <key>` 清空口令                       |
+| `scp: Connection closed`                                               | Gerrit 3.9 的 scp 通道不可用                                                | 用 `curl.exe -o .git/hooks/commit-msg http://192.168.200.12:8081/tools/hooks/commit-msg`               |
+| `missing Change-Id in commit message footer`                           | 钩子没装 / 提交早于钩子                                                         | 装钩子后 `git commit --amend --no-edit`，再推                                                                |
+| `no new changes`                                                       | 推的提交远端已经有了（常见于「先推过一次、后来又没改动」）                                         | 确认 `git log` 里有新提交；需要更新就 `--amend` 后重推                                                                |
+| `no common ancestry`                                                   | 推的是**重写过的初始提交**（比如 clone 下来直接 `git commit --amend` 改第一个提交）            | 别改历史根提交；基于 `origin/master` 做**新提交**                                                                   |
+| `Applying label "Code-Review": 2 is restricted`                        | 项目 ACL 没生效（本次踩过：`refs/meta/config` 里缺 `groups` 文件，导致组名解析不到，ACL 被静默丢弃） | 见 8.3；把 `groups` 文件补进 `refs/meta/config` 后重启                                                          |
+| `submit not permitted`                                                 | 同上，`submit` 规则没生效                                                     | 同上                                                                                                    |
+| `"21" no such change` / `not a valid patch set`                        | change 号或补丁集号写错                                                       | 以 Web 页面 `/c/.../+/NN` 和 `Patch Set N` 为准                                                             |
+| Web 登录报 `No such user`                                                 | 账号不在 LDAP（这套环境只有 `dev01~dev05`、`lead01`、`ops01/02`、`qa01/02`）         | 用第 1 章表里的账号                                                                                           |
+| change 列表里还看得到某条 change，点进去却 `Not found` / 404                         | 项目 `refs` 已删、changes 索引未清（重置后常见）                                      | `podman stop gerrit` → `rm -rf /data/gerrit/index/changes_*` → `podman start gerrit`（8.5 的重置脚本已包含这一步） |
+| 端口 8081 打不开                                                            | 容器没起 / 被别的服务占了                                                        | 服务器上 `podman ps --filter name=gerrit`、`podman logs --tail 50 gerrit`                                  |
 
 ---
 
@@ -353,14 +358,14 @@ podman run -d --name gerrit --restart=always --network gerrit-net \
 
 ### 8.2 站点目录
 
-| 路径 | 内容 |
-| --- | --- |
-| `/data/gerrit/etc/gerrit.config` | 主配置（`auth.type=LDAP`、`ldap.*`、`canonicalWebUrl`、`sshd.listenAddress`） |
-| `/data/gerrit/etc/secure.config` | `ldap.password`（LDAP 管理员口令，**不入库、不进文档**） |
-| `/data/gerrit/bin/gerrit.war` | 3.9.11 的 war 包（84MB）；`/root/gerrit-keep/gerrit.war` 是备份 |
-| `/data/gerrit/git/sandbox/lab.git` | 练习项目；ACL 在它的 `refs/meta/config`（`project.config` + `groups`） |
-| `/data/gerrit/logs/` | `error_log` / `sshd_log` / `httpd_log`，SSH 登录记录在 `sshd_log` |
-| `/data/gerrit/seed/lab.bundle` | 干净基线（`master` 初始提交 + `refs/meta/config`），重置用 |
+| 路径                                 | 内容                                                                    |
+| ---------------------------------- | --------------------------------------------------------------------- |
+| `/data/gerrit/etc/gerrit.config`   | 主配置（`auth.type=LDAP`、`ldap.*`、`canonicalWebUrl`、`sshd.listenAddress`） |
+| `/data/gerrit/etc/secure.config`   | `ldap.password`（LDAP 管理员口令，**不入库、不进文档**）                              |
+| `/data/gerrit/bin/gerrit.war`      | 3.9.11 的 war 包（84MB）；`/root/gerrit-keep/gerrit.war` 是备份               |
+| `/data/gerrit/git/sandbox/lab.git` | 练习项目；ACL 在它的 `refs/meta/config`（`project.config` + `groups`）          |
+| `/data/gerrit/logs/`               | `error_log` / `sshd_log` / `httpd_log`，SSH 登录记录在 `sshd_log`           |
+| `/data/gerrit/seed/lab.bundle`     | 干净基线（`master` 初始提交 + `refs/meta/config`），重置用                          |
 
 ### 8.3 坑：项目 ACL 必须有 `groups` 文件
 
@@ -412,81 +417,13 @@ podman restart gerrit
 
 ## 9. 本次实测记录（2026-11-27）
 
-| 场景 | 结果 |
-| --- | --- |
-| LDAP 首次登录自动建号 | `dev01`→account 1000000、`lead01`→1000001、`qa01` 正常 |
-| dev01 push `refs/for/master` | `remote: SUCCESS`，生成 change，`master` 不变 |
-| lead01 `+2` + Submit | change 变 `Merged`，`master` 前进；`git pull` 能看到改动 |
-| 同基线两条 change 改同一行 | 都推成功；先合一条后，另一条 `git rebase origin/master` 必冲突（`both modified`） |
-| 冲突解决后重推 | 同一 `Change-Id` → `Patch Set 2`，重新 `+2` 后合入，`shared_value` 为最终值 |
-| Windows 侧全流程 | `ssh-keygen`（无口令）→ 粘贴公钥 → clone → `curl` 取钩子 → push → 打分 → 合入，全部通过 |
-| 一键重置 | 推一条 change 后执行 `/root/gerrit-lab-reset.sh`：`master` 回到 `49e5bf9`、change 列表清空、Web 200 |
-| 反向确认 | `scp` 取钩子、`auth.type=HTTP*`、`init --dev` 均确认不可用（见 8.4） |
-
----
-
-## 10. 中文使用姿势（浏览器翻译 + 术语表）
-
-### 10.1 先说结论
-
-Gerrit 3.9.11 **没有原生中文界面**：`gerrit.config` 里没有 `locale` / `language` 之类的配置项，PolyGerrit 只维护英文一套文案，官方也不提供语言包。所以“设成中文”只能从浏览器侧解决，或者干脆记住英文术语。
-
-**不建议做的事**：找“Gerrit 汉化包”“中文语言包”去替换 `polygerrit_ui` 里的模板或注入 JS。3.x 没有这套 i18n 机制，网上流传的多数是 2.x GWT 时代的东西；注入式脚本会在升级、重启、换镜像后失效，还可能干扰 XSRF 校验与登录态。练习环境没必要引入这种不确定性。
-
-### 10.2 方案 A：浏览器整页翻译（日常最省事）
-
-**Edge**
-
-1. 打开 `http://192.168.200.12:8081`；
-2. 地址栏右侧出现翻译图标 → 点「翻译」；或页面空白处右键 → 「翻译为中文」；
-3. 想以后自动翻：设置 → 语言 → 「让我选择翻译哪些语言」里把 `192.168.200.12` 加进「始终翻译」列表。
-
-**Chrome**
-
-1. 右键页面 → 「翻译成中文」；
-2. 或设置 → 语言 → 「当网站使用其他语言时，询问是否翻译」→ 在站点设置里对该 IP 选「始终翻译」。
-
-两点实测提醒：
-
-- **翻译不会破坏登录和提交**：浏览器的页面翻译是在本地渲染层做的，请求体、CSRF token、cookie 都不变，`+2`、`Submit` 照常可用；
-- **写行内评论时建议关掉翻译**：翻译会把 diff 的行内控件文本一起替换，双击行号定位偶尔会偏；要看 diff 细节、要评论时点一下「显示原文」更稳。
-- 按钮的译名容易误导：`Submit` 可能被译成「提交」（这是**合入**，不是 `git commit`）；`Abandon` 可能译成「放弃」（是**弃用这条 change**，不是取消本地改动）。认位置比认字更可靠——`Submit` 永远在右上角 Reply 面板右侧。
-
-### 10.3 方案 B：术语表（认熟这 20 个词就够用）
-
-| 英文 | 直译 | 在 Gerrit 里的准确含义 | 对应命令 / 动作 |
-| --- | --- | --- | --- |
-| Change | 变更 | 一条评审单，由 `Change-Id` 唯一标识 | push 到 `refs/for/<branch>` 生成 |
-| Patch Set | 补丁集 | 同一条 change 的第 N 版（`Patch Set 1/2/3…`） | `git commit --amend` 后重推 |
-| Change-Id | 变更号 | 提交 footer 里的 `Ixxxx…`，跨 rebase 不变，是 change 的身份证 | `commit-msg` 钩子自动生成 |
-| Subject | 标题 | 提交信息第一行，也是 change 列表里显示的那句 | `git commit -m "..."` |
-| Code-Review | 代码评审分 | `-2` 禁止合入、`-1` 有意见、`0` 中立、`+1` 认可、`+2` 批准 | Reply 面板打分 / `gerrit review --code-review +2` |
-| Verified | 验证分 | 可选标签（本环境未启用），一般给 CI 用 | — |
-| Submit | 合入 | 把 change 合并进目标分支，状态变 `Merged` | 右上角 Submit / `gerrit review --submit` |
-| Abandon | 弃用 | 关掉这条 change，不再出现在待评审队列，可 `Restore` 恢复 | `gerrit review --abandon` |
-| Restore | 恢复 | 把 `Abandoned` 的 change 拉回 `NEW` | — |
-| Rebase | 变基 | 把 change 移到新 `master` 头上，生成新 Patch Set | `git rebase origin/master` + 重推 |
-| Cherry-pick | 摘取 | 把某条 change 的改动搬到另一个分支 | `git cherry-pick` / UI 按钮 |
-| Merge conflict | 合并冲突 | 两条 change 改同一处，合入时冲突；Gerrit 不替你解 | 本地 rebase 手工解（见第 5 章） |
-| Owner | 作者 | change 的提交人 | — |
-| Reviewer | 评审人 | 被请求评审的人（本环境自己也能评） | Reply 面板加人 |
-| CC | 抄送 | 只关注不强制评审 | — |
-| Attention Set | 待办集 | 「现在轮到谁处理」，用来互相提醒 | 头像旁的小铃铛 |
-| Relation chain | 依赖链 | 多条 change 之间的父子依赖，必须从下往上合 | 一次连推多个提交时出现 |
-| Topic | 主题 | 给多条 change 打同一个标签，便于批量查 | `git push ...%topic=xxx` |
-| Hashtag | 标签 | 更轻量的分类标记 | `%hashtag=...` |
-| Your → Changes | 我的变更 | 自己作为 Owner 的 change 列表 | 右上角菜单 |
-| Settings → SSH Keys | 公钥设置 | 加/删 SSH 公钥，push 的前提 | 见 2.3 |
-| Reply | 回复 | 一次提交评论 + 打分的面板（可存 draft 再发） | 页面右上角 |
-
-### 10.4 方案 C：命令行本来就不需要中文
-
-评审人常用的两条命令本身就是英文参数，翻译界面也帮不上：
-
-```powershell
-ssh -i C:/Users/morning/.ssh/gerrit-lab -p 29418 dev01@192.168.200.12 gerrit review 12,1 --code-review +2 --submit
-ssh -i C:/Users/morning/.ssh/gerrit-lab -p 29418 dev01@192.168.200.12 gerrit query --format=JSON project:sandbox/lab status:open
-```
-
-报错信息也建议**保持英文原样**去搜/去问：Gerrit 的错误串（`no common ancestry`、`missing Change-Id`、`submit not permitted`）是社区文档和 issue 里唯一能搜到的形态，翻成中文反而查不到（第 7 章的表就是按英文原串列的）。
-
+| 场景                           | 结果                                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------------------ |
+| LDAP 首次登录自动建号                | `dev01`→account 1000000、`lead01`→1000001、`qa01` 正常                                   |
+| dev01 push `refs/for/master` | `remote: SUCCESS`，生成 change，`master` 不变                                              |
+| lead01 `+2` + Submit         | change 变 `Merged`，`master` 前进；`git pull` 能看到改动                                       |
+| 同基线两条 change 改同一行            | 都推成功；先合一条后，另一条 `git rebase origin/master` 必冲突（`both modified`）                       |
+| 冲突解决后重推                      | 同一 `Change-Id` → `Patch Set 2`，重新 `+2` 后合入，`shared_value` 为最终值                       |
+| Windows 侧全流程                 | `ssh-keygen`（无口令）→ 粘贴公钥 → clone → `curl` 取钩子 → push → 打分 → 合入，全部通过                   |
+| 一键重置                         | 推一条 change 后执行 `/root/gerrit-lab-reset.sh`：`master` 回到 `49e5bf9`、change 列表清空、Web 200 |
+| 反向确认                         | `scp` 取钩子、`auth.type=HTTP*`、`init --dev` 均确认不可用（见 8.4）                               |
