@@ -161,7 +161,7 @@ git push origin HEAD:refs/for/master
 > **找不到 Submit 按钮？** 3.9 的 Submit 就在右上角、`EDIT` 左边，是灰色大写文字（不是蓝色按钮），别往 diff 区里找。两种常见变形：
 >
 > - 按钮写成 **`SUBMIT INCLUDING PARENTS`**：说明这条 change 在一条**关系链**上（右侧 `Relation chain` 里它下面还有父提交）。点它会连同父提交一起合；只想合这一条的话，先合链最底下的那条（它的按钮是纯 `SUBMIT`），再回来合它。
-> - 按钮**灰掉点不动**：左边 `Submit Requirements` 有未满足项（多半是缺 `Code-Review +2`），或有人打了 `-2`（`MaxWithBlock` 语义下 -2 一律禁合）。
+> - 按钮**灰掉点不动**：① `Submit Requirements` 有未满足项（多半是缺 `Code-Review +2`）；② 有人打了 `-2`（`MaxWithBlock` 语义下 -2 一律禁合，作者改好也得评审人把 -2 改成 `+2`）；③ 鼠标悬停提示 **`You don't have permission to submit change N`**，说明**项目 ACL 没生效**（多数是 `refs/meta/config` 里 `project.config`/`groups` 丢了，见 8.5 的重置坑）。
 >
 > 命令行对应：父链要先合完，再 `gerrit review <change>,<patchset> --submit`。
 
@@ -403,7 +403,9 @@ podman restart gerrit
 /root/gerrit-lab-reset.sh
 ```
 
-它做的事：停容器 → 删掉 `lab.git` → 从 `/data/gerrit/seed/lab.bundle` 重新克隆（只留 `Initial commit`）→ 清空 changes 索引（避免残留「幽灵 change」）→ 起容器、等 `ready` → 回显 Web 200 与当前 HEAD。所有 change 记录、合入历史、乱推的提交一起消失，**其它项目不受影响**。
+它做的事：停容器 → 删掉 `lab.git` → 从 `/data/gerrit/seed/lab.bundle` **用 `git init --bare` + `git fetch refs/*:refs/*`** 恢复（`master` 只留 `Initial commit`，同时把 `refs/meta/config` 的项目 ACL 一起带回来）→ 清空 changes 索引（避免残留「幽灵 change」）→ 起容器、等 `ready` → 回显 Web 200、`meta/config` 是否存在、当前 HEAD。所有 change 记录、合入历史、乱推的提交一起消失，**其它项目不受影响**。
+
+> **这里有一个必踩的坑**：早期版本用 `git clone --bare <bundle>` 恢复，而 `clone` **只搬 `refs/heads/*` 和 tag**，不会搬 `refs/meta/config`。结果就是项目还在、代码还能 clone，但 ACL 悄悄退回继承的 All-Projects（`submit` 只剩 Administrators/Project Owners），于是评审人看到 `Ready to submit` + `+2` 全绿，右上角按钮却灰着，悬停提示 **`You don't have permission to submit change N`**。修法：`git --git-dir=<proj>.git fetch <bundle> 'refs/meta/config:refs/meta/config'` 后重启；脚本已改成 `init --bare` + `fetch 'refs/*:refs/*'`，并用临时裸库验证过 `refs/meta/config` 与 `groups` 都在。
 
 想只清某一条 change：Web 上点 **Abandon**（已合入的不能删，只能 `revert`）。
 
