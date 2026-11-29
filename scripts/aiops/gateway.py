@@ -55,6 +55,9 @@ DERIVED_ALERTS = {x.strip() for x in os.environ.get(
 ).split(",") if x.strip()}
 ROOT_WINDOW_SEC = int(os.environ.get("AIOPS_ROOT_WINDOW_SEC", "600"))
 ROOT_STATE = {"until": 0.0, "name": ""}
+# 收到噪声告警时是否也推送（默认不推，这就是降噪）；模型故障时是否原样转发（默认开）
+NOTIFY_NOISE = os.environ.get("AIOPS_NOTIFY_NOISE", "0") in ("1", "true", "True")
+NOTIFY_FALLBACK = os.environ.get("AIOPS_NOTIFY_FALLBACK", "1") not in ("0", "false", "False")
 
 REDACT_PATTERNS = [
     (re.compile(r"(?i)(password|passwd|pwd|token|secret|api[-_]?key|authorization)([\"']?\s*[=:]\s*[\"']?)([^\s\"',}]{3,})"), r"\1\2***"),
@@ -202,24 +205,27 @@ def save_record(kind: str, record: dict):
         del RECENT[:-MAX_RECENT]
 
 
-def notify_verdict(payload: dict, verdict: dict):
+def notify_verdict(payload: dict, verdict: dict, model: str = "", ms: int = 0):
     """把研判结论按 Alertmanager 载荷格式回推到 bridge（钉钉/企业微信共用同一渲染）。
 
-    只推 noise=false 的条目；bridge 返回 500 时不重试，避免刷屏。
+    默认只推 noise=false；AIOPS_NOTIFY_NOISE=1 时噪声条也推（标注为噪声）。
     """
     if not NOTIFY_URL:
         return
     first = (payload.get("alerts") or [{}])[0]
     labels = dict(first.get("labels") or {})
     name = labels.get("alertname", "未知告警")
+    noise = verdict.get("noise")
     causes = "；".join([str(c) for c in (verdict.get("likely_causes") or [])[:3]]) or "-"
     checks = "\n".join(f"{i + 1}. {c}" for i, c in enumerate((verdict.get("next_checks") or [])[:4])) or "-"
+    head = f"**AI 研判**（模型 `{model or MODEL}`，{ms} ms，判定：{'噪声' if noise else '真实告警'}）"
     desc = (
+        f"{head}\n\n"
         f"**现象**：{verdict.get('summary', '-')}\n\n"
         f"**影响**：{verdict.get('impact', '-')}\n\n"
         f"**可能原因**：{causes}\n\n"
         f"**下一步检查**：\n{checks}\n\n"
-        f"**紧急度**：{verdict.get('urgency', '-')}　**噪声**：否"
+        f"**紧急度**：{verdict.get('urgency', '-')}"
     )
     body = {
         "receiver": "aiops",
@@ -243,6 +249,28 @@ def notify_verdict(payload: dict, verdict: dict):
         LOG.info("notify ok: %s", resp)
     except Exception as e:
         LOG.warning("notify failed: %s", e)
+
+
+def forward_raw(payload: dict, reason: str = "llm-failed"):
+    """兜底：模型超时/解析失败/队列满时，把 Alertmanager 原始载荷直接转给 bridge。
+
+    保证「先模型后钉钉」这条链路里，模型出问题也不会丢告警。
+    """
+    if not NOTIFY_URL or not NOTIFY_FALLBACK:
+        return
+    try:
+        p = dict(payload)
+        p["alerts"] = payload.get("alerts", [])[:8]
+        for a in p["alerts"]:
+            anns = dict(a.get("annotations") or {})
+            anns["ai_note"] = f"AI 研判未完成（{reason}），已原样转发"
+            a["annotations"] = anns
+        req = urllib.request.Request(NOTIFY_URL, data=json.dumps(p, ensure_ascii=False).encode(),
+                                     headers={"Content-Type": "application/json"})
+        resp = urllib.request.urlopen(req, timeout=10).read().decode()[:200]
+        LOG.info("fallback forward ok (%s): %s", reason, resp)
+    except Exception as e:
+        LOG.warning("fallback forward failed: %s", e)
 
 
 def build_alert_user(alert_payload: dict) -> str:
@@ -317,8 +345,10 @@ def triage_alert(job: dict):
                 ROOT_STATE["until"] = time.time() + ROOT_WINDOW_SEC
                 ROOT_STATE["name"] = root
             LOG.info("root window opened: %s for %ss", root, ROOT_WINDOW_SEC)
-        if verdict.get("noise") is False:
-            notify_verdict(payload, verdict)
+        if verdict.get("noise") is False or NOTIFY_NOISE:
+            notify_verdict(payload, verdict, model=res.get("model", MODEL), ms=res["total_ms"])
+        elif verdict.get("parse_error"):
+            forward_raw(payload, "parse-error")
         return rec
     except Exception as e:
         bump("failed")
@@ -326,6 +356,7 @@ def triage_alert(job: dict):
         rec = {"id": job["id"], "kind": "alert", "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                "error": str(e)[:200], "groupKey": payload.get("groupKey")}
         save_record("alert", rec)
+        forward_raw(payload, "llm-error")
         return rec
 
 

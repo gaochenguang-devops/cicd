@@ -18,26 +18,19 @@ data:
       smtp_require_tls: true
 
     route:
-      receiver: dingtalk-ops
+      # 主线：所有告警先给 AI 网关研判，再由网关回推钉钉（模型故障时网关自动原样转发兜底）
+      receiver: aiops
       group_by: ['alertname', 'namespace', 'instance']
       group_wait: 30s
       group_interval: 2m
       repeat_interval: 4h
       routes:
-        # critical 立刻独立的通知节奏，避免被 warning 的 4h 复报淹没
-        - matchers: ['severity="critical"']
-          receiver: dingtalk-ops
-          group_wait: 10s
-          repeat_interval: 30m
-          # continue: true -> 继续匹配下面的 AI 研判路由，钉钉与 AI 互不替代
-          continue: true
-        # critical 同步抄送 AI 研判网关（宿主 systemd，异步返回 202，不影响通知时效）
+        # critical 独立节奏：10s 就送 AI，30 分钟复报
         - matchers: ['severity="critical"']
           receiver: aiops
           group_wait: 10s
-          group_interval: 5m
-          repeat_interval: 2h
-        # 需要静默期/上班时间的告警可以在这里加 time_intervals，当前不做
+          repeat_interval: 30m
+      # 需要静默期/上班时间的告警可以在这里加 time_intervals，当前不做
 
     inhibit_rules:
       # 探测器自身挂了（根因）：它负责的全部探针结果都是假的，13 条派生告警统一压掉，
@@ -66,13 +59,15 @@ data:
         equal: ['namespace', 'pod']
 
     receivers:
+      # 现已不参与路由：保留作「网关整体挂掉」时的一键回切目标
+      #   把 route.receiver 改回 dingtalk-ops 即可恢复直连通知
       - name: dingtalk-ops
         webhook_configs:
           - url: 'http://dingtalk-bridge.monitoring.svc.cluster.local:8080/webhook'
             send_resolved: true
             max_alerts: 10
 
-      # AI 研判网关：只收 critical，异步入队，返回 202 立即释放
+      # 主线 receiver：告警先进 AI 网关（异步入队 202），研判结论由网关回推 dingtalk-bridge
       - name: aiops
         webhook_configs:
           - url: 'http://192.168.200.12:8095/alert?token=${AIOPS_TOKEN}'

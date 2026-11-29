@@ -133,28 +133,30 @@ python scripts\tools\ssh_exec.py "curl -sS http://127.0.0.1:8095/healthz"
 
 鉴权一律 query 传 `AIOPS_TOKEN`；模型不可达或解析失败返回 503/`parse_error`，不会伪造结论。
 
-### 4.1 接 Alertmanager
-
-`manifests/monitoring/40-alertmanager.yaml` 已加：
+### 4.1 接 Alertmanager（当前：AI 主线，钉钉在后）
 
 ```yaml
-routes:
-  - matchers: ['severity="critical"']
-    receiver: dingtalk-ops
-    group_wait: 10s
-    repeat_interval: 30m
-    continue: true            # 关键：钉钉照旧，再继续匹配下面的 AI 路由
-  - matchers: ['severity="critical"']
-    receiver: aiops
-    group_wait: 10s
-    repeat_interval: 2h
+route:
+  receiver: aiops                       # 全部告警先进 AI 网关
+  group_by: ['alertname', 'namespace', 'instance']
+  group_wait: 30s
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: aiops
+      group_wait: 10s
+      repeat_interval: 30m
 receivers:
   - name: aiops
     webhook_configs:
       - url: 'http://192.168.200.12:8095/alert?token=${AIOPS_TOKEN}'
         send_resolved: false
         max_alerts: 8
+  - name: dingtalk-ops                  # 未路由，保留作网关故障时一键回切
+    webhook_configs:
+      - url: 'http://dingtalk-bridge.monitoring.svc.cluster.local:8080/webhook'
 ```
+
+推送由网关做：`notify_verdict()` 把结论包成 Alertmanager 载荷 → `dingtalk-bridge` → 钉钉群，消息头是 `AI 研判（模型 xxx，N ms，判定：真实告警）`。模型故障时 `forward_raw()` 把原始载荷原样转发，告警不丢。
 
 改完必须**重新渲染 + apply + reload**，且注意 ConfigMap 挂载到 Pod 内文件有 30–60 s 同步延迟：
 
@@ -237,7 +239,37 @@ curl -sS "http://127.0.0.1:8095/diagnose?token=$TOKEN" \
 
 ---
 
-## 7. 回推到钉钉（已实现，但被机器人白名单挡住）
+## 7. 现在是「先模型、后钉钉」的主链路
+
+Alertmanager 不再直接发给钉钉，而是全部投给网关，由网关研判后再推：
+
+```
+Alertmanager ──(receiver: aiops)──→ aiops-gateway
+                                      ├─ 研判 OK → notify_verdict() → dingtalk-bridge → 钉钉（带结论）
+                                      ├─ 判为噪声 → 只落库，不推（AIOPS_NOTIFY_NOISE=1 可改成照推）
+                                      └─ 模型超时/解析失败 → forward_raw() 原样转发，告警不丢
+```
+
+两个开关（`aiops.env`）：
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `AIOPS_NOTIFY_NOISE` | `0` | 噪声告警要不要也推钉钉（1=推，但标注判定为噪声） |
+| `AIOPS_NOTIFY_FALLBACK` | `1` | 模型故障时原样转发原始 AM 载荷 |
+
+实测（2026-11-29）：
+
+```
+注入 critical → Alertmanager receivers: ['aiops']         ← 不再直发钉钉
+网关: triaged noise=False urgency=P1 ms=4385
+网关: notify ok: {"errcode": 0, "errmsg": "ok"}           ← 结论送达钉钉
+
+把 AIOPS_MODEL 改成 bogus-model:latest 模拟模型故障：
+网关: triage failed: HTTP Error 404
+网关: fallback forward ok (llm-error): {"errcode": 0}     ← 原始告警照样进群
+```
+
+> 回切直连：网关整体挂掉时，把 `route.receiver` 改回 `dingtalk-ops` 并 reload 即可（receiver 定义还在）。
 
 `AIOPS_NOTIFY_URL` 指向已有 `dingtalk-bridge`，网关把研判结论**按 Alertmanager 载荷格式**回推，bridge 用现成的 markdown 渲染进群——不用再写一套钉钉签名逻辑。
 
