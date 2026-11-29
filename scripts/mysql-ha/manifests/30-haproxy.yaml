@@ -1,0 +1,106 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: haproxy-cfg
+  namespace: mysql-ha
+data:
+  haproxy.cfg: |
+    global
+      maxconn 4096
+      nbthread 2
+      stats socket /var/run/haproxy/admin.sock mode 660 level admin
+      stats timeout 30s
+
+    defaults
+      mode tcp
+      option tcplog
+      option dontlognull
+      retries 0
+      timeout connect 3s
+      timeout client  3600s
+      timeout server  3600s
+      timeout check   2s
+      default-server inter 2s fastinter 1s downinter 2s fall 3 rise 2
+
+    frontend ft_mysql_rw
+      bind 0.0.0.0:3306
+      maxconn 1500
+      default_backend bk_mysql_rw
+
+    backend bk_mysql_rw
+      balance first
+      option httpchk
+      http-check send meth GET uri /health/rw ver HTTP/1.1 hdr Host localhost
+      http-check expect status 200
+      server mysql1 mysql-a:3306 check port 8080 inter 2s fall 2 rise 1
+      server mysql2 mysql-b:3306 check port 8080 inter 2s fall 2 rise 1
+
+    frontend ft_mysql_ro
+      bind 0.0.0.0:3307
+      maxconn 2500
+      default_backend bk_mysql_ro
+
+    backend bk_mysql_ro
+      balance leastconn
+      option httpchk
+      http-check send meth GET uri /health/ro ver HTTP/1.1 hdr Host localhost
+      http-check expect status 200
+      server mysql1 mysql-a:3306 check port 8080 inter 2s fall 3 rise 2
+      server mysql2 mysql-b:3306 check port 8080 inter 2s fall 3 rise 2
+
+    frontend ft_stats
+      bind 0.0.0.0:8404
+      mode http
+      stats enable
+      stats uri /stats
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: haproxy
+  namespace: mysql-ha
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: haproxy}
+  template:
+    metadata:
+      labels: {app: haproxy}
+    spec:
+      containers:
+        - name: haproxy
+          image: docker.io/library/haproxy:2.8-alpine
+          imagePullPolicy: IfNotPresent
+          args: ["-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+          ports:
+            - {name: rw, containerPort: 3306}
+            - {name: ro, containerPort: 3307}
+            - {name: stats, containerPort: 8404}
+          readinessProbe:
+            tcpSocket: {port: 3306}
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          volumeMounts:
+            - {name: cfg, mountPath: /usr/local/etc/haproxy/haproxy.cfg, subPath: haproxy.cfg}
+            - {name: run, mountPath: /var/run/haproxy}
+      volumes:
+        - name: cfg
+          configMap: {name: haproxy-cfg}
+        - name: run
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-vip
+  namespace: mysql-ha
+spec:
+  type: NodePort
+  selector: {app: haproxy}
+  ports:
+    - {name: rw, port: 3306, nodePort: 30306}
+    - {name: ro, port: 3307, nodePort: 30307}
+    - {name: stats, port: 8404, nodePort: 30404}

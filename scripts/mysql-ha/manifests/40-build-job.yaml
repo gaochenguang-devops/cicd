@@ -1,0 +1,40 @@
+# 一次性构建 Job：把 hostPath 上的源码编译成静态二进制，产物落到 /data/mysql-ha/bin/ha-agent
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ha-agent-build
+  namespace: mysql-ha
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels: {app: ha-agent-build}
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: build
+          image: docker.io/library/golang:1.22-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              cd /src
+              export GOPROXY=https://goproxy.cn,direct
+              export GOFLAGS=-mod=mod
+              export CGO_ENABLED=0
+              go build -trimpath -ldflags="-s -w" -o /out/ha-agent .
+              chmod 755 /out/ha-agent
+              ls -l /out/ha-agent
+          volumeMounts:
+            - {name: src, mountPath: /src}
+            - {name: out, mountPath: /out}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "2", memory: 1Gi}
+      volumes:
+        - name: src
+          hostPath: {path: /data/mysql-ha/src, type: Directory}
+        - name: out
+          hostPath: {path: /data/mysql-ha/bin, type: Directory}

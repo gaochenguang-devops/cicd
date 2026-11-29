@@ -1,0 +1,58 @@
+# mysql-ha（单机 K8s 验证形态）
+
+Keepalived + HAProxy + etcd + Go Agent 的 MySQL 8.0 双节点高可用，在**单节点 K8s** 上落地的等价实现。
+设计依据：`docs/07-mysql/MySQL双节点高可用方案设计.md`（v0.3）；偏离点与实测结果见 `docs/07-mysql/K8s单机验证环境.md`。
+
+## 组成
+
+| 组件 | 形态 | 说明 |
+|---|---|---|
+| etcd | 3 个 Deployment（etcd-0/1/2）+ headless Service | 对应 n1/n2/witness；决定"谁可写"的租约来源 |
+| MySQL | mysql-a / mysql-b 两个 Deployment，各含 mysql:8.0 + ha-agent 两容器 | server_id 101/102，hostPath 数据目录 |
+| ha-agent | Go 静态二进制（Job 编译），与 mysqld 同 Pod | `/health/rw`、`/health/ro` 投影角色给 HAProxy |
+| HAProxy | 1 个 Deployment + NodePort Service | 30306 写 / 30307 读 / 30404 统计 |
+
+## 快速开始
+
+```bash
+# 本地（Windows）与服务器之间用 scripts/tools/ssh_exec.py 传输
+# 服务器上：
+cd /data/mysql-ha
+bash deploy.sh        # 幂等部署：ns → 凭据 → etcd → 编译 agent → MySQL → HAProxy
+bash verify.sh        # 验收：端点、HAProxy 后端、读写分流、复制、半同步
+bash test-failover.sh # 演练：杀主库 Pod，记录 RTO 与旧主回归
+bash test-degraded.sh # 演练：副本故障回落、etcd 成员停摆
+```
+
+## 入口
+
+- 写：`192.168.200.12:30306`
+- 读：`192.168.200.12:30307`
+- 统计：`http://192.168.200.12:30404/stats`
+- Agent：`http://<pod-ip>:8080/{health/rw,health/ro,status,metrics}`，人工解冻 `POST /admin/unfreeze`
+
+凭据在服务器 `/data/mysql-ha/secret.env`（`ROOT_PASS` / `REPL_PASS` / `HA_PASS` / `ADMIN_TOKEN`），对应 Secret `mysql-ha-secret`。
+
+## ha-agent 环境变量
+
+| 变量 | 示例 | 含义 |
+|---|---|---|
+| `NODE_NAME` / `PEER_NAME` | mysql-a / mysql-b | 本节点与对端标识 |
+| `MYSQL_ADDR` / `PEER_ADDR` | 127.0.0.1:3306 / mysql-b:3306 | DSN 由 `MYSQL_USER/PASS` + addr 拼装 |
+| `ETCD_ENDPOINTS` | `http://etcd-0.etcd-headless.mysql-ha.svc.cluster.local:2379,...` | 三成员 |
+| `LEASE_TTL` / `PROMOTE_MARGIN` | 10 / 5 | 秒 |
+| `REPL_USER` / `REPL_PASS` | repl / *** | 建链账号 |
+| `ADMIN_TOKEN` | *** | `/admin/unfreeze` 的 `X-HA-Token` |
+
+## 重新编译 Agent
+
+源码在 `agent/`，服务器侧放 `/data/mysql-ha/src`，然后：
+
+```bash
+kubectl -n mysql-ha delete job ha-agent-build --ignore-not-found
+kubectl apply -f /data/mysql-ha/manifests/40-build-job.yaml
+kubectl -n mysql-ha wait --for=condition=complete job/ha-agent-build --timeout=300s
+kubectl -n mysql-ha rollout restart deployment/mysql-a deployment/mysql-b   # 单文件挂载需重启才生效
+```
+
+> 注意：同时重启两个 Pod 会在"新主围栏对端"的瞬间产生竞争，建议先副本、后主库逐个重启。

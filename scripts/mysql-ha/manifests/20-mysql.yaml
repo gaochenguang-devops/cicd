@@ -1,0 +1,269 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mysql-ha-cnf
+  namespace: mysql-ha
+data:
+  ha.cnf: |
+    [mysqld]
+    port = 3306
+    datadir = /var/lib/mysql
+
+    gtid_mode = ON
+    enforce_gtid_consistency = ON
+    log_bin = mysql-bin
+    binlog_format = ROW
+    log_replica_updates = ON
+    sync_binlog = 1
+    innodb_flush_log_at_trx_commit = 1
+    max_binlog_size = 256M
+    binlog_expire_logs_seconds = 604800
+
+    # 基线默认只读：非持领导权的节点即使进程重启也不会自己变成可写
+    read_only = ON
+    skip_replica_start = ON
+
+    # loose- 前缀：--initialize 阶段插件尚未加载，未知变量只告警不致命
+    plugin-load-add = semisync_source.so
+    plugin-load-add = semisync_replica.so
+    loose-rpl_semi_sync_source_enabled = ON
+    loose-rpl_semi_sync_source_timeout = 3000
+    loose-rpl_semi_sync_source_wait_for_replica_count = 1
+    loose-rpl_semi_sync_source_wait_point = AFTER_SYNC
+    loose-rpl_semi_sync_replica_enabled = ON
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mysql-ha-init
+  namespace: mysql-ha
+data:
+  01-init.sh: |
+    #!/bin/bash
+    set -eu
+    mysql -uroot -p"$MYSQL_ROOT_PASSWORD" <<SQL
+    SET GLOBAL super_read_only = OFF;
+    SET GLOBAL read_only = OFF;
+    CREATE DATABASE IF NOT EXISTS ha_meta;
+    CREATE TABLE IF NOT EXISTS ha_meta.heartbeat (
+      id TINYINT NOT NULL PRIMARY KEY,
+      ts DATETIME(6) NOT NULL,
+      server_id INT NOT NULL
+    ) ENGINE=InnoDB;
+    CREATE USER IF NOT EXISTS 'repl'@'%' IDENTIFIED WITH mysql_native_password BY '${REPL_PASS}';
+    GRANT REPLICATION SLAVE ON *.* TO 'repl'@'%';
+    CREATE USER IF NOT EXISTS 'haagent'@'%' IDENTIFIED WITH mysql_native_password BY '${HA_PASS}';
+    GRANT SELECT, PROCESS, RELOAD, REPLICATION CLIENT, REPLICATION_SLAVE_ADMIN, SYSTEM_VARIABLES_ADMIN ON *.* TO 'haagent'@'%';
+    GRANT ALL ON ha_meta.* TO 'haagent'@'%';
+    SET GLOBAL super_read_only = ON;
+    SQL
+---
+# ── mysql-a ────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-a
+  namespace: mysql-ha
+spec:
+  selector: {app: mysql-a}
+  ports:
+    - {name: mysql, port: 3306, targetPort: 3306}
+    - {name: health, port: 8080, targetPort: 8080}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql-a
+  namespace: mysql-ha
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: mysql-a}
+  template:
+    metadata:
+      labels: {app: mysql-a}
+    spec:
+      initContainers:
+        - name: chown
+          image: docker.io/library/mysql:8.0
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "chown -R 999:999 /var/lib/mysql && chmod 755 /var/lib/mysql"]
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/mysql}
+      containers:
+        - name: mysql
+          image: docker.io/library/mysql:8.0
+          imagePullPolicy: IfNotPresent
+          args: ["--server-id=101"]
+          env:
+            - {name: MYSQL_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: mysql-ha-secret, key: root-password}}}
+            - {name: MYSQL_DATABASE, value: ha_meta}
+            - {name: REPL_PASS, valueFrom: {secretKeyRef: {name: mysql-ha-secret, key: repl-password}}}
+            - {name: HA_PASS, valueFrom: {secretKeyRef: {name: mysql-ha-secret, key: ha-password}}}
+          ports:
+            - {name: mysql, containerPort: 3306}
+          readinessProbe:
+            exec: {command: ["sh", "-c", "mysqladmin ping -h127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" --silent"]}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 10
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/mysql}
+            - {name: run, mountPath: /var/run/mysqld}
+            - {name: cnf, mountPath: /etc/mysql/conf.d/ha.cnf, subPath: ha.cnf}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d}
+          resources:
+            requests: {cpu: 200m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1536Mi}
+        - name: ha-agent
+          image: harbor.corp.local/library/python:3.11-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["/opt/ha-agent/ha-agent"]
+          env:
+            - {name: NODE_NAME, value: mysql-a}
+            - {name: PEER_NAME, value: mysql-b}
+            - {name: PEER_ADDR, value: "mysql-b:3306"}
+            - {name: MYSQL_ADDR, value: "127.0.0.1:3306"}
+            - {name: MYSQL_USER, value: haagent}
+            - {name: MYSQL_PASS, valueFrom: {secretKeyRef: {name: mysql-ha-secret, key: ha-password}}}
+            - {name: REPL_USER, value: repl}
+            - {name: REPL_PASS, valueFrom: {secretKeyRef: {name: mysql-ha-secret, key: repl-password}}}
+            - {name: ETCD_ENDPOINTS, value: "http://etcd-0.etcd-headless.mysql-ha.svc.cluster.local:2379,http://etcd-1.etcd-headless.mysql-ha.svc.cluster.local:2379,http://etcd-2.etcd-headless.mysql-ha.svc.cluster.local:2379"}
+            - {name: LISTEN, value: "0.0.0.0:8080"}
+            - {name: LEASE_TTL, value: "10"}
+            - {name: PROMOTE_MARGIN, value: "5"}
+            - {name: ADMIN_TOKEN, valueFrom: {secretKeyRef: {name: mysql-ha-secret, key: admin-token}}}
+          ports:
+            - {name: health, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 300m, memory: 128Mi}
+          volumeMounts:
+            - {name: agent-bin, mountPath: /opt/ha-agent, readOnly: true}
+      volumes:
+        - name: data
+          hostPath: {path: /data/mysql-ha/mysql-a, type: Directory}
+        - name: run
+          emptyDir: {}
+        - name: cnf
+          configMap: {name: mysql-ha-cnf}
+        - name: init
+          configMap: {name: mysql-ha-init, defaultMode: 0755}
+        - name: agent-bin
+          hostPath: {path: /data/mysql-ha/bin, type: Directory}
+---
+# ── mysql-b ────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-b
+  namespace: mysql-ha
+spec:
+  selector: {app: mysql-b}
+  ports:
+    - {name: mysql, port: 3306, targetPort: 3306}
+    - {name: health, port: 8080, targetPort: 8080}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql-b
+  namespace: mysql-ha
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: mysql-b}
+  template:
+    metadata:
+      labels: {app: mysql-b}
+    spec:
+      initContainers:
+        - name: chown
+          image: docker.io/library/mysql:8.0
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "chown -R 999:999 /var/lib/mysql && chmod 755 /var/lib/mysql"]
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/mysql}
+      containers:
+        - name: mysql
+          image: docker.io/library/mysql:8.0
+          imagePullPolicy: IfNotPresent
+          args: ["--server-id=102"]
+          env:
+            - {name: MYSQL_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: mysql-ha-secret, key: root-password}}}
+            - {name: MYSQL_DATABASE, value: ha_meta}
+            - {name: REPL_PASS, valueFrom: {secretKeyRef: {name: mysql-ha-secret, key: repl-password}}}
+            - {name: HA_PASS, valueFrom: {secretKeyRef: {name: mysql-ha-secret, key: ha-password}}}
+          ports:
+            - {name: mysql, containerPort: 3306}
+          readinessProbe:
+            exec: {command: ["sh", "-c", "mysqladmin ping -h127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" --silent"]}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 10
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/mysql}
+            - {name: run, mountPath: /var/run/mysqld}
+            - {name: cnf, mountPath: /etc/mysql/conf.d/ha.cnf, subPath: ha.cnf}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d}
+          resources:
+            requests: {cpu: 200m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1536Mi}
+        - name: ha-agent
+          image: harbor.corp.local/library/python:3.11-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["/opt/ha-agent/ha-agent"]
+          env:
+            - {name: NODE_NAME, value: mysql-b}
+            - {name: PEER_NAME, value: mysql-a}
+            - {name: PEER_ADDR, value: "mysql-a:3306"}
+            - {name: MYSQL_ADDR, value: "127.0.0.1:3306"}
+            - {name: MYSQL_USER, value: haagent}
+            - {name: MYSQL_PASS, valueFrom: {secretKeyRef: {name: mysql-ha-secret, key: ha-password}}}
+            - {name: REPL_USER, value: repl}
+            - {name: REPL_PASS, valueFrom: {secretKeyRef: {name: mysql-ha-secret, key: repl-password}}}
+            - {name: ETCD_ENDPOINTS, value: "http://etcd-0.etcd-headless.mysql-ha.svc.cluster.local:2379,http://etcd-1.etcd-headless.mysql-ha.svc.cluster.local:2379,http://etcd-2.etcd-headless.mysql-ha.svc.cluster.local:2379"}
+            - {name: LISTEN, value: "0.0.0.0:8080"}
+            - {name: LEASE_TTL, value: "10"}
+            - {name: PROMOTE_MARGIN, value: "5"}
+            - {name: ADMIN_TOKEN, valueFrom: {secretKeyRef: {name: mysql-ha-secret, key: admin-token}}}
+          ports:
+            - {name: health, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 300m, memory: 128Mi}
+          volumeMounts:
+            - {name: agent-bin, mountPath: /opt/ha-agent, readOnly: true}
+      volumes:
+        - name: data
+          hostPath: {path: /data/mysql-ha/mysql-b, type: Directory}
+        - name: run
+          emptyDir: {}
+        - name: cnf
+          configMap: {name: mysql-ha-cnf}
+        - name: init
+          configMap: {name: mysql-ha-init, defaultMode: 0755}
+        - name: agent-bin
+          hostPath: {path: /data/mysql-ha/bin, type: Directory}
