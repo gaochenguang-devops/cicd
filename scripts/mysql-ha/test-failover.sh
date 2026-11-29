@@ -7,6 +7,9 @@ NODEIP=192.168.200.12
 source /data/mysql-ha/secret.env
 Q() { kubectl -n $NS exec deployment/mysql-a -c mysql -- mysql -h$NODEIP -P30306 -uroot -p$ROOT_PASS -N -e "$1" 2>/dev/null; }
 
+echo "== 准备演示表 =="
+Q "CREATE DATABASE IF NOT EXISTS demo; CREATE TABLE IF NOT EXISTS demo.t(id INT AUTO_INCREMENT PRIMARY KEY, v VARCHAR(64));"
+
 echo "== 当前主库 =="
 LEADER=$(Q "SELECT @@hostname;")
 echo "leader=$LEADER"

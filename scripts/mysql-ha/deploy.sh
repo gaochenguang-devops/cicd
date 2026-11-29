@@ -36,15 +36,17 @@ kubectl -n $NS create secret generic mysql-ha-secret \
 
 say "3/7 etcd 三成员"
 kubectl apply -f $BASE/manifests/10-etcd.yaml
-kubectl -n $NS rollout status statefulset/etcd --timeout=240s
+kubectl -n $NS rollout status deployment/etcd-0 --timeout=240s
+kubectl -n $NS rollout status deployment/etcd-1 --timeout=240s
+kubectl -n $NS rollout status deployment/etcd-2 --timeout=240s
 kubectl -n $NS get pods -l app=etcd -o wide
 
-say "4/7 构建 ha-agent（容器内静态编译，产物 $BASE/bin/ha-agent）"
+say "4/7 构建 ha-agent（vet + 单测 + 容器内静态编译，产物 $BASE/bin/ha-agent）"
 if [ -n "$SKIP_BUILD" ]; then
   echo "跳过构建"
 else
-  [ -f $BASE/src/main.go ] || { echo "缺少 $BASE/src/main.go"; exit 1; }
-  [ -f $BASE/src/go.mod ] || { echo "缺少 $BASE/src/go.mod"; exit 1; }
+  [ -f $BASE/src/go.mod ] || { echo "缺少 $BASE/src/go.mod（请先同步 src 目录）"; exit 1; }
+  [ -f $BASE/src/cmd/ha-agent/main.go ] || { echo "缺少 $BASE/src/cmd/ha-agent/main.go"; exit 1; }
   kubectl -n $NS delete job ha-agent-build --ignore-not-found
   kubectl apply -f $BASE/manifests/40-build-job.yaml
   kubectl -n $NS wait --for=condition=complete job/ha-agent-build --timeout=600s \

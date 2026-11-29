@@ -22,6 +22,36 @@ bash deploy.sh        # 幂等部署：ns → 凭据 → etcd → 编译 agent �
 bash verify.sh        # 验收：端点、HAProxy 后端、读写分流、复制、半同步
 bash test-failover.sh # 演练：杀主库 Pod，记录 RTO 与旧主回归
 bash test-degraded.sh # 演练：副本故障回落、etcd 成员停摆
+bash test-no-double-write.sh 40 0.3   # 切换期间采样，检测双主窗口
+```
+
+## ha-agent 源码结构（V1.1）
+
+单文件 `main.go` 已拆成包化工程，入口在 `cmd/ha-agent`：
+
+```
+agent/
+├── cmd/ha-agent/main.go     装配、信号、HTTP、tick 生命周期
+└── internal/
+    ├── config/   环境变量 → 配置 + 启动校验
+    ├── logging/  slog JSON
+    ├── model/    Snapshot 与状态常量（copy-on-write）
+    ├── mysqldb/  连接池、探针、提升/建链/半同步、GTID 解析
+    ├── election/ etcd 选举（单会话 + leader 观察 + 租约余量）
+    ├── failover/ cooldown / 每小时上限（etcd CAS 账本）
+    ├── events/   事件归档
+    ├── metrics/  Prometheus 指标
+    ├── agent/    状态机、围栏、提升、复制链路
+    └── httpapi/  所有 HTTP 端点
+```
+
+本地开发可直接编译与测试（要求 Go ≥ 1.22）：
+
+```bash
+cd agent
+CGO_ENABLED=0 go build -o tmp/ha-agent ./cmd/ha-agent
+go test ./...      # 17 个单测
+go vet ./...
 ```
 
 ## 入口
@@ -29,7 +59,7 @@ bash test-degraded.sh # 演练：副本故障回落、etcd 成员停摆
 - 写：`192.168.200.12:30306`
 - 读：`192.168.200.12:30307`
 - 统计：`http://192.168.200.12:30404/stats`
-- Agent：`http://<pod-ip>:8080/{health/rw,health/ro,status,metrics}`，人工解冻 `POST /admin/unfreeze`
+- Agent：`http://<pod-ip>:8080/{health/rw,health/ro,status,metrics,healthz}`，人工解冻 `POST /admin/unfreeze`
 
 凭据在服务器 `/data/mysql-ha/secret.env`（`ROOT_PASS` / `REPL_PASS` / `HA_PASS` / `ADMIN_TOKEN`），对应 Secret `mysql-ha-secret`。
 
@@ -40,19 +70,29 @@ bash test-degraded.sh # 演练：副本故障回落、etcd 成员停摆
 | `NODE_NAME` / `PEER_NAME` | mysql-a / mysql-b | 本节点与对端标识 |
 | `MYSQL_ADDR` / `PEER_ADDR` | 127.0.0.1:3306 / mysql-b:3306 | DSN 由 `MYSQL_USER/PASS` + addr 拼装 |
 | `ETCD_ENDPOINTS` | `http://etcd-0.etcd-headless.mysql-ha.svc.cluster.local:2379,...` | 三成员 |
-| `LEASE_TTL` / `PROMOTE_MARGIN` | 10 / 5 | 秒 |
+| `LEASE_TTL` / `PROMOTE_MARGIN` | 10 / 5 | 秒；`PROMOTE_MARGIN` 必须 < `LEASE_TTL` |
+| `WRITE_PROBE_SEC` / `WRITE_PROBE_MAX_AGE` | 5 / 10s | 写探针间隔与结果有效时长 |
+| `SELF_DOWN_THRESHOLD` / `SELF_DOWN_GRACE` | 3 / 15s | 连续探测失败几次判死；让位后多久不重新竞选 |
+| `FAILOVER_COOLDOWN` / `FAILOVER_MAX_PER_HOUR` | 300s / 2 | 切主频次门禁 |
+| `FENCE_MODE` / `FENCE_CMD` | sql / `ssh root@%s 'systemctl stop mysqld'` | 围栏方式：sql(默认) / exec / none |
+| `SNAPSHOT_MAX_AGE` | 5s | `/healthz` 判定"Agent 还活着"的快照年龄上限 |
 | `REPL_USER` / `REPL_PASS` | repl / *** | 建链账号 |
-| `ADMIN_TOKEN` | *** | `/admin/unfreeze` 的 `X-HA-Token` |
+| `ADMIN_TOKEN` | *** | `/admin/unfreeze` 的 `X-HA-Token`，启动校验非空 |
+| `AGENT_VERSION` / `LOG_LEVEL` | dev / info | 日志与版本标识 |
 
 ## 重新编译 Agent
 
-源码在 `agent/`，服务器侧放 `/data/mysql-ha/src`，然后：
+源码在 `agent/`，服务器侧放 `/data/mysql-ha/src`（保持 `cmd/` + `internal/` 目录结构），然后：
 
 ```bash
 kubectl -n mysql-ha delete job ha-agent-build --ignore-not-found
 kubectl apply -f /data/mysql-ha/manifests/40-build-job.yaml
-kubectl -n mysql-ha wait --for=condition=complete job/ha-agent-build --timeout=300s
-kubectl -n mysql-ha rollout restart deployment/mysql-a deployment/mysql-b   # 单文件挂载需重启才生效
+kubectl -n mysql-ha wait --for=condition=complete job/ha-agent-build --timeout=600s
+kubectl -n mysql-ha rollout restart deployment/mysql-a   # 先副本
+kubectl -n mysql-ha rollout restart deployment/mysql-b   # 后主库
 ```
 
-> 注意：同时重启两个 Pod 会在"新主围栏对端"的瞬间产生竞争，建议先副本、后主库逐个重启。
+构建 Job 会先执行 `go vet ./...` 与 `go test ./...`，任一失败则不产出二进制。
+
+> 注意：同时重启两个 Pod 会在"新主围栏对端"的瞬间产生竞争，务必逐个重启；V1.1 已把"围栏失败"改成 FROZEN + 主动让位，但仍不建议制造竞争。
+

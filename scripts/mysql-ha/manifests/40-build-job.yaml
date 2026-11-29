@@ -24,7 +24,12 @@ spec:
               export GOPROXY=https://goproxy.cn,direct
               export GOFLAGS=-mod=mod
               export CGO_ENABLED=0
-              go build -trimpath -ldflags="-s -w" -o /out/ha-agent .
+              echo "--- go vet ---"
+              go vet ./...
+              echo "--- go test ---"
+              go test ./... -count=1
+              echo "--- go build ---"
+              go build -trimpath -ldflags="-s -w" -o /out/ha-agent ./cmd/ha-agent
               chmod 755 /out/ha-agent
               ls -l /out/ha-agent
           volumeMounts:

@@ -17,7 +17,9 @@ hr "2. etcd 集群健康"
 kubectl -n $NS exec deployment/etcd-0 -- etcdctl --endpoints=http://127.0.0.1:2379 endpoint health 2>&1 | head -5
 kubectl -n $NS exec deployment/etcd-0 -- etcdctl --endpoints=http://127.0.0.1:2379 member list 2>&1 | head -5
 echo "leader key:"
-kubectl -n $NS exec deployment/etcd-0 -- etcdctl --endpoints=http://127.0.0.1:2379 get /mysql-ha/election/leader 2>&1 | head -3
+kubectl -n $NS exec deployment/etcd-0 -- etcdctl --endpoints=http://127.0.0.1:2379 get /mysql-ha/election/leader/ --prefix --keys-only 2>&1 | head -3
+echo "当前 leader:"
+kubectl -n $NS exec deployment/etcd-0 -- etcdctl --endpoints=http://127.0.0.1:2379 get /mysql-ha/election/leader/ --prefix -w fields 2>&1 | grep -m1 '"Value"' || true
 
 hr "3. ha-agent 端点（按 Pod IP 直连）"
 for d in mysql-a mysql-b; do
