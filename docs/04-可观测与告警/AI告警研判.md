@@ -221,27 +221,32 @@ AIOPS_NOTIFY_URL=http://10.110.6.167:8080/webhook   # ns monitoring 的 dingtalk
 
 只推 `noise=false` 的条目；bridge 返回非 200 时网关只记 warning、不重试，避免把钉钉 20 条/分钟的配额刷爆。
 
-### 7.1 实测阻塞：钉钉机器人开了 IP 白名单
+### 7.1 曾经踩过：钉钉机器人开了 IP 白名单
 
 ```
 钉钉返回 {"errcode":310000,"errmsg":"ip 不在白名单中;请联系群管理员设置机器人安全ip地址段"}
 ```
 
-链路本身是通的：网关 → bridge 返回 500 → bridge 日志显示它确实把消息组好了、只是钉钉侧拒收。**这个问题不只是 AI 回推，现有 alertmanager→钉钉 的告警也一直被拒**（bridge 最近 60 条响应里 37 条是 310000）。
+链路本身是通的：网关 → bridge 返回 500 → bridge 日志显示它确实把消息组好了、只是钉钉侧拒收。**这个问题不只是 AI 回推，现有 alertmanager→钉钉 的告警也会一起被拒**（当时 bridge 最近 60 条响应里 37 条是 310000）。
 
-两个修法，都在钉钉侧（需要群管理员）：
+2026-11-29 由群管理员加上服务器出口 IP（`223.65.187.78`，移动/家宽出口，会漂）后实测：
 
-1. **推荐**：机器人「安全设置」里取消 IP 白名单，只保留「加签」（`DINGTALK_SECRET` 已经配好，bridge 会算 sign）。服务器出口是家宽/移动出口 `223.65.187.78`，会漂，白名单迟早再失效。
-2. 若必须白名单：把集群出口 IP 加进去（当前出口 `223.65.187.78`，需按实际出口维护）。
+```
+{"errcode": 0, "errmsg": "ok"}        ← bridge 自测
+notify ok: {"errcode": 0, ...}       ← 网关回推，研判完成到推送成功仅 0.2 s
+```
 
-改完不用动服务器，发一条测试即可验证：
+若出口 IP 漂移导致再次 310000，两个修法（都在钉钉侧）：
+
+1. **推荐**：机器人「安全设置」里取消 IP 白名单，只保留「加签」（`DINGTALK_SECRET` 已配好，bridge 自动算 sign），不用再维护出口 IP；
+2. 白名单模式：同步更新出口 `223.65.187.78`（`curl -sS https://ifconfig.me` 可查当前值）。
+
+自测一条即可验证通道：
 
 ```bash
 curl -sS http://10.110.6.167:8080/webhook -H 'Content-Type: application/json' \
   -d '{"status":"firing","alerts":[{"status":"firing","labels":{"alertname":"钉钉通道自测","severity":"info","instance":"manual"},"annotations":{"summary":"自测","description":"看到这条说明白名单/加签已生效"},"startsAt":"2026-11-29T14:00:00+08:00"}]}'
 ```
-
-`errcode` 为 `0` 即通。之后 AI 研判结论会和普通告警一起进同一个群。
 
 ---
 
