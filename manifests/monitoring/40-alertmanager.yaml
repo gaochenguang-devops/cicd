@@ -37,6 +37,12 @@ data:
       # 只留 BlackboxExporterDown 一条，避免"探测器一挂、13 个域名全红"。
       - source_matchers: ['alertname="BlackboxExporterDown"']
         target_matchers: ['alertname=~"TargetDown|EntryProbeFailed|TLSCertExpiringSoon|TLSCertExpiringCritical"']
+      # node-exporter 断流（根因）：节点指标全假，容量类与它自己的 TargetDown 一起压，只留 NodeExporterDown
+      - source_matchers: ['alertname="NodeExporterDown"']
+        target_matchers: ['alertname=~"TargetDown|NodeDisk.*|NodeMemoryUsageHigh|NodeLoadHigh"']
+      # kube-state-metrics 断流（根因）：集群状态类告警已失去数据源，统一压掉避免残留/抖动条目
+      - source_matchers: ['alertname="KubeStateMetricsDown"']
+        target_matchers: ['alertname=~"PodNotReady|PodCrashLooping|DeploymentReplicasMismatch|PodOOMKilled"']
       # TargetDown 已覆盖「同一目标抓不到」，组件级告警（NodeExporterDown 等）只是它的换了名字，压掉重复
       - source_matchers: ['alertname="TargetDown"']
         target_matchers: ['alertname=~"NodeExporterDown|KeycloakDown|GrafanaDown"']

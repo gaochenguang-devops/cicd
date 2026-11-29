@@ -27,22 +27,43 @@ data:
               summary: "抓取目标 {{ $labels.job }} 掉线"
               description: "{{ $labels.instance }} 已连续 2 分钟无法抓取。"
 
+          # 节点指标采集是根因：它一断，磁盘/内存/负载 6 条告警全部失真。
+          # 同样要处理「序列消失」：target 被删/改时 up 序列不在了，靠 node_memory_MemTotal_bytes 兜。
           - alert: NodeExporterDown
-            expr: up{job="node-exporter"} == 0
-            for: 1m
+            expr: |
+              (up{job="node-exporter"} == 0)
+              or (count(node_memory_MemTotal_bytes) == 0)
+            for: 30s
             labels: {severity: critical}
             annotations:
               summary: "宿主机指标采集中断"
-              description: "node-exporter 不可达，节点 192.168.200.12 的资源指标已断流。"
+              description: "node-exporter 不可达或指标序列已消失，节点 192.168.200.12 的资源指标断流，容量类告警不可信。"
 
           # 探测器自身挂了是根因：13 条入口探测会一起失败，先报这一条
+          # 注意：Pod 被删掉时 kube_pod_container_status_ready 会「没有序列」而不是值为 0，
+          # 所以必须同时判「探针序列全 0 / up 序列消失」，否则根因告警永远不触发、抑制也就无从谈起。
           - alert: BlackboxExporterDown
-            expr: kube_pod_container_status_ready{namespace="monitoring",pod=~"blackbox-exporter-.*"} == 0
-            for: 2m
+            expr: |
+              (kube_pod_container_status_ready{namespace="monitoring",pod=~"blackbox-exporter-.*"} == 0)
+              or (count(up{job="blackbox-http"}) == 0)
+              or (count(up{job="blackbox-http"} == 0) >= 10)
+            for: 30s
             labels: {severity: critical}
             annotations:
               summary: "黑盒探测器不可用（13 条入口探测会跟着报）"
-              description: "blackbox-exporter Pod 未就绪，所有 probe_success 会变 0。先恢复探测器，再判断入口是否真的挂了。"
+              description: "blackbox-exporter Pod 未就绪或已消失，所有 probe_success 会变 0。先恢复探测器，再判断入口是否真的挂了。"
+
+          # kube-state-metrics 是「集群状态」的唯一来源：它一挂，PodNotReady/CrashLoop/副本数全部静默，
+          # 属于「监控瞎了但没人知道」，比它自己报错更危险。捕获 up=0 与 kube_* 序列整体消失。
+          - alert: KubeStateMetricsDown
+            expr: |
+              (up{job="kube-state-metrics"} == 0)
+              or (count(kube_pod_status_ready) == 0)
+            for: 30s
+            labels: {severity: critical}
+            annotations:
+              summary: "kube-state-metrics 不可用（集群状态告警已静默）"
+              description: "kube_* 指标断流，PodNotReady/PodCrashLooping/副本数不一致这类告警都不会再响。先恢复它，别急着改其他规则。"
 
           # 黑盒探测：13 个 *.corp.local 入口任一不可用即告警（Harbor/Jenkins/Sonar/Artifactory 没有原生 /metrics，靠这条兜底）
           - alert: EntryProbeFailed

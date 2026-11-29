@@ -55,12 +55,12 @@ Ollama (Windows 宿主 192.168.200.1:11434)
 
 | 层 | 在哪 | 做什么 | 效果 |
 | --- | --- | --- | --- |
-| ① 根因识别 | Prometheus 规则 | 新增 `BlackboxExporterDown`：`kube_pod_container_status_ready{pod=~"blackbox-exporter-.*"}==0` 持续 2m | 把「探测器死了」和「某入口真挂了」区分开 |
+| ① 根因识别 | Prometheus 规则 | 三条根因：`BlackboxExporterDown`、`NodeExporterDown`、`KubeStateMetricsDown`，统一 `for: 30s`，表达式都写成「值异常 **or** 序列消失」 | 把「采集器/探测器死了」和「业务真挂了」区分开；Pod 被删也能判出来 |
 | ② 抑制 | Alertmanager `inhibit_rules` | `BlackboxExporterDown` → `TargetDown/EntryProbeFailed/TLSCert*`，**不设 equal，全量压** | 13+13 条派生告警直接不进通知队列 |
 | ③ 分组/去重 | Alertmanager route + 网关 | `group_by=[alertname,namespace,instance]`、`group_wait 10s`；网关再按 `groupKey` 1h 去重 | 同批只算一次 |
 | ④ 根因窗口 | aiops-gateway | 根因告警研判为真后开 600 s 窗口，窗口内派生告警**不调用模型**，直接写 `noise=true` 记录 | 省 GPU，群里不刷屏 |
 
-④ 的判定集合可配（`AIOPS_ROOT_ALERTS` / `AIOPS_DERIVED_ALERTS` / `AIOPS_ROOT_WINDOW_SEC`），默认根因含 `TargetDown / BlackboxExporterDown / NodeExporterDown / KeycloakDown / GrafanaDown / PrometheusDown`，派生含 `EntryProbeFailed / TLSCert* / PodNotReady / PodCrashLooping / NodeDisk* / NodeMemory* / NodeLoadHigh / DeploymentReplicasMismatch`。
+④ 的判定集合可配（`AIOPS_ROOT_ALERTS` / `AIOPS_DERIVED_ALERTS` / `AIOPS_ROOT_WINDOW_SEC`），默认根因含 `TargetDown / BlackboxExporterDown / NodeExporterDown / KubeStateMetricsDown / KeycloakDown / GrafanaDown / PrometheusDown`，派生含 `EntryProbeFailed / TLSCert* / PodNotReady / PodCrashLooping / NodeDisk* / NodeMemory* / NodeLoadHigh / DeploymentReplicasMismatch`。
 
 实测两段（2026-11-29）：
 

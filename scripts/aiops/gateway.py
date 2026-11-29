@@ -46,7 +46,7 @@ NOTIFY_URL = os.environ.get("AIOPS_NOTIFY_URL", "").strip()
 # 根因抑制：这些告警一旦确认，其派生告警在窗口内直接判为噪声，不再调用模型
 ROOT_ALERTS = {x.strip() for x in os.environ.get(
     "AIOPS_ROOT_ALERTS",
-    "TargetDown,BlackboxExporterDown,NodeExporterDown,KeycloakDown,GrafanaDown,PrometheusDown",
+    "TargetDown,BlackboxExporterDown,NodeExporterDown,KubeStateMetricsDown,KeycloakDown,GrafanaDown,PrometheusDown",
 ).split(",") if x.strip()}
 DERIVED_ALERTS = {x.strip() for x in os.environ.get(
     "AIOPS_DERIVED_ALERTS",
