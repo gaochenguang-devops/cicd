@@ -29,6 +29,14 @@ data:
           receiver: dingtalk-ops
           group_wait: 10s
           repeat_interval: 30m
+          # continue: true -> 继续匹配下面的 AI 研判路由，钉钉与 AI 互不替代
+          continue: true
+        # critical 同步抄送 AI 研判网关（宿主 systemd，异步返回 202，不影响通知时效）
+        - matchers: ['severity="critical"']
+          receiver: aiops
+          group_wait: 10s
+          group_interval: 5m
+          repeat_interval: 2h
         # 需要静默期/上班时间的告警可以在这里加 time_intervals，当前不做
 
     inhibit_rules:
@@ -55,6 +63,13 @@ data:
           - url: 'http://dingtalk-bridge.monitoring.svc.cluster.local:8080/webhook'
             send_resolved: true
             max_alerts: 10
+
+      # AI 研判网关：只收 critical，异步入队，返回 202 立即释放
+      - name: aiops
+        webhook_configs:
+          - url: 'http://192.168.200.12:8095/alert?token=${AIOPS_TOKEN}'
+            send_resolved: false
+            max_alerts: 8
 
       # 以下两个保留但未路由（route 未引用），拿到真实配置后再启用
       - name: wechat-ops

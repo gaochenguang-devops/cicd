@@ -1,0 +1,224 @@
+# AI 告警研判与日志研判
+
+用本机 Ollama 上的大模型给 Alertmanager 告警和现场日志做**结构化研判**：告警进来先看是不是噪声、紧急度多高、下一步查什么；日志贴进来直接给根因假设与可执行命令。不引入新的重型组件——**一个纯标准库 Python 进程 + systemd**，前端只暴露 HTTP 接口。
+
+> 全部内容为 2026-11-29 在本环境实测：`deepseek-r1:8b` 与 `qwen2.5:7b-instruct` 均跑通；`/alert` 全链路（Alertmanager → 网关 → Ollama → JSONL）注入真实告警验证通过。
+
+---
+
+## 1. 为什么这么做（取舍）
+
+| 选项 | 结论 | 原因 |
+| --- | --- | --- |
+| 装一套 LangChain / FastAPI 服务 | 不选 | 单节点已跑 49 个 Pod，再引依赖只会增加故障面；研判只需要「HTTP 收 → 调模型 → 解析 JSON」 |
+| 网关跑在 K8s 里 | 暂不选 | 模型在 Windows 宿主 `192.168.200.1:11434`，网关放宿主直连最短路径；K8s 内访问要过 NAT 且要维护镜像 |
+| Alertmanager 同步调模型 | 不选 | 模型单次 2–30 s，同步会把 Alertmanager 的 webhook 卡死、拖垮通知队列 |
+| 直接上 R1 做默认模型 | 不选 | R1 的 thinking 会吃掉整个 token 预算，content 常常为空；改用 `qwen2.5:7b-instruct` 后单次 2–6 s、输出稳定中文 JSON |
+
+一句话：**告警侧异步排队 + 去重限速，日志侧同步直答；模型选「不思考」的 instruct 版**。
+
+---
+
+## 2. 现状（已部署并验证）
+
+```
+Alertmanager (ns monitoring)
+   │  critical 路由 continue: true → 同时抄送
+   ▼
+aiops-gateway  (宿主 systemd, :8095, 纯标准库 python3)
+   │  /alert   202 异步入队（去重/限速/队列）
+   │  /diagnose 同步研判
+   ▼
+Ollama (Windows 宿主 192.168.200.1:11434)
+   └─ qwen2.5:7b-instruct（默认）/ deepseek-r1:8b（可指定）
+        │
+        ▼
+   verdict JSON：summary / impact / likely_causes / next_checks / urgency / noise
+        │
+        ├─ 内存环形最近 50 条 → GET /alerts
+        └─ /data/aiops/aiops.jsonl（20MB 轮转 .1）
+```
+
+| 项 | 实测值 |
+| --- | --- |
+| 模型速度 | `qwen2.5:7b-instruct`：2.2–6 s/次，输出 47–163 token；`deepseek-r1:8b`：22–45 s，且易空返回 |
+| 显存 | R1 8B 全量进显存（`size_vram` 5.5GB），约 24 tok/s；qwen2.5:7b 同理走 GPU |
+| 网络 | 服务器 → `192.168.200.1:11434` 直通，`/api/tags` 3–12 ms |
+| 告警链路 | 注入 critical 告警 10 s 内到达网关，202 入队，1 次研判写盘 |
+| 去重 | 同 `groupKey` 1 小时内重复投递返回 `deduped:true`，不消耗 GPU |
+
+---
+
+## 3. 部署（4 步）
+
+```powershell
+# 1) 上传代码
+python scripts\tools\ssh_exec.py --put "scripts\aiops\gateway.py=>/data/aiops/gateway.py"
+
+# 2) 生成 env + systemd 并启动（占位符由 ssh_exec 按 .env 渲染）
+python scripts\tools\ssh_exec.py --script scripts\aiops\install.sh --timeout 120
+
+# 3) 上传运维 CLI
+python scripts\tools\ssh_exec.py --put "scripts\aiops\diag.sh=>/root/aiops-diag.sh"
+
+# 4) 自检
+python scripts\tools\ssh_exec.py "curl -sS http://127.0.0.1:8095/healthz"
+```
+
+`healthz` 返回 `ollama.ok=true` 且 `models` 里能看到目标模型即就绪。端口 **8095**（8082 被宿主 ruby 占用，别再试）。
+
+配置文件 `/data/aiops/aiops.env`（600，不入库）：
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `OLLAMA_URL` | `http://192.168.200.1:11434` | Windows 宿主 VMnet8 地址 |
+| `AIOPS_MODEL` | `qwen2.5:7b-instruct` | 默认模型；R1 建议只在深度分析时点名用 |
+| `AIOPS_TOKEN` | 48 位 hex | 所有接口 `?token=`，空则无鉴权（仅限可信内网） |
+| `AIOPS_PORT` | `8095` | 监听端口 |
+| `AIOPS_NUM_PREDICT` | `900` | token 预算；R1 至少 900，否则 thinking 吃光 |
+| `AIOPS_JSON_MODE` | `1` | 请求带 `format:"json"`，强制结构化输出 |
+| `AIOPS_LLM_TIMEOUT` | `180` | 单次模型调用超时 |
+| `AIOPS_RATE_LIMIT_SEC` | `15` | 两次研判最小间隔 |
+| `AIOPS_DEDUP_TTL_SEC` | `3600` | 同告警组去重窗口 |
+| `AIOPS_MAX_QUEUE` | `12` | 队列上限，满了丢并计 `dropped` |
+| `AIOPS_MAX_TEXT` | `6000` | 送模型前日志截断长度 |
+
+---
+
+## 4. 接口
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| POST | `/alert?token=` | Alertmanager webhook；立即 202，后台异步研判 |
+| POST | `/diagnose?token=` | 同步研判：`{"text": "...", "question": "...", "model": "..."}`（`model` 可选） |
+| GET | `/alerts?token=&limit=` | 最近研判结果（环形 50 条） |
+| GET | `/healthz` | 自身 + Ollama 连通性 |
+| GET | `/metrics` | Prometheus 文本格式：received/deduped/dropped/triaged/failed/队列深度 |
+
+鉴权一律 query 传 `AIOPS_TOKEN`；模型不可达或解析失败返回 503/`parse_error`，不会伪造结论。
+
+### 4.1 接 Alertmanager
+
+`manifests/monitoring/40-alertmanager.yaml` 已加：
+
+```yaml
+routes:
+  - matchers: ['severity="critical"']
+    receiver: dingtalk-ops
+    group_wait: 10s
+    repeat_interval: 30m
+    continue: true            # 关键：钉钉照旧，再继续匹配下面的 AI 路由
+  - matchers: ['severity="critical"']
+    receiver: aiops
+    group_wait: 10s
+    repeat_interval: 2h
+receivers:
+  - name: aiops
+    webhook_configs:
+      - url: 'http://192.168.200.12:8095/alert?token=${AIOPS_TOKEN}'
+        send_resolved: false
+        max_alerts: 8
+```
+
+改完必须**重新渲染 + apply + reload**，且注意 ConfigMap 挂载到 Pod 内文件有 30–60 s 同步延迟：
+
+```bash
+python scripts\secrets\render.py manifests\monitoring\40-alertmanager.yaml --out rendered\am.yaml
+# 上传后
+kubectl apply -f /tmp/am-rendered.yaml
+kubectl -n monitoring exec deploy/alertmanager -- wget -qO- --post-data='' http://localhost:9093/-/reload
+# 校验：运行中的配置里要有 aiops
+kubectl -n monitoring exec deploy/alertmanager -- wget -qO- http://localhost:9093/api/v2/status | grep -c aiops
+```
+
+`grep -c` 为 0 就说明 reload 读的是旧文件，等 1 分钟再 reload 一次（本次就踩了这个坑）。
+
+---
+
+## 5. 日常用法
+
+### 5.1 服务器端 CLI（`/root/aiops-diag.sh`）
+
+```bash
+# 看某个 Pod 最近 120 行日志并研判
+/root/aiops-diag.sh --kubectl webapp pod webapp-backend-7c9f8d6b5f-x2k8p 120 "为什么反复重启？"
+
+# 看某个 systemd 单元
+/root/aiops-diag.sh --journal kubelet "kubelet 为什么报 eviction？"
+
+# 看文件 / 管道
+/root/aiops-diag.sh --file /var/log/messages 200
+journalctl -u gitlab-runner --since "10 min ago" | /root/aiops-diag.sh --stdin
+
+# 回看最近研判
+/root/aiops-diag.sh --alerts 5
+```
+
+token 由脚本从 `aiops.env` 读取，命令行里不出现明文。
+
+### 5.2 手工接口调用
+
+```bash
+TOKEN=$(sed -n 's/^AIOPS_TOKEN=//p' /data/aiops/aiops.env)
+curl -sS "http://127.0.0.1:8095/diagnose?token=$TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"...日志...","question":"根因是什么","model":"deepseek-r1:8b"}'
+```
+
+### 5.3 输出长什么样（实测节选）
+
+```json
+{
+  "summary": "Pod 因内存不足被杀死并重启。",
+  "impact": "webapp-backend 服务不可用，节点可能被 kubelet 驱逐",
+  "likely_causes": ["内存限制过低", "JVM heap 配置过大", "内存泄漏"],
+  "next_checks": [
+    "kubectl describe pod webapp-backend-7c9f8d6b5f-x2k8p -n webapp",
+    "kubectl top pod webapp-backend-7c9f8d6b5f-x2k8p -n webapp",
+    "kubectl describe node pxe-boot-test-1"
+  ],
+  "urgency": "P2",
+  "noise": false,
+  "noise_reason": "非重复抖动"
+}
+```
+
+`noise=true` 时表示可直接降噪（演练、已知维护、重复条目），`noise_reason` 给出依据；不确定时模型被要求给 `noise=false`，宁可人工看。
+
+---
+
+## 6. 模型选择的坑（重要）
+
+| 现象 | 结论 |
+| --- | --- |
+| `deepseek-r1:8b` 的 `content` 为空、`thinking` 却很长 | R1 把 token 预算全花在思考上；`num_predict=600/900/1000` 都出现过整段被 thinking 吃光 |
+| 加 `"think": false` | **无效**，R1 的模板不认这个开关 |
+| 加 `"format": "json"` | **有效**，能强制产出 JSON；但仍会带 ```json 围栏，需要剥 |
+| 输出英文 | prompt 里必须显式写「所有字符串用中文」，否则默认英文 |
+| 用 `qwen2.5:7b-instruct` | 无 thinking，2–6 s 出中文 JSON，稳定性最好（当前默认） |
+
+网关已内置兜底：`content` 为空且未显式指定预算时，自动把 `num_predict` 加到位（≤3000）重试一次；仍失败则返回 `parse_error` 并把原文放进 `raw`，不伪造结论。
+
+---
+
+## 7. 扩展方向（按性价比排序）
+
+1. **告警回推**：`AIOPS_NOTIFY_URL` 填现有钉钉/企业微信 bridge，仅 `noise=false` 时推一条摘要（代码已留开关，默认空）。
+2. **语义去重**：用 `bge-m3`（已在 Ollama）给告警文本做 embedding，同源告警聚类后再研判，进一步压 GPU 占用。
+3. **日志主动巡检**：定时把 `kubectl logs --tail` 或 journal 的 ERROR 行批量送 `/diagnose`，异常才写库。
+4. **接 Prometheus**：`/metrics` 已在，加一个 scrape job 就能看研判吞吐与失败率。
+5. **入 K8s**：需要多副本/统一发布时再迁，注意 Pod 到 `192.168.200.1` 的可达性。
+
+---
+
+## 8. 回滚
+
+```bash
+# 只停 AI 研判，不影响告警通知
+systemctl disable --now aiops-gateway
+
+# 撤掉 Alertmanager 的 AI 路由：改 manifests/monitoring/40-alertmanager.yaml
+# 删除 aiops 子路由与 receiver → render/apply → reload
+```
+
+告警主链路（Alertmanager → dingtalk-bridge）不受影响：AI 路由是 `continue: true` 的旁路。

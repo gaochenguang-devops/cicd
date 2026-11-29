@@ -33,7 +33,7 @@
 | 入口 | 日常走 `https://<服务>.corp.local`（MetalLB VIP `192.168.200.210` + nginx 网关 + 内部 CA 通配符证书，13 个域名）；NodePort 保留为运维应急 |
 | 账号 | OpenLDAP 为唯一账号源 → Keycloak 联邦并签发 OIDC → 5 个系统登录；Artifactory 因 OSS 版限制走 LDAP 直连 |
 | 变更流 | `push main` → 4 stage 流水线 → 写 `deploy` 分支 → ArgoCD 同步 → Pod 滚动更新 |
-| 观测 | 21 个抓取目标、13 条入口黑盒探测、18 条告警规则、4 张 Grafana 看板；告警经 bridge 进钉钉群 |
+| 观测 | 21 个抓取目标、13 条入口黑盒探测、18 条告警规则、4 张 Grafana 看板；告警经 bridge 进钉钉群；critical 告警另旁路到 AI 研判网关 |
 | 镜像/制品 | 镜像只进 Harbor（`apps` / `library` 两个项目），二进制制品只进 Artifactory（`build-artifacts`），两者不重叠 |
 
 ---
@@ -133,6 +133,7 @@ python scripts\tools\ssh_exec.py --script scripts\pipeline\103-e2e2.sh --timeout
 | 监控栈 | K8s `ns monitoring` | 只经网关（Basic Auth） | prometheus / alertmanager / kube-state-metrics / node-exporter / blackbox-exporter / grafana / dingtalk-bridge |
 | metrics-server v0.7.2 | K8s `ns kube-system` | ClusterIP | HPA 数据源 |
 | Gerrit 3.9.11 | podman 容器 `gerrit`（temurin:21-jre + `gerrit.war`），卷 `/data/gerrit` | 宿主 `:8081` / SSH `:29418` | 1（练习沙箱，项目 `sandbox/lab`） |
+| AIOps 网关（aiops-gateway） | 宿主 systemd，纯标准库 Python，数据 `/data/aiops`、日志 `/data/aiops/aiops.jsonl` | 宿主 `:8095`（内部） | 1（调 Ollama `qwen2.5:7b-instruct`） |
 
 ### 3.3 三条真实链路
 
@@ -210,6 +211,7 @@ Artifactory 例外：UI 直接 LDAP bind（同一批账号，无 OIDC）。
 | 30092 / 30100 | Artifactory | `artifactory` | CI 制品上传 |
 | 30095 / 30096 | podinfo / webapp | `podinfo` / `webapp` | 业务访问 |
 | 8081 / 29418 | Gerrit Web / SSH | podman `gerrit` | 练习沙箱（`sandbox/lab`），见 [`Gerrit实操练习手册.md`](docs/05-组件与测试/Gerrit实操练习手册.md) |
+| 8095 | AIOps 研判网关 | 宿主 systemd | 内部接口：`/alert`（Alertmanager 旁路）、`/diagnose`（日志研判）、`/alerts`、`/healthz`、`/metrics`；见 [`AI告警研判.md`](docs/04-可观测与告警/AI告警研判.md) |
 | 210:80/443 | 统一入口 | `gateway` | MetalLB LoadBalancer（VIP） |
 
 > 没有引入 Ingress Controller / Gateway API：单节点上装 NGF 要多 5 个 CRD 和两套控制面镜像，收益不划算（取舍见 [`访问层与证书.md`](docs/01-入口与网络/访问层与证书.md) 1.2）。监控控制台不暴露 NodePort，只经网关 + Basic Auth。
@@ -346,6 +348,7 @@ cicd/
 | 04 可观测与告警 | [`可观测性.md`](docs/04-可观测与告警/可观测性.md) | 组件与抓取矩阵、能力边界、Grafana 看板、黑盒探测 |
 | 04 可观测与告警 | [`告警接入.md`](docs/04-可观测与告警/告警接入.md) | 18 条规则 5 组、分组抑制、钉钉加签接入与 errcode 排障 |
 | 04 可观测与告警 | [`企业微信告警接入教程.md`](docs/04-可观测与告警/企业微信告警接入教程.md) | 复用 wechat-bridge，五步把 critical 告警接进企业微信群（附排障与回滚） |
+| 04 可观测与告警 | [`AI告警研判.md`](docs/04-可观测与告警/AI告警研判.md) | Ollama + 宿主网关：告警旁路研判、日志归因、模型选型坑与实测数据 |
 | 05 组件与测试 | [`组件清单.md`](docs/05-组件与测试/组件清单.md) | 七套系统的职责与边界、一次提交走过的链路 |
 | 05 组件与测试 | [`验收测试用例.md`](docs/05-组件与测试/验收测试用例.md) | 链路用例、实测时序、回归清单 |
 | 05 组件与测试 | [`Gerrit实操练习手册.md`](docs/05-组件与测试/Gerrit实操练习手册.md) | `sandbox/lab` 沙箱：push 评审 → +2 合入 → 冲突 rebase，附排障与一键重置 |
@@ -459,6 +462,7 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 | JFrog Artifactory | OSS 7.104.7 |
 | PostgreSQL | 16（Keycloak / Sonar / Artifactory / Harbor 各自独立实例） |
 | 监控栈 | Prometheus + Alertmanager + kube-state-metrics + node-exporter + blackbox-exporter v0.25.0 + Grafana 11.3.0 |
+| AI 研判 | Ollama 0.33.2（Windows 宿主）+ `qwen2.5:7b-instruct` / `deepseek-r1:8b` / `bge-m3`；aiops-gateway（宿主 systemd `:8095`） |
 | 业务应用 | podinfo 6.17.0；webapp（自建三层，复用同一镜像） |
 
 ---
@@ -472,5 +476,6 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 5. **LDAP 组成员变更后要重新登录**：各系统靠登录时的 `memberOf` / `groups` 刷新（`memberof` overlay 由 Harbor 读取）；GitLab CE 无 LDAP 组同步，组权限由 `ldap-gitlab-sync.timer` + API 赋权。
 6. **改网关路由或 Grafana 口令必须重启对应 Deployment**：CM/Secret 是启动时注入，不重启不生效。
 7. **改 `datasource` / 看板后要 reload**：Grafana provisioning 目录挂载，改 CM 后等 kubelet 同步（约 40–60 s）再重启 Pod。
+8. **R1 的 thinking 会吃掉 token 预算**：`deepseek-r1:8b` 在 `num_predict<=1000` 时常全用于思考、`content` 为空，且 `think:false` 无效；AI 研判默认用 `qwen2.5:7b-instruct`，需要强推理时再点名 R1（见 [`AI告警研判.md`](docs/04-可观测与告警/AI告警研判.md) 第 6 节）。
 
 > 文档维护约定：新增/停用任何组件，先改本文件「概览 / 部署形态 / 入口表」，再同步对应 `docs/` 正文，最后跑一次 `python scripts\secrets\scan.py` 与文档断链检查。详细索引与阅读顺序见 [`docs/README.md`](docs/README.md)。
