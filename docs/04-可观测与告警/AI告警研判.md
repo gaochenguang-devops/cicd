@@ -23,7 +23,7 @@
 
 ```
 Alertmanager (ns monitoring)
-   │  critical 路由 continue: true → 同时抄送
+   │  route.receiver=aiops（主线，全部告警先给 AI 网关）
    ▼
 aiops-gateway  (宿主 systemd, :8095, 纯标准库 python3)
    │  /alert   202 异步入队（去重/限速/队列）
@@ -319,7 +319,7 @@ curl -sS http://10.110.6.167:8080/webhook -H 'Content-Type: application/json' \
 
 ## 8. 扩展方向（按性价比排序）
 
-1. ~~告警回推~~（已实现，见第 7 节，待钉钉白名单放开）。
+1. ~~告警回推~~（已实现，见第 7 节，钉钉 + 邮件双通道）。
 2. **语义去重**：用 `bge-m3`（已在 Ollama）给告警文本做 embedding，同源告警聚类后再研判，进一步压 GPU 占用。
 3. **日志主动巡检**：定时把 `kubectl logs --tail` 或 journal 的 ERROR 行批量送 `/diagnose`，异常才写库。
 4. **接 Prometheus**：`/metrics` 已在，加一个 scrape job 就能看研判吞吐与失败率。
@@ -327,7 +327,42 @@ curl -sS http://10.110.6.167:8080/webhook -H 'Content-Type: application/json' \
 
 ---
 
-## 8. 回滚
+## 9. 与 HolmesGPT 的关系（2026-11-29 试跑结论）
+
+HolmesGPT 是 Robusta 团队的**官方开源 AI 调查 agent**（不是脚本），定位就是「拿告警 → 自己调工具取证 → 出根因」。它能直接连 AlertManager：
+
+```bash
+holmes investigate alertmanager --alertmanager-url http://localhost:9093
+```
+
+本环境实测（装在 `/opt/holmes-venv`，`OLLAMA_API_BASE=http://192.168.200.1:11434`，pip 走清华源）：
+
+| 模型 | 表现 | 结论 |
+| --- | --- | --- |
+| `qwen2.5:7b-instruct` | 调一次 `kubernetes_count`，然后**同一个工具连调 10 次**，最后吐「Move on to a different tool」，没有结论 | 不可用 |
+| `qwen3:8b` | 思考链极长、jq 表达式写错 → 工具返回 `no_data` → 直接**编造**「pod-name-1/2/3」 | 不可用，且**有幻觉风险** |
+| `qwen2.5:14b-instruct` | 工具选对、参数正确、结论与工具返回的 JSON 一致（`blackbox-exporter-78b98987c7-7grmc` 存在）；但输出啰嗦、开头混了一段泰语，单次 1–2 分钟 | 可用，但要人工复核 |
+
+三条实践结论：
+
+1. **7B/8B 不能跑 agent 模式**，只会死循环或编数据。这跟单轮 JSON 不一样——单轮任务模型只需输出 JSON，agent 需要连续的 function calling，小模型直接崩。
+2. **14B 是本地跑 HolmesGPT 的底线**，32B 会更稳但显存/内存与延迟翻倍；官方文档也写着 "Ollama can be tricky, we recommend trying a hosted model first"。
+3. **分工**：告警瞬时研判继续用现有单轮 JSON（2–6 s、格式固定、可回归），HolmesGPT 留给「人工发起、要多步取证」的深挖场景（值班同学在终端跑一句 `holmes ask`）。
+
+试跑用的最小命令：
+
+```bash
+export PATH=/opt/holmes-venv/bin:$PATH
+export OLLAMA_API_BASE=http://192.168.200.1:11434
+holmes ask "检查 monitoring 命名空间里有没有 CrashLoopBackOff 的 Pod" \
+  --model ollama_chat/qwen2.5:14b-instruct --max-steps 8
+```
+
+可用的 toolset 有：`kubernetes/core`、`kubernetes/logs`、`kubernetes/kube-prometheus-stack`、`bash`、`core_investigation`（`holmes toolset list` 自检，本环境 28 个里 6 个可用，其余因缺 `az/oc/cilium/hubble/docker` 或未配 token 被跳过）。加 `--max-steps` 限制步数，避免小模型无限循环烧 token。
+
+---
+
+## 10. 回滚
 
 ```bash
 # 只停 AI 研判，不影响告警通知
@@ -335,6 +370,11 @@ systemctl disable --now aiops-gateway
 
 # 撤掉 Alertmanager 的 AI 路由：改 manifests/monitoring/40-alertmanager.yaml
 # 删除 aiops 子路由与 receiver → render/apply → reload
+```
+
+```bash
+# 卸掉 HolmesGPT 试跑环境（不影响线上链路，它只是 CLI）
+rm -rf /opt/holmes-venv
 ```
 
 告警主链路（Alertmanager → dingtalk-bridge）不受影响：AI 路由是 `continue: true` 的旁路。
