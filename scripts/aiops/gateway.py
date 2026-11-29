@@ -43,6 +43,19 @@ MAX_TEXT = int(os.environ.get("AIOPS_MAX_TEXT", "6000"))
 TMPL_LEN = int(os.environ.get("AIOPS_TMPL_LEN", "360"))
 NOTIFY_URL = os.environ.get("AIOPS_NOTIFY_URL", "").strip()
 
+# 根因抑制：这些告警一旦确认，其派生告警在窗口内直接判为噪声，不再调用模型
+ROOT_ALERTS = {x.strip() for x in os.environ.get(
+    "AIOPS_ROOT_ALERTS",
+    "TargetDown,BlackboxExporterDown,NodeExporterDown,KeycloakDown,GrafanaDown,PrometheusDown",
+).split(",") if x.strip()}
+DERIVED_ALERTS = {x.strip() for x in os.environ.get(
+    "AIOPS_DERIVED_ALERTS",
+    "EntryProbeFailed,TLSCertExpiringSoon,TLSCertExpiringCritical,PodNotReady,PodsNotReady,PodCrashLooping,"
+    "NodeDiskUsageHigh,NodeDiskWillFillIn4h,NodeMemoryUsageHigh,NodeLoadHigh,DeploymentReplicasMismatch",
+).split(",") if x.strip()}
+ROOT_WINDOW_SEC = int(os.environ.get("AIOPS_ROOT_WINDOW_SEC", "600"))
+ROOT_STATE = {"until": 0.0, "name": ""}
+
 REDACT_PATTERNS = [
     (re.compile(r"(?i)(password|passwd|pwd|token|secret|api[-_]?key|authorization)([\"']?\s*[=:]\s*[\"']?)([^\s\"',}]{3,})"), r"\1\2***"),
     (re.compile(r"(?i)(bearer)\s+[A-Za-z0-9._\-]{8,}"), r"\1 ***"),
@@ -161,7 +174,7 @@ def ollama_ok() -> dict:
 
 
 STATS = {"received": 0, "deduped": 0, "dropped": 0, "triaged": 0, "failed": 0, "resolved_skipped": 0,
-         "diagnose": 0, "llm_ms_total": 0}
+         "diagnose": 0, "suppressed": 0, "llm_ms_total": 0}
 LOCK = threading.Lock()
 DEDUP = {}
 RECENT = []
@@ -260,7 +273,28 @@ def build_alert_user(alert_payload: dict) -> str:
 
 def triage_alert(job: dict):
     payload = job["payload"]
+    names = [a.get("labels", {}).get("alertname") or "" for a in payload.get("alerts", [])]
     user = build_alert_user(payload)
+    # 根因抑制：根因告警在窗口期内，派生告警不调模型，直接判噪声
+    with LOCK:
+        root_name, root_until = ROOT_STATE["name"], ROOT_STATE["until"]
+    if (root_name and time.time() < root_until
+            and any(n in DERIVED_ALERTS for n in names) and not any(n in ROOT_ALERTS for n in names)):
+        verdict = {
+            "summary": f"根因告警 {root_name} 仍在持续，本条是它的派生态",
+            "impact": "随根因恢复自动消失", "likely_causes": [f"源自 {root_name}"],
+            "next_checks": [f"先看 {root_name} 对应的实例，不要逐条排查本条"],
+            "urgency": "P4", "noise": True,
+            "noise_reason": f"根因抑制：{root_name} 窗口内（剩余 {int(root_until - time.time())}s）",
+        }
+        rec = {"id": job["id"], "kind": "alert", "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+               "receiver": payload.get("receiver"), "status": payload.get("status"),
+               "groupKey": payload.get("groupKey"), "firing": names[:6],
+               "verdict": verdict, "llm_ms": 0, "tokens": 0, "model": "suppressed"}
+        save_record("alert", rec)
+        bump("suppressed")
+        LOG.info("suppressed group=%s by root=%s", payload.get("groupKey"), root_name)
+        return rec
     try:
         res = llm_chat(ALERT_SYSTEM, user)
         verdict = extract_json(res["content"])
@@ -277,6 +311,12 @@ def triage_alert(job: dict):
         bump("triaged")
         LOG.info("triaged group=%s noise=%s urgency=%s ms=%s", payload.get("groupKey"),
                  verdict.get("noise"), verdict.get("urgency"), res["total_ms"])
+        if verdict.get("noise") is False and any(n in ROOT_ALERTS for n in names):
+            root = next(n for n in names if n in ROOT_ALERTS)
+            with LOCK:
+                ROOT_STATE["until"] = time.time() + ROOT_WINDOW_SEC
+                ROOT_STATE["name"] = root
+            LOG.info("root window opened: %s for %ss", root, ROOT_WINDOW_SEC)
         if verdict.get("noise") is False:
             notify_verdict(payload, verdict)
         return rec

@@ -35,6 +35,15 @@ data:
               summary: "宿主机指标采集中断"
               description: "node-exporter 不可达，节点 192.168.200.12 的资源指标已断流。"
 
+          # 探测器自身挂了是根因：13 条入口探测会一起失败，先报这一条
+          - alert: BlackboxExporterDown
+            expr: kube_pod_container_status_ready{namespace="monitoring",pod=~"blackbox-exporter-.*"} == 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: "黑盒探测器不可用（13 条入口探测会跟着报）"
+              description: "blackbox-exporter Pod 未就绪，所有 probe_success 会变 0。先恢复探测器，再判断入口是否真的挂了。"
+
           # 黑盒探测：13 个 *.corp.local 入口任一不可用即告警（Harbor/Jenkins/Sonar/Artifactory 没有原生 /metrics，靠这条兜底）
           - alert: EntryProbeFailed
             expr: probe_success == 0

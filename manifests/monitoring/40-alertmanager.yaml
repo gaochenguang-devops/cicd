@@ -40,6 +40,14 @@ data:
         # 需要静默期/上班时间的告警可以在这里加 time_intervals，当前不做
 
     inhibit_rules:
+      # 探测器自身挂了（根因）：它负责的全部探针结果都是假的，13 条派生告警统一压掉，
+      # 只留 BlackboxExporterDown 一条，避免"探测器一挂、13 个域名全红"。
+      - source_matchers: ['alertname="BlackboxExporterDown"']
+        target_matchers: ['alertname=~"TargetDown|EntryProbeFailed|TLSCertExpiringSoon|TLSCertExpiringCritical"']
+      # TargetDown 已覆盖「同一目标抓不到」，组件级告警（NodeExporterDown 等）只是它的换了名字，压掉重复
+      - source_matchers: ['alertname="TargetDown"']
+        target_matchers: ['alertname=~"NodeExporterDown|KeycloakDown|GrafanaDown"']
+        equal: ['instance']
       # 抓取目标掉线是根因：抑制同实例的派生态（避免"一个 node-exporter 挂了炸出 6 条"）
       - source_matchers: ['alertname="TargetDown"']
         target_matchers: ['severity=~"warning|critical"']

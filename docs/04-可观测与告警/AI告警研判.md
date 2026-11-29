@@ -49,6 +49,38 @@ Ollama (Windows 宿主 192.168.200.1:11434)
 
 ---
 
+## 2.1 降噪：blackbox-exporter 挂掉会怎样（四层拦截）
+
+探测器一挂，`probe_success` 全变 0，本来会炸出「13 条 TargetDown + 13 条 EntryProbeFailed + 证书告警」。现在按四层顺序拦：
+
+| 层 | 在哪 | 做什么 | 效果 |
+| --- | --- | --- | --- |
+| ① 根因识别 | Prometheus 规则 | 新增 `BlackboxExporterDown`：`kube_pod_container_status_ready{pod=~"blackbox-exporter-.*"}==0` 持续 2m | 把「探测器死了」和「某入口真挂了」区分开 |
+| ② 抑制 | Alertmanager `inhibit_rules` | `BlackboxExporterDown` → `TargetDown/EntryProbeFailed/TLSCert*`，**不设 equal，全量压** | 13+13 条派生告警直接不进通知队列 |
+| ③ 分组/去重 | Alertmanager route + 网关 | `group_by=[alertname,namespace,instance]`、`group_wait 10s`；网关再按 `groupKey` 1h 去重 | 同批只算一次 |
+| ④ 根因窗口 | aiops-gateway | 根因告警研判为真后开 600 s 窗口，窗口内派生告警**不调用模型**，直接写 `noise=true` 记录 | 省 GPU，群里不刷屏 |
+
+④ 的判定集合可配（`AIOPS_ROOT_ALERTS` / `AIOPS_DERIVED_ALERTS` / `AIOPS_ROOT_WINDOW_SEC`），默认根因含 `TargetDown / BlackboxExporterDown / NodeExporterDown / KeycloakDown / GrafanaDown / PrometheusDown`，派生含 `EntryProbeFailed / TLSCert* / PodNotReady / PodCrashLooping / NodeDisk* / NodeMemory* / NodeLoadHigh / DeploymentReplicasMismatch`。
+
+实测两段（2026-11-29）：
+
+```
+# ② 抑制层：注入 3 条，只有根因 active
+BlackboxExporterDown  inhibitedBy=[]
+EntryProbeFailed      inhibitedBy=['be7b016223890424']   ← 被根因压住
+TargetDown            inhibitedBy=['be7b016223890424']
+
+# ④ 网关层：先推 TargetDown，再推 EntryProbeFailed
+13:46:09 triaged noise=False urgency=P2 ms=3503
+13:46:09 root window opened: TargetDown for 600s
+13:46:21 suppressed ... by root=TargetDown          ← 未调模型
+stats: triaged=1 suppressed=1 llm_ms_total=3503
+```
+
+结果：探测器挂掉时群里只有 1 条「探测器不可用」+ 1 条 AI 研判，不再是 26 条红点。
+
+---
+
 ## 3. 部署（4 步）
 
 ```powershell
@@ -83,6 +115,9 @@ python scripts\tools\ssh_exec.py "curl -sS http://127.0.0.1:8095/healthz"
 | `AIOPS_MAX_QUEUE` | `12` | 队列上限，满了丢并计 `dropped` |
 | `AIOPS_MAX_TEXT` | `6000` | 送模型前日志截断长度 |
 | `AIOPS_NOTIFY_URL` | 空 | 研判结论回推的 bridge webhook（`http://<bridge ClusterIP>:8080/webhook`）；空则只写库 |
+| `AIOPS_ROOT_ALERTS` | `TargetDown,BlackboxExporterDown,…` | 认定为根因的告警名，研判为真时开窗口 |
+| `AIOPS_DERIVED_ALERTS` | `EntryProbeFailed,TLSCert*,…` | 窗口期内直接判噪声、不调模型的派生告警 |
+| `AIOPS_ROOT_WINDOW_SEC` | `600` | 根因窗口时长 |
 
 ---
 
