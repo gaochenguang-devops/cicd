@@ -82,6 +82,7 @@ python scripts\tools\ssh_exec.py "curl -sS http://127.0.0.1:8095/healthz"
 | `AIOPS_DEDUP_TTL_SEC` | `3600` | 同告警组去重窗口 |
 | `AIOPS_MAX_QUEUE` | `12` | 队列上限，满了丢并计 `dropped` |
 | `AIOPS_MAX_TEXT` | `6000` | 送模型前日志截断长度 |
+| `AIOPS_NOTIFY_URL` | 空 | 研判结论回推的 bridge webhook（`http://<bridge ClusterIP>:8080/webhook`）；空则只写库 |
 
 ---
 
@@ -201,9 +202,52 @@ curl -sS "http://127.0.0.1:8095/diagnose?token=$TOKEN" \
 
 ---
 
-## 7. 扩展方向（按性价比排序）
+## 7. 回推到钉钉（已实现，但被机器人白名单挡住）
 
-1. **告警回推**：`AIOPS_NOTIFY_URL` 填现有钉钉/企业微信 bridge，仅 `noise=false` 时推一条摘要（代码已留开关，默认空）。
+`AIOPS_NOTIFY_URL` 指向已有 `dingtalk-bridge`，网关把研判结论**按 Alertmanager 载荷格式**回推，bridge 用现成的 markdown 渲染进群——不用再写一套钉钉签名逻辑。
+
+```bash
+# /data/aiops/aiops.env
+AIOPS_NOTIFY_URL=http://10.110.6.167:8080/webhook   # ns monitoring 的 dingtalk-bridge ClusterIP
+```
+
+推送内容（bridge 渲染后进群）：
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | `AI 研判：<原告警名>`（severity 沿用原值，图标 🔴/🟠/🔵） |
+| 摘要 | 模型给的 `summary` |
+| 说明 | 现象 / 影响 / 可能原因 / 下一步检查（编号命令）/ 紧急度 |
+
+只推 `noise=false` 的条目；bridge 返回非 200 时网关只记 warning、不重试，避免把钉钉 20 条/分钟的配额刷爆。
+
+### 7.1 实测阻塞：钉钉机器人开了 IP 白名单
+
+```
+钉钉返回 {"errcode":310000,"errmsg":"ip 不在白名单中;请联系群管理员设置机器人安全ip地址段"}
+```
+
+链路本身是通的：网关 → bridge 返回 500 → bridge 日志显示它确实把消息组好了、只是钉钉侧拒收。**这个问题不只是 AI 回推，现有 alertmanager→钉钉 的告警也一直被拒**（bridge 最近 60 条响应里 37 条是 310000）。
+
+两个修法，都在钉钉侧（需要群管理员）：
+
+1. **推荐**：机器人「安全设置」里取消 IP 白名单，只保留「加签」（`DINGTALK_SECRET` 已经配好，bridge 会算 sign）。服务器出口是家宽/移动出口 `223.65.187.78`，会漂，白名单迟早再失效。
+2. 若必须白名单：把集群出口 IP 加进去（当前出口 `223.65.187.78`，需按实际出口维护）。
+
+改完不用动服务器，发一条测试即可验证：
+
+```bash
+curl -sS http://10.110.6.167:8080/webhook -H 'Content-Type: application/json' \
+  -d '{"status":"firing","alerts":[{"status":"firing","labels":{"alertname":"钉钉通道自测","severity":"info","instance":"manual"},"annotations":{"summary":"自测","description":"看到这条说明白名单/加签已生效"},"startsAt":"2026-11-29T14:00:00+08:00"}]}'
+```
+
+`errcode` 为 `0` 即通。之后 AI 研判结论会和普通告警一起进同一个群。
+
+---
+
+## 8. 扩展方向（按性价比排序）
+
+1. ~~告警回推~~（已实现，见第 7 节，待钉钉白名单放开）。
 2. **语义去重**：用 `bge-m3`（已在 Ollama）给告警文本做 embedding，同源告警聚类后再研判，进一步压 GPU 占用。
 3. **日志主动巡检**：定时把 `kubectl logs --tail` 或 journal 的 ERROR 行批量送 `/diagnose`，异常才写库。
 4. **接 Prometheus**：`/metrics` 已在，加一个 scrape job 就能看研判吞吐与失败率。

@@ -189,14 +189,45 @@ def save_record(kind: str, record: dict):
         del RECENT[:-MAX_RECENT]
 
 
-def notify(text: str):
-    """可选：把结论回推到已有机器人（企业微信/钉钉 bridge 的 webhook）。"""
+def notify_verdict(payload: dict, verdict: dict):
+    """把研判结论按 Alertmanager 载荷格式回推到 bridge（钉钉/企业微信共用同一渲染）。
+
+    只推 noise=false 的条目；bridge 返回 500 时不重试，避免刷屏。
+    """
     if not NOTIFY_URL:
         return
+    first = (payload.get("alerts") or [{}])[0]
+    labels = dict(first.get("labels") or {})
+    name = labels.get("alertname", "未知告警")
+    causes = "；".join([str(c) for c in (verdict.get("likely_causes") or [])[:3]]) or "-"
+    checks = "\n".join(f"{i + 1}. {c}" for i, c in enumerate((verdict.get("next_checks") or [])[:4])) or "-"
+    desc = (
+        f"**现象**：{verdict.get('summary', '-')}\n\n"
+        f"**影响**：{verdict.get('impact', '-')}\n\n"
+        f"**可能原因**：{causes}\n\n"
+        f"**下一步检查**：\n{checks}\n\n"
+        f"**紧急度**：{verdict.get('urgency', '-')}　**噪声**：否"
+    )
+    body = {
+        "receiver": "aiops",
+        "status": "firing",
+        "alerts": [{
+            "status": "firing",
+            "labels": {
+                "alertname": f"AI 研判：{name}",
+                "severity": labels.get("severity", "warning"),
+                "instance": labels.get("instance", "-"),
+                "namespace": labels.get("namespace", ""),
+            },
+            "annotations": {"summary": str(verdict.get("summary", ""))[:200], "description": desc},
+            "startsAt": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        }],
+    }
     try:
-        req = urllib.request.Request(NOTIFY_URL, data=json.dumps({"text": text}, ensure_ascii=False).encode(),
+        req = urllib.request.Request(NOTIFY_URL, data=json.dumps(body, ensure_ascii=False).encode(),
                                      headers={"Content-Type": "application/json"})
-        urllib.request.urlopen(req, timeout=10).read()
+        resp = urllib.request.urlopen(req, timeout=10).read().decode()[:200]
+        LOG.info("notify ok: %s", resp)
     except Exception as e:
         LOG.warning("notify failed: %s", e)
 
@@ -247,8 +278,7 @@ def triage_alert(job: dict):
         LOG.info("triaged group=%s noise=%s urgency=%s ms=%s", payload.get("groupKey"),
                  verdict.get("noise"), verdict.get("urgency"), res["total_ms"])
         if verdict.get("noise") is False:
-            notify(f"[AI 研判] {verdict.get('summary','')} / {verdict.get('urgency','')} / 首要检查："
-                   f"{(verdict.get('next_checks') or ['-'])[0]}")
+            notify_verdict(payload, verdict)
         return rec
     except Exception as e:
         bump("failed")
