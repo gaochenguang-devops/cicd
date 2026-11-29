@@ -33,7 +33,7 @@
 | 入口 | 日常走 `https://<服务>.corp.local`（MetalLB VIP `192.168.200.210` + nginx 网关 + 内部 CA 通配符证书，13 个域名）；NodePort 保留为运维应急 |
 | 账号 | OpenLDAP 为唯一账号源 → Keycloak 联邦并签发 OIDC → 5 个系统登录；Artifactory 因 OSS 版限制走 LDAP 直连 |
 | 变更流 | `push main` → 4 stage 流水线 → 写 `deploy` 分支 → ArgoCD 同步 → Pod 滚动更新 |
-| 观测 | 21 个抓取目标、13 条入口黑盒探测、20 条告警规则、4 张 Grafana 看板；告警统一先经 AI 网关研判、再由其回推钉钉（模型故障时原样转发兜底） |
+| 观测 | 21 个抓取目标、13 条入口黑盒探测、20 条告警规则、4 张 Grafana 看板；告警统一先经 AI 网关研判、再由其回推钉钉并同步一份邮件（模型故障时原样转发兜底） |
 | 镜像/制品 | 镜像只进 Harbor（`apps` / `library` 两个项目），二进制制品只进 Artifactory（`build-artifacts`），两者不重叠 |
 
 ---

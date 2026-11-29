@@ -15,7 +15,8 @@ metadata:
   namespace: monitoring
 data:
   bridge.py: |
-    import base64, hashlib, hmac, json, os, time, urllib.parse, urllib.request
+    import base64, hashlib, hmac, json, os, re, smtplib, ssl, time, urllib.parse, urllib.request
+    from email.message import EmailMessage
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from collections import deque
 
@@ -24,6 +25,15 @@ data:
     KEYWORD = os.environ.get("DINGTALK_KEYWORD", "")
     GRAFANA = os.environ.get("GRAFANA_URL", "https://grafana.corp.local")
     PROM = os.environ.get("PROM_URL", "https://prometheus.corp.local")
+
+    # 邮件通道：钉钉之外再发一封同等内容的邮件（钉钉挂了邮件仍走，反之亦然）
+    MAIL_TO = os.environ.get("MAIL_TO", "")
+    MAIL_FROM = os.environ.get("MAIL_FROM") or os.environ.get("SMTP_USER", "")
+    SMTP_HOST = os.environ.get("SMTP_HOST", "")
+    SMTP_PORT = int(os.environ.get("SMTP_PORT", "465"))
+    SMTP_USER = os.environ.get("SMTP_USER", "")
+    SMTP_PASS = os.environ.get("SMTP_PASS", "")
+    MAIL_ON = bool(MAIL_TO and SMTP_HOST and SMTP_USER)
 
     LEVEL_ICON = {"critical": "🔴", "warning": "🟠", "info": "🔵"}
     sent = deque(maxlen=64)   # 钉钉限制 20 条/分钟，做个软限流
@@ -92,6 +102,46 @@ data:
         print("[dingtalk] resp:", resp, flush=True)
         return json.loads(resp) if resp else {}
 
+    # ── 邮件通道 ──────────────────────────────────────────────────────────
+    def md_to_text(md):
+        t = re.sub(r"^#{1,6} ", "", md, flags=re.M)
+        t = t.replace("**", "").replace("`", "")
+        t = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1: \2", t)
+        return t
+
+    def md_to_html(md):
+        rows = []
+        for line in md.splitlines():
+            e = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            e = re.sub(r"^### (.+)$", r"<h3 style='margin:12px 0 6px'>\1</h3>", e)
+            e = re.sub(r"&gt; (.+)$", r"<div style='color:#888'>\1</div>", e)
+            e = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", e)
+            e = re.sub(r"`(.+?)`", r"<code style='background:#f3f3f3;padding:0 3px'>\1</code>", e)
+            e = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"<a href='\2'>\1</a>", e)
+            if e.startswith("- "):
+                e = "&nbsp;&nbsp;• " + e[2:]
+            rows.append(e if e else "<br>")
+        body = "<br>".join(rows)
+        return ("<html><body style=\"font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;"
+                "font-size:14px;line-height:1.7;color:#222\">" + body + "</body></html>")
+
+    def send_mail(subject, markdown):
+        """SMTP over SSL（QQ 邮箱 465）。失败抛异常，由调用方记录，不影响钉钉投递。"""
+        if not MAIL_ON:
+            return {"ok": False, "reason": "mail not configured"}
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = MAIL_FROM
+        msg["To"] = MAIL_TO
+        msg.set_content(md_to_text(markdown))
+        msg.add_alternative(md_to_html(markdown), subtype="html")
+        ctx = ssl.create_default_context()
+        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=15, context=ctx) as s:
+            s.login(SMTP_USER, SMTP_PASS)
+            s.send_message(msg)
+        print("[mail] sent -> %s (%s:%s)" % (MAIL_TO, SMTP_HOST, SMTP_PORT), flush=True)
+        return {"ok": True}
+
     class H(BaseHTTPRequestHandler):
         def _send(self, code, payload=""):
             self.send_response(code)
@@ -102,7 +152,7 @@ data:
 
         def do_GET(self):
             if self.path in ("/healthz", "/"):
-                self._send(200, json.dumps({"ok": True, "webhook": bool(URL), "sign": bool(SECRET)}))
+                self._send(200, json.dumps({"ok": True, "webhook": bool(URL), "sign": bool(SECRET), "mail": MAIL_ON}))
             else:
                 self._send(404, "{}")
 
@@ -118,8 +168,16 @@ data:
                 text = render(p)
                 title = "监控告警（触发）" if p.get("status") != "resolved" else "监控告警（恢复）"
                 r = push(title, text)
+                # 邮件与钉钉互相独立：邮件失败只记日志，不给 AM 500（避免重复重试钉钉）
+                mail = {"ok": False, "reason": "skipped"}
+                try:
+                    mail = send_mail(title, text)
+                except Exception as me:
+                    print("[mail] error:", me, flush=True)
+                    mail = {"ok": False, "reason": str(me)}
                 # 钉钉返回 errcode!=0 时给 AM 500，AM 会重试
                 code = 200 if r.get("errcode", 0) == 0 else 500
+                r["mail"] = mail
                 self._send(code, json.dumps(r, ensure_ascii=False))
             except Exception as e:
                 print("[dingtalk] error:", e, flush=True)
@@ -128,7 +186,7 @@ data:
         def log_message(self, *a):
             pass
 
-    print("[dingtalk] listening :8080  webhook=%s sign=%s" % (bool(URL), bool(SECRET)), flush=True)
+    print("[dingtalk] listening :8080  webhook=%s sign=%s mail=%s" % (bool(URL), bool(SECRET), MAIL_ON), flush=True)
     HTTPServer(("0.0.0.0", 8080), H).serve_forever()
 ---
 apiVersion: apps/v1
@@ -156,6 +214,12 @@ spec:
             - {name: DINGTALK_KEYWORD, valueFrom: {secretKeyRef: {name: dingtalk-bot, key: keyword, optional: true}}}
             - {name: GRAFANA_URL, value: "https://grafana.corp.local"}
             - {name: PROM_URL, value: "https://prometheus.corp.local"}
+            # 邮件通道（QQ 邮箱 SMTP over SSL）。凭据放在 secret alert-mailbox，不入库
+            - {name: SMTP_HOST, value: "smtp.qq.com"}
+            - {name: SMTP_PORT, value: "465"}
+            - {name: MAIL_TO, valueFrom: {secretKeyRef: {name: alert-mailbox, key: mail-to, optional: true}}}
+            - {name: SMTP_USER, valueFrom: {secretKeyRef: {name: alert-mailbox, key: smtp-user, optional: true}}}
+            - {name: SMTP_PASS, valueFrom: {secretKeyRef: {name: alert-mailbox, key: smtp-pass, optional: true}}}
           ports:
             - {name: http, containerPort: 8080}
           readinessProbe:
