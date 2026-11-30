@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
+	"time"
 )
 
 // HeartbeatUpsert 是写探针语句：用 UPSERT 保证幂等，不会因为重复执行而报错。
@@ -68,6 +70,40 @@ func SetSemisync(ctx context.Context, db *sql.DB, on bool) error {
 		v = "ON"
 	}
 	return Exec(ctx, db, "SET GLOBAL rpl_semi_sync_source_enabled="+v)
+}
+
+// SemisyncEnabled 读取服务器上真实的半同步源端开关。
+// 不能拿进程内缓存当真相：my.cnf 里 source_enabled 启动即 ON，两者一旦不一致，
+// 会出现"以为关了、其实还开着"→ 每次提交空等 timeout（默认 3s）。
+func SemisyncEnabled(ctx context.Context, db *sql.DB) (bool, error) {
+	m, err := QueryOne(ctx, db, "SELECT @@global.rpl_semi_sync_source_enabled AS e")
+	if err != nil {
+		return false, err
+	}
+	return m["e"] == "1", nil
+}
+
+// WaitNoActiveTrx 等待活跃事务排空。
+//
+// SET read_only / super_read_only 只阻止新语句开始，已开启的事务仍能提交。
+// 围栏后不等待，就等于允许旧主在"围栏成功→新主提升"之间再落一笔提交。
+func WaitNoActiveTrx(ctx context.Context, db *sql.DB, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if m, err := QueryOne(ctx, db, "SELECT COUNT(*) AS n FROM information_schema.innodb_trx"); err == nil {
+			if n, conv := strconv.Atoi(m["n"]); conv == nil && n == 0 {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("围栏后 %s 内活跃事务仍未排空", timeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 // WriteProbe 单独执行一次写探针，成功返回 nil。

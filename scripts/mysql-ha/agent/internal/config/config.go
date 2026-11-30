@@ -42,6 +42,9 @@ type Config struct {
 	WriteProbeMaxAge  time.Duration // 写探针结果最大年龄
 	SelfDownGrace     time.Duration // 本机自我让位后，禁止重新竞选的冷静期
 	SelfDownThreshold int           // 连续探测失败几次判定"本机 mysqld 已死"
+	WriteProbeFailLimit int         // 连续写探针失败几次判定"本机写不可用"，必须让位
+	PromoteRetryEvery   time.Duration // 提升失败后的重试退避
+	PromoteFailLimit    int           // 提升连续失败几次后放弃本次领导权
 	Cooldown          time.Duration // 两次切主的最小间隔
 	MaxPerHour        int           // 每小时最多切主次数
 	EventTTL          time.Duration // 事件归档保留时长
@@ -105,6 +108,9 @@ func Load() Config {
 		WriteProbeMaxAge:  dur("WRITE_PROBE_MAX_AGE", 10*time.Second),
 		SelfDownGrace:     sec("SELF_DOWN_GRACE", 15),
 		SelfDownThreshold: atoi(env("SELF_DOWN_THRESHOLD", "3"), 3),
+		WriteProbeFailLimit: atoi(env("WRITE_PROBE_FAIL_LIMIT", "3"), 3),
+		PromoteRetryEvery:   sec("PROMOTE_RETRY_SEC", 5),
+		PromoteFailLimit:    atoi(env("PROMOTE_FAIL_LIMIT", "3"), 3),
 		Cooldown:          sec("FAILOVER_COOLDOWN", 300),
 		MaxPerHour:        atoi(env("FAILOVER_MAX_PER_HOUR", "2"), 2),
 		EventTTL:          time.Duration(atoi(env("EVENT_TTL_HOURS", "2160"), 2160)) * time.Hour, // 默认 90 天
@@ -155,6 +161,15 @@ func (c Config) Validate() error {
 	}
 	if c.SelfDownThreshold < 2 {
 		add("SELF_DOWN_THRESHOLD=%d 过小：至少 2 次连续失败才判定本机 mysqld 死亡", c.SelfDownThreshold)
+	}
+	if c.WriteProbeFailLimit < 1 {
+		add("WRITE_PROBE_FAIL_LIMIT=%d 必须 >=1", c.WriteProbeFailLimit)
+	}
+	if c.PromoteRetryEvery < time.Second || c.PromoteRetryEvery > 30*time.Second {
+		add("PROMOTE_RETRY_SEC=%s 越界：应在 1s~30s", c.PromoteRetryEvery)
+	}
+	if c.PromoteFailLimit < 1 {
+		add("PROMOTE_FAIL_LIMIT=%d 必须 >=1", c.PromoteFailLimit)
 	}
 	if c.MaxPerHour < 1 {
 		add("FAILOVER_MAX_PER_HOUR=%d 必须 >=1", c.MaxPerHour)

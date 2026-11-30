@@ -113,3 +113,34 @@ func TestResignIdempotent(t *testing.T) {
 		t.Fatalf("应设置冷静期")
 	}
 }
+
+// P0-1 回归：写探针连续失败必须让位，而不是继续攥着租约让写入口 503。
+func TestWriteFailureDrivesResign(t *testing.T) {
+	a := newTestAgent()
+	a.Cfg.WriteProbeFailLimit = 3
+	a.Cfg.SelfDownGrace = 15 * time.Second
+	a.leaderSelf.Store(true)
+	for i := 0; i < 3; i++ {
+		a.writeFailCount++
+	}
+	if !ShouldResignOnWriteFailure(a.writeFailCount, a.Cfg.WriteProbeFailLimit) {
+		t.Fatalf("连续 3 次写失败应触发让位")
+	}
+	a.Resign("write_probe_failed_3x")
+	if a.leaderSelf.Load() {
+		t.Fatalf("让位后不应仍持有领导权")
+	}
+}
+
+// P0-2 回归：提升真失败后要有退避，不能每 tick 反复围栏 + 反复提升。
+func TestTryPromoteBackoff(t *testing.T) {
+	a := newTestAgent()
+	a.Cfg.PromoteRetryEvery = 5 * time.Second
+	now := time.Now()
+	a.nextPromoteAt = now.Add(3 * time.Second)
+	if err := a.TryPromote(context.Background(), mysqldb.Probe{}, now); err == nil {
+		t.Fatalf("退避期内不应进入提升流程")
+	} else if err.Error() != "promote_backoff" {
+		t.Fatalf("应直接返回 promote_backoff，实际: %v", err)
+	}
+}

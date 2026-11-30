@@ -47,16 +47,38 @@ func (s sqlFencer) Fence(ctx context.Context) error {
 	for i := 0; i < 3; i++ {
 		lastErr = mysqldb.SetReadOnly(ctx, s.db, true)
 		if lastErr == nil {
-			time.Sleep(200 * time.Millisecond)
+			sleepCtx(ctx, 200*time.Millisecond)
 			p := mysqldb.ProbeMySQL(ctx, s.db, false)
-			if p.OK && p.RO {
-				return nil
+			if !p.OK || !p.RO {
+				lastErr = fmt.Errorf("围栏后对端仍可写（probe_ok=%v ro=%v）", p.OK, p.RO)
+				sleepCtx(ctx, 500*time.Millisecond)
+				continue
 			}
-			lastErr = fmt.Errorf("围栏后对端仍可写（probe_ok=%v ro=%v）", p.OK, p.RO)
+			// P0-5：read_only 只挡"新语句"，已开启的事务仍可提交。
+			// 必须等活跃事务排空，否则那笔提交会落在新主之外（双写/丢事务）。
+			if err := mysqldb.WaitNoActiveTrx(ctx, s.db, 3*time.Second); err != nil {
+				lastErr = err
+				if s.log != nil {
+					s.log.Warn("围栏后对端仍有活跃事务", "err", err)
+				}
+				sleepCtx(ctx, 500*time.Millisecond)
+				continue
+			}
+			return nil
 		}
-		time.Sleep(500 * time.Millisecond)
+		sleepCtx(ctx, 500*time.Millisecond)
 	}
 	return lastErr
+}
+
+// sleepCtx 可被取消的 sleep：进程退出/ctx 取消时不该被 2s 的围栏等待拖住。
+func sleepCtx(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
 }
 
 // noneFencer 不做任何围栏，仅调试用。

@@ -45,10 +45,14 @@ type Agent struct {
 	leaderFn      func(context.Context) string
 	epoch         int64
 	writeOKAt     time.Time
+	writeFailCount   int
 	semisyncOn    bool
 	peerDownSince time.Time
 	selfDownSince time.Time
 	selfDownCount int
+	promoteStuckSince time.Time
+	promoteFailCount  int
+	nextPromoteAt     time.Time
 	lastReplTry   time.Time
 	lastState     string
 	fencer        Fencer

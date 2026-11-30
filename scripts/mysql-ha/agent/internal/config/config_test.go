@@ -15,6 +15,7 @@ func valid() Config {
 		WriteProbe: 5 * time.Second, WriteProbeMaxAge: 10 * time.Second,
 		SnapshotMaxAge: 5 * time.Second, SelfDownGrace: 15 * time.Second,
 		SelfDownThreshold: 3, MaxPerHour: 2, Cooldown: 300 * time.Second,
+		WriteProbeFailLimit: 3, PromoteRetryEvery: 5 * time.Second, PromoteFailLimit: 3,
 		FenceMode: FenceSQL, AdminToken: "t",
 	}
 }
@@ -39,6 +40,9 @@ func TestValidateRejects(t *testing.T) {
 		{"阈值过小", func(c *Config) { c.SelfDownThreshold = 1 }},
 		{"write probe 越界", func(c *Config) { c.WriteProbe = 60 * time.Second }},
 		{"无 DSN", func(c *Config) { c.MyDSN = "" }},
+		{"写探针失败阈值非法", func(c *Config) { c.WriteProbeFailLimit = 0 }},
+		{"提升退避越界", func(c *Config) { c.PromoteRetryEvery = 0 }},
+		{"提升失败阈值非法", func(c *Config) { c.PromoteFailLimit = 0 }},
 	}
 	for _, tc := range cases {
 		c := valid()

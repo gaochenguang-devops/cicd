@@ -86,19 +86,37 @@ func (a *Agent) Tick(ctx context.Context) {
 			if err := a.TryPromote(ctx, peer, now); err != nil {
 				state = model.StateFailover
 				reasons = []string{err.Error()}
+				// P0-2 兜底：提升被门禁/对端挡住超过冷静期，就别攥着租约不放
+				if a.promoteStuckSince.IsZero() {
+					a.promoteStuckSince = now
+				} else if ShouldAbandonPromotion(now.Sub(a.promoteStuckSince), a.Cfg.SelfDownGrace) {
+					a.Log.Warn("提升长时间受阻，放弃领导权让对端尝试", "stuck_for", now.Sub(a.promoteStuckSince).String())
+					a.Resign("promote_blocked")
+					state = model.StateDemoting
+				}
 			} else {
 				// 提升成功，本机已可写
 				self.RO, self.SRO = false, false
+				a.promoteStuckSince = time.Time{}
 			}
 		}
 		if state == "" {
-			if peer.OK && peer.RO && peer.ReplSQL {
+			if PeerReplicaHealthy(peer, a.Cfg.Node) {
 				state = model.StateHealthy
 			} else {
 				state = model.StateDegraded
 			}
-			a.WriteProbeIfNeed(ctx)
+			writeOK := a.WriteProbeIfNeed(ctx)
 			a.SemisyncManage(ctx, peer)
+			// P0-1：写探针连续失败 = 本机主库写不了，必须立刻降级让位，
+			// 否则 leader 拿着租约、HAProxy 两个后端全 503，写入口永久断。
+			if !writeOK && ShouldResignOnWriteFailure(a.writeFailCount, a.Cfg.WriteProbeFailLimit) {
+				_ = setReadOnly(ctx, a)
+				a.Log.Error("写探针连续失败，降级让位", "fails", a.writeFailCount)
+				a.Resign(fmt.Sprintf("write_probe_failed_%dx", a.writeFailCount))
+				state = model.StateDemoting
+				reasons = []string{"write_probe_failed"}
+			}
 		}
 
 	// ── 非 leader
@@ -148,7 +166,7 @@ func (a *Agent) Tick(ctx context.Context) {
 		SourceHost: self.Source, LagMs: self.LagMs,
 
 		PeerOK: peer.OK, PeerReadOnly: peer.RO,
-		PeerReplicaOK: peer.OK && peer.RO && peer.ReplSQL && peer.LagMs <= 3000,
+		PeerReplicaOK: PeerReplicaHealthy(peer, a.Cfg.Node),
 		PeerDownMs:    peerDownMs,
 
 		WriteProbeOKAt: writeAt,
@@ -174,25 +192,39 @@ func (a *Agent) Tick(ctx context.Context) {
 }
 
 // WriteProbeIfNeed 按 WRITE_PROBE_SEC 节流执行写探针。
-// 成功刷新 writeOKAt；失败保持旧值，让 /health/rw 因 stale 而拒绝。
-func (a *Agent) WriteProbeIfNeed(ctx context.Context) {
-	if !a.writeOKAt.IsZero() && time.Since(a.writeOKAt) < a.Cfg.WriteProbe {
-		return
+// 返回"当前写路径是否健康"：成功刷新 writeOKAt 并清零失败计数；
+// 失败累加 writeFailCount，让 /health/rw 因 stale 而拒绝，同时驱动让位判定。
+func (a *Agent) WriteProbeIfNeed(ctx context.Context) bool {
+	if !a.writeOKAt.IsZero() && time.Since(a.writeOKAt) < a.Cfg.WriteProbe && a.writeFailCount == 0 {
+		return true
 	}
-	if err := mysqldb.WriteProbe(ctx, a.Self); err == nil {
-		a.writeOKAt = time.Now()
+	if err := mysqldb.WriteProbe(ctx, a.Self); err != nil {
+		a.writeFailCount++
+		a.Log.Warn("写探针失败", "err", err, "consecutive", a.writeFailCount)
+		return false
 	}
+	a.writeOKAt = time.Now()
+	a.writeFailCount = 0
+	return true
 }
 
-// SemisyncManage 按对端是否"健康副本"切换半同步。
-// 单副本场景下对端不健康时必须关掉半同步，否则本机会被自己的 ACK 等待卡死。
+// SemisyncManage 按对端是否真的是"我的健康副本"切换半同步。
+//
+// P0-3：绝不能用内存里的 semisyncOn 当真相——my.cnf 里 source_enabled 启动即 ON，
+// 而 Agent 的零值是 false，两边一旦不一致就会出现"以为关了、其实还开着"的
+// 3s 空转（wait_for_replica_count=1 + timeout=3000）。这里每轮读服务器实际值。
 func (a *Agent) SemisyncManage(ctx context.Context, peer mysqldb.Probe) {
-	want := peer.OK && peer.RO && peer.ReplSQL
-	if want == a.semisyncOn {
+	want := SemisyncWant(peer, a.Cfg.Node)
+	actual, err := mysqldb.SemisyncEnabled(ctx, a.Self)
+	if err != nil {
+		return
+	}
+	a.semisyncOn = actual
+	if actual == want {
 		return
 	}
 	if err := mysqldb.SetSemisync(ctx, a.Self, want); err == nil {
 		a.semisyncOn = want
-		a.Log.Info("半同步切换", "on", want, "peer_healthy", want)
+		a.Log.Info("半同步切换", "on", want, "peer_source", peer.Source)
 	}
 }

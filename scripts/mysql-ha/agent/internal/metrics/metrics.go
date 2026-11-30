@@ -22,6 +22,7 @@ type Metrics struct {
 	FenceFailed     atomic.Int64
 	ResignTotal     atomic.Int64
 	GateBlocked     atomic.Int64
+	GateBypassed    atomic.Int64
 	EventsTotal     atomic.Int64
 	LeaseLostTotal  atomic.Int64
 	SplitBrainTotal atomic.Int64
@@ -73,6 +74,7 @@ func (m *Metrics) Render(w io.Writer, s *model.Snapshot) {
 	fmt.Fprintf(w, "ha_agent_fence_failed_total %d\n", m.FenceFailed.Load())
 	fmt.Fprintf(w, "ha_agent_resign_total %d\n", m.ResignTotal.Load())
 	fmt.Fprintf(w, "ha_agent_gate_blocked_total %d\n", m.GateBlocked.Load())
+	fmt.Fprintf(w, "ha_agent_gate_bypassed_total %d\n", m.GateBypassed.Load())
 	fmt.Fprintf(w, "ha_agent_events_total %d\n", m.EventsTotal.Load())
 	fmt.Fprintf(w, "ha_agent_lease_lost_total %d\n", m.LeaseLostTotal.Load())
 	fmt.Fprintf(w, "ha_agent_split_brain_total %d\n", m.SplitBrainTotal.Load())

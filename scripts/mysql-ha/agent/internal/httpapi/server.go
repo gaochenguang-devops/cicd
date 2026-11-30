@@ -85,6 +85,12 @@ func (s *Server) handleRO(w http.ResponseWriter, _ *http.Request) {
 			denySnap(w, snap, "replica_not_running")
 			return
 		}
+		// P0-4：副本必须从当前 leader 复制。旧主降级后可能还挂着指向旧源的链路，
+		// 相对旧源"滞后 0"但对当前主库可能落后很多，不能拿来承接读。
+		if snap.SourceHost == "" || snap.SourceHost != snap.Leader {
+			denySnap(w, snap, "replica_source_mismatch")
+			return
+		}
 		if snap.LagMs > 3000 {
 			denySnap(w, snap, fmt.Sprintf("lag_%dms>3000ms", snap.LagMs))
 			return
