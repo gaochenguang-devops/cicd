@@ -35,7 +35,7 @@ func TestValidateRejects(t *testing.T) {
 		{"margin 过小", func(c *Config) { c.PromoteMargin = 0 }},
 		{"node 与 peer 相同", func(c *Config) { c.Peer = c.Node }},
 		{"fence 模式非法", func(c *Config) { c.FenceMode = "ssh" }},
-		{"exec 无占位符", func(c *Config) { c.FenceMode = FenceExec; c.FenceCmd = "systemctl stop mysqld" }},
+		{"exec 模式已移除", func(c *Config) { c.FenceMode = "exec" }},
 		{"阈值过小", func(c *Config) { c.SelfDownThreshold = 1 }},
 		{"write probe 越界", func(c *Config) { c.WriteProbe = 60 * time.Second }},
 		{"无 DSN", func(c *Config) { c.MyDSN = "" }},

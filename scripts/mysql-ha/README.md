@@ -74,7 +74,7 @@ go vet ./...
 | `WRITE_PROBE_SEC` / `WRITE_PROBE_MAX_AGE` | 5 / 10s | 写探针间隔与结果有效时长 |
 | `SELF_DOWN_THRESHOLD` / `SELF_DOWN_GRACE` | 3 / 15s | 连续探测失败几次判死；让位后多久不重新竞选 |
 | `FAILOVER_COOLDOWN` / `FAILOVER_MAX_PER_HOUR` | 300s / 2 | 切主频次门禁 |
-| `FENCE_MODE` / `FENCE_CMD` | sql / `ssh root@%s 'systemctl stop mysqld'` | 围栏方式：sql(默认) / exec / none |
+| `FENCE_MODE` | sql / none | 围栏方式：默认 sql（连对端 mysqld 执行只读）；Agent 不提供 SSH/命令停对端进程 |
 | `SNAPSHOT_MAX_AGE` | 5s | `/healthz` 判定"Agent 还活着"的快照年龄上限 |
 | `REPL_USER` / `REPL_PASS` | repl / *** | 建链账号 |
 | `ADMIN_TOKEN` | *** | `/admin/unfreeze` 的 `X-HA-Token`，启动校验非空 |

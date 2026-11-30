@@ -12,11 +12,15 @@ import (
 	"time"
 )
 
-// 围栏模式
+// 围栏模式。
+//
+// 设计边界：Agent 的职责是"保证本机 MySQL"，不通过 SSH / 外部命令去动对端进程。
+// 因此只保留两种模式：
+//   - sql  ：连到对端 mysqld 执行 SET read_only=1（纯 SQL，不碰进程）
+//   - none ：不做围栏，仅调试用
 const (
-	FenceSQL  = "sql"  // 通过 SQL 把对端置为只读（单机验证环境的默认手段）
-	FenceExec = "exec" // 通过外部命令停对端 mysqld（生产 L2，预留接口）
-	FenceNone = "none" // 不做任何围栏（仅调试用，等于放弃双主保护）
+	FenceSQL  = "sql"
+	FenceNone = "none"
 )
 
 // Config 是 ha-agent 全部运行参数。
@@ -43,7 +47,6 @@ type Config struct {
 	EventTTL          time.Duration // 事件归档保留时长
 
 	FenceMode  string
-	FenceCmd   string // FenceMode=exec 时的命令模板，%s 会被替换为对端地址
 	AdminToken string
 	Version    string
 }
@@ -107,7 +110,6 @@ func Load() Config {
 		EventTTL:          time.Duration(atoi(env("EVENT_TTL_HOURS", "2160"), 2160)) * time.Hour, // 默认 90 天
 
 		FenceMode:  env("FENCE_MODE", FenceSQL),
-		FenceCmd:   os.Getenv("FENCE_CMD"),
 		AdminToken: os.Getenv("ADMIN_TOKEN"),
 		Version:    env("AGENT_VERSION", "dev"),
 	}
@@ -159,12 +161,8 @@ func (c Config) Validate() error {
 	}
 	switch c.FenceMode {
 	case FenceSQL, FenceNone:
-	case FenceExec:
-		if !strings.Contains(c.FenceCmd, "%s") {
-			add("FENCE_MODE=exec 时 FENCE_CMD 必须包含 %%s（对端地址占位符）")
-		}
 	default:
-		add("FENCE_MODE=%q 非法：只支持 sql|exec|none", c.FenceMode)
+		add("FENCE_MODE=%q 非法：只支持 sql|none（Agent 不提供通过 SSH/命令停对端进程的能力）", c.FenceMode)
 	}
 	if c.AdminToken == "" && c.FenceMode == FenceSQL {
 		add("ADMIN_TOKEN 为空：/admin/unfreeze 将不可用（可用但请显式设置）")
