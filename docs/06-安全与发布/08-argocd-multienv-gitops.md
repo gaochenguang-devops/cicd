@@ -112,3 +112,82 @@ kubectl -n argocd rollout restart deploy/argocd-server   # RBAC 生效
 kubectl -n dev-app get ro demo-nginx -o jsonpath='{.status.phase} {.status.abort}'
 # 2) 推回好镜像 -> Healthy
 ```
+
+## 6. 生产环境部署：怎么走、实测到哪一步
+
+### 6.1 首次部署（已实测通过）
+
+```bash
+# 1. 平台侧一次性准备（与业务发布解耦，做一次就行）
+kubectl apply -f manifests/rollouts/00-crds.yaml -f manifests/rollouts/10-controller.yaml
+kubectl apply -f manifests/argocd/00-namespaces.yaml -f manifests/argocd/10-projects.yaml
+kubectl apply -f manifests/argocd/20-applicationset.yaml -f manifests/argocd/30-rbac.yaml
+kubectl -n argocd rollout restart deploy/argocd-server
+
+# 2. 业务侧：先在 GitLab 上让 prod 清单经 MR 合并（审批第一层）
+#    然后由 release manager 在 ArgoCD UI 点 demo-prod 的 SYNC（第二层）
+#    等价命令行：
+kubectl -n argocd patch app demo-prod --type merge \
+  -p '{"operation":{"initiatedBy":{"username":"release-manager"},"sync":{"revision":"main","prune":false}}}'
+```
+
+实测结果：`Synced / Healthy`，prod-app 起 3 个 nginx（hash 5554bd6dc6），配额占用 `pods 3/20`。
+
+**关键行为**：首次部署**跳过全部 canary steps**——没有 stable ReplicaSet 可比，Rollouts 直接按 replicas 拉起。所以"第一次上线看不到灰度闸口"是正常的，别误以为闸口失效。
+
+### 6.2 第二次及以后的发布（手工闸口已实测）
+
+改了一次 template（加 `release: v2` 标签）制造 revision 2，再手动 SYNC：
+
+```
+Rollout: Paused | CanaryPauseStep | step=0 | pauseConditions=[{"reason":"CanaryPauseStep"}]
+App:     Synced | Suspended
+```
+
+此时 stable 3 个旧 Pod 仍在服务，新 revision 的 ReplicaSet 已建但 0 副本——这就是 `pause: {}` 的"人工 Promote 闸口"。
+
+Promote（本机没装 kubectl-argo-rollouts 插件，用等价 patch）：
+
+```bash
+# 移除当前 pause 步骤 = 点 Promote
+kubectl -n prod-app patch rollout demo-nginx --type=json \
+  -p '[{"op":"replace","path":"/spec/strategy/canary/steps","value":[{"analysis":{"templates":[{"templateName":"demo-nginx-ready"}]}},{"pause":{}}]}]'
+# 全部放行
+kubectl -n prod-app patch rollout demo-nginx --type=json -p '[{"op":"replace","path":"/spec/strategy/canary/steps","value":[]}]'
+```
+
+实测：AnalysisRun 建出来了、Prometheus 查询 `Measurement Completed. Result: Successful`，但受两个限制，它在这套环境里只是"看着过了"：
+
+1. **手写精简 CRD 下 `kubectl get analysisrun` 读不到 `.status`**（controller 日志说 `Patch status successfully`，对象里却是空的），排查/审计不可靠；
+2. **没有 trafficRouting 时，canary ReplicaSet 一直 0 副本**，所谓"灰度期"新旧版本并没有并存跑流量，指标闸口验的不是新版本的业务表现。
+
+→ 生产必须补齐：官方 install.yaml 的完整 CRD、Ingress/nginx 或 mesh 做 trafficRouting（`setWeight`/`setCanaryScale` 才允许）、真实业务指标（5xx 率 / P99 延迟），否则这套 prod 闸口是装饰。
+
+### 6.3 生产与 demo 环境的 8 处差异（这条线必改）
+
+| 项 | 本环境现状 | 生产要改成 |
+|---|---|---|
+| CRD | 手写精简、`preserve-unknown-fields` | 官方 `install.yaml` 的完整 schema |
+| 控制器 | 1 副本、`quay.io/argoproj/argo-rollouts:v1.8.1` | ≥2 副本 + PDB + 反亲和；镜像 pin digest 并转存 Harbor |
+| 镜像引用 | `newTag: 1.27-alpine` | `newDigest: sha256:...`（prod overlay 改成 digest） |
+| 灰度模型 | pause + progressDeadlineAbort（副本级） | trafficRouting（nginx ingress canary annotation / istio）按权重放量 |
+| 指标闸口 | KSM 就绪数（只能证明有 Pod） | 业务 5xx 率、P99、下游依赖错误率 |
+| RBAC 组 | `corp-devs/corp-sre/corp-release-manager` 占位 | 换成 Keycloak 实际组名 + `scopes: [groups, email]` |
+| 配额 | cpu req 2 / lim 4、mem 3Gi/6Gi | 按真实峰值 ×1.5 重算，并加 LimitRange 默认值 |
+| 审批留痕 | Application 注解 + 事件 | 再接 notifications → 钉钉/飞书审批群，附 MR 链接与 commit |
+
+### 6.4 回滚的三种口径
+
+```bash
+# 1) ArgoCD 回到上一个 Git 提交（改清单 = 回滚，最干净）
+git revert <commit> && git push && 在 UI 点 SYNC
+
+# 2) Rollouts 回到上个 revision（镜像层面，不走 Git）
+kubectl -n prod-app patch rollout demo-nginx --type=json \
+  -p '[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"<上一版镜像>"}]'
+# 或 kubectl argo rollouts undo demo-nginx
+
+# 3) 紧急止血：Rollout abort（保留 stable，不切新版本）
+kubectl -n prod-app patch rollout demo-nginx --type=merge -p '{"spec":{"paused":true}}'
+```
+

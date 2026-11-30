@@ -5,7 +5,7 @@ resources:
   - ../../base
   - analysis.yaml
 # 生产只认 digest：tag 被重推也不会静默换版本
-# 发布时由 CI 把 newTag 换成 newDigest（sha256:...），不要写浮动 tag
+# 正式发布由 CI 把 newTag 换成 newDigest（sha256:...），不要写浮动 tag
 images:
   - name: nginx
     newTag: 1.27-alpine
@@ -19,5 +19,9 @@ patches:
         path: /spec/strategy/canary/steps
         value:
           - pause: {}
-          - analysis: {templates: [{templateName: demo-nginx-error-rate}]}
+          - analysis: {templates: [{templateName: demo-nginx-ready}]}
           - pause: {}
+      # 演示用：加一个标签制造 revision 2，触发真实灰度流程
+      - op: add
+        path: /spec/template/metadata/labels/release
+        value: v2

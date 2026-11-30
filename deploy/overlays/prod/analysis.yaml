@@ -1,26 +1,28 @@
-# 生产灰度闸口：5xx 比例。指标不存在时 analysis 判失败 → 自动 abort，
-# 这是刻意的 fail-safe（"看不见就不放量"）。
-# 接入业务指标后把 query 换成你自己的（Nginx ingress / 应用 http_requests_total）。
+# 生产灰度闸口（demo 版：就绪数闸门）
+#
+# 说明：这是"能在这个集群真跑通"的闸口——查询 kube-state-metrics 里 prod-app
+# 的 nginx 容器就绪数。接入业务指标后，把它换成错误率/延迟，例如：
+#   sum(rate(nginx_http_requests_total{namespace="{{args.ns}}",status=~"5.."}[2m]))
+#   / clamp_min(sum(rate(nginx_http_requests_total{namespace="{{args.ns}}"}[2m])), 1e-9)
+#
+# 语义刻意是 fail-safe：查不到数据 = 失败 = abort（"看不见就不放量"）。
 apiVersion: argoproj.io/v1alpha1
 kind: AnalysisTemplate
 metadata:
-  name: demo-nginx-error-rate
+  name: demo-nginx-ready
   labels: {app: demo-nginx}
 spec:
   args:
     - name: ns
       value: prod-app
   metrics:
-    - name: error-rate
-      interval: 30s
-      count: 4
+    - name: ready-pods
+      interval: 20s
+      count: 2
       failureLimit: 1
-      successCondition: result[0] < 0.01
+      successCondition: result[0] >= 1
       provider:
         prometheus:
           address: http://prometheus.monitoring.svc.cluster.local:9090
           query: |
-            (sum(rate(nginx_http_requests_total{namespace="{{args.ns}}",status=~"5.."}[2m]))
-             or vector(0))
-            /
-            clamp_min(sum(rate(nginx_http_requests_total{namespace="{{args.ns}}"}[2m])), 1e-9)
+            sum(kube_pod_container_status_ready{namespace="{{args.ns}}",container="nginx"})
