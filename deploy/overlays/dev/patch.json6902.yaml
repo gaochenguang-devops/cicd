@@ -1,0 +1,8 @@
+# JSON6902：CRD 没有 schema，strategic-merge patch 会被 kustomize 拒绝
+- op: replace
+  path: /spec/replicas
+  value: 2
+- op: replace
+  path: /spec/strategy/canary/steps
+  value:
+    - pause: {duration: 20s}

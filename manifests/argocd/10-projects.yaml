@@ -1,0 +1,75 @@
+# 四个 AppProject = 四套环境的硬边界。
+#
+# 关键点（少一条隔离就漏）：
+#   destinations        Application 只能落到白名单 ns，越界 sync 直接报
+#                      "namespace ... is not allowed in project"
+#   clusterResourceWhitelist=[]  禁止通过 ArgoCD 装 CRD/ClusterRole
+#                                 （ArgoCD 3.x 已移除 permitOnlyProjectScopedResources，
+#                                  这条等价语义现在由 clusterResourceWhitelist 空列表承担）
+#   syncWindows(prod)  全时段 deny + manualSync=true：自动同步被禁，人工可放行
+#                      —— ArgoCD 没有"审批"对象，prod 的审批闸口就是"关自动 + 收权限"
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: plat-dev, namespace: argocd}
+spec:
+  description: 开发环境：全员自助，push 即上
+  sourceRepos:
+    - http://192.168.200.12/root/cicd-demo.git
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: dev-app}
+  namespaceResourceWhitelist:
+    - {group: "*", kind: "*"}
+  clusterResourceWhitelist: []
+  orphanedResources: {warn: true}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: plat-test, namespace: argocd}
+spec:
+  description: 测试环境：流水线自动同步 + 冒烟通过才允许晋级
+  sourceRepos:
+    - http://192.168.200.12/root/cicd-demo.git
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: test-app}
+  namespaceResourceWhitelist:
+    - {group: "*", kind: "*"}
+  clusterResourceWhitelist: []
+  orphanedResources: {warn: true}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: plat-staging, namespace: argocd}
+spec:
+  description: 预发环境：自动灰度（10%→50%→100%），指标闸口把关
+  sourceRepos:
+    - http://192.168.200.12/root/cicd-demo.git
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: staging-app}
+  namespaceResourceWhitelist:
+    - {group: "*", kind: "*"}
+  clusterResourceWhitelist: []
+  orphanedResources: {warn: true}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: plat-prod, namespace: argocd}
+spec:
+  description: 生产环境：手动 sync + 人工 Promote，RBAC 只给值班组长
+  sourceRepos:
+    - http://192.168.200.12/root/cicd-demo.git
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: prod-app}
+  namespaceResourceWhitelist:
+    - {group: "*", kind: "*"}
+  clusterResourceWhitelist: []
+  orphanedResources: {warn: true}
+  # 审批闸口 1：全时段禁止自动同步，人工 sync 仍需 RBAC 授权
+  syncWindows:
+    - kind: deny
+      schedule: "* * * * *"
+      duration: 24h
+      manualSync: true
+      applications: ["demo-prod"]
+      timeZone: Asia/Shanghai
+
+

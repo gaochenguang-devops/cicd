@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: prod-app
+resources:
+  - ../../base
+  - analysis.yaml
+# 生产只认 digest：tag 被重推也不会静默换版本
+# 发布时由 CI 把 newTag 换成 newDigest（sha256:...），不要写浮动 tag
+images:
+  - name: nginx
+    newTag: 1.27-alpine
+patches:
+  - target: {kind: Rollout, name: demo-nginx}
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+      - op: replace
+        path: /spec/strategy/canary/steps
+        value:
+          - pause: {}
+          - analysis: {templates: [{templateName: demo-nginx-error-rate}]}
+          - pause: {}

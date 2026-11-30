@@ -1,0 +1,26 @@
+# 生产灰度闸口：5xx 比例。指标不存在时 analysis 判失败 → 自动 abort，
+# 这是刻意的 fail-safe（"看不见就不放量"）。
+# 接入业务指标后把 query 换成你自己的（Nginx ingress / 应用 http_requests_total）。
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: demo-nginx-error-rate
+  labels: {app: demo-nginx}
+spec:
+  args:
+    - name: ns
+      value: prod-app
+  metrics:
+    - name: error-rate
+      interval: 30s
+      count: 4
+      failureLimit: 1
+      successCondition: result[0] < 0.01
+      provider:
+        prometheus:
+          address: http://prometheus.monitoring.svc.cluster.local:9090
+          query: |
+            (sum(rate(nginx_http_requests_total{namespace="{{args.ns}}",status=~"5.."}[2m]))
+             or vector(0))
+            /
+            clamp_min(sum(rate(nginx_http_requests_total{namespace="{{args.ns}}"}[2m])), 1e-9)

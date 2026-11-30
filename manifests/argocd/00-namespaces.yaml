@@ -1,0 +1,70 @@
+# 四套环境：命名空间 + 配额
+# 顺序：先建 ns，再建 AppProject，最后 ApplicationSet 才能同步
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dev-app
+  labels: {env: dev, managed-by: argocd}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: test-app
+  labels: {env: test, managed-by: argocd}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: staging-app
+  labels: {env: staging, managed-by: argocd}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: prod-app
+  labels: {env: prod, managed-by: argocd}
+---
+# 配额：单节点集群，防止某个环境把资源吃光
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: env-quota, namespace: dev-app}
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 2Gi
+    limits.cpu: "4"
+    limits.memory: 4Gi
+    pods: "20"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: env-quota, namespace: test-app}
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 2Gi
+    limits.cpu: "4"
+    limits.memory: 4Gi
+    pods: "20"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: env-quota, namespace: staging-app}
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 3Gi
+    limits.cpu: "4"
+    limits.memory: 6Gi
+    pods: "20"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: env-quota, namespace: prod-app}
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 3Gi
+    limits.cpu: "4"
+    limits.memory: 6Gi
+    pods: "20"

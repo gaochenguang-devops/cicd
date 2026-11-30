@@ -1,0 +1,89 @@
+# Argo Rollouts 控制器（单节点 demo 版）
+#
+# 镜像：quay.io/argoproj/argo-rollouts:v1.8.1
+#   注意 docker.io/argoproj/argo-rollouts:latest 实际是 2021 年的 v1.1.0，
+#   它在 K8s 1.32 上会卡在 informer 同步（list ingresses.extensions 已移除），
+#   表现为 metrics 端口不起、readiness 一直失败，不要用。
+# 生产建议 pin digest，并改用官方 install.yaml 的完整 CRD。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argo-rollouts
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: argo-rollouts, namespace: argo-rollouts}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: argo-rollouts}
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["rollouts", "rollouts/status", "rollouts/finalizers",
+                "analysistemplates", "clusteranalysistemplates",
+                "analysisruns", "analysisruns/status",
+                "experiments", "experiments/status"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "services", "configmaps", "secrets", "events"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets", "deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # v1.1.0 的 informer 还会同步 Job（AnalysisRun 的 job provider）与旧 extensions 组 Ingress
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io", "extensions"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  # v1.8 用 Lease 做 leader election，缺这条会一直 "cannot get resource leases"
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: argo-rollouts}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: argo-rollouts}
+subjects:
+  - {kind: ServiceAccount, name: argo-rollouts, namespace: argo-rollouts}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: argo-rollouts, namespace: argo-rollouts}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: argo-rollouts}}
+  template:
+    metadata:
+      labels: {app: argo-rollouts}
+    spec:
+      serviceAccountName: argo-rollouts
+      containers:
+        - name: argo-rollouts
+          image: quay.io/argoproj/argo-rollouts:v1.8.1
+          imagePullPolicy: IfNotPresent
+          # v1.8.1 的 healthz flag 是驼峰 --healthzPort（metrics 仍是 --metricsport）
+          args: ["--loglevel", "info", "--healthzPort", "8080", "--metricsport", "8090"]
+          ports:
+            - {name: healthz, containerPort: 8080}
+            - {name: metrics, containerPort: 8090}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: argo-rollouts-metrics, namespace: argo-rollouts}
+spec:
+  selector: {app: argo-rollouts}
+  ports:
+    - {name: metrics, port: 8090, targetPort: 8090}

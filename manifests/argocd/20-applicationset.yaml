@@ -1,0 +1,99 @@
+# 一份模板生成多套 Application，避免手写漂移。
+#
+# 关键设计：拆成两个 ApplicationSet，而不是一个模板里塞 if/else。
+#   1) 模板本身是合法 YAML —— kubectl/CI 能直接校验，不会被 {{- if }} 写坏；
+#   2) 生产模板里根本不存在 automated 字段 → "生产不可能自动同步"是结构约束，
+#      不是靠一个布尔值祈祷它别被改错。
+#
+# 注：automated.prune 用字面 true —— 模板里不能安全地插布尔变量，
+#     `prune: {{ .x }}` 在 YAML 阶段就会被当成 flow map 解析失败。
+#     若某环境要关 prune，就把它从 demo-auto 的 generator 里移出、单独建 Set。
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: demo-auto
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - list:
+        elements:
+          - env: dev
+            project: plat-dev
+            ns: dev-app
+          - env: test
+            project: plat-test
+            ns: test-app
+          - env: staging
+            project: plat-staging
+            ns: staging-app
+  template:
+    metadata:
+      name: "demo-{{.env}}"
+      labels:
+        env: "{{.env}}"
+        tier: auto
+    spec:
+      project: "{{.project}}"
+      source:
+        repoURL: http://192.168.200.12/root/cicd-demo.git
+        targetRevision: main
+        path: "deploy/overlays/{{.env}}"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{.ns}}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false      # ns 由 00-namespaces.yaml 管，Application 不准自建
+          - ApplyOutOfSyncOnly=true
+          - PrunePropagationPolicy=foreground
+        retry:
+          limit: 3
+          backoff: {duration: 10s, factor: 2, maxDuration: 3m}
+---
+# 生产：模板里没有 automated、没有 prune。
+# 三道闸口叠加：本模板（无自动同步）+ plat-prod syncWindows deny + RBAC 只给 release manager。
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: demo-prod
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - list:
+        elements:
+          - env: prod
+            project: plat-prod
+            ns: prod-app
+  template:
+    metadata:
+      name: "demo-{{.env}}"
+      labels:
+        env: "{{.env}}"
+        tier: manual
+      annotations:
+        # 留痕：谁在什么时候点的 sync 记进 Application 注解/事件
+        approval.policy: "git-MR + argocd-manual-sync + rollout-promote"
+    spec:
+      project: "{{.project}}"
+      source:
+        repoURL: http://192.168.200.12/root/cicd-demo.git
+        targetRevision: main
+        path: "deploy/overlays/{{.env}}"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{.ns}}"
+      syncPolicy:
+        syncOptions:
+          - CreateNamespace=false
+          - ApplyOutOfSyncOnly=true
+          - PrunePropagationPolicy=foreground
+        retry:
+          limit: 3
+          backoff: {duration: 10s, factor: 2, maxDuration: 3m}

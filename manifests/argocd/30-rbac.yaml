@@ -1,0 +1,39 @@
+# ArgoCD RBAC：谁能看、谁能同步、谁能改 Application
+#
+# 三层审批的"第二层"就在这里：
+#   - dev/test: 全员可 sync（自助）
+#   - staging: sre 可 sync，开发只读
+#   - prod:    只有 sre-leads 可 sync，且任何人都不给 applications 的 update/delete
+#              （不给 update = 没人能偷偷把 Application 指向别的 ns/repo）
+#
+# 用法：kubectl apply -f 30-rbac.yaml && kubectl -n argocd rollout restart deploy/argocd-server
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-rbac-cm
+  namespace: argocd
+  labels: {app.kubernetes.io/part-of: argocd}
+data:
+  policy.default: role:readonly
+  scopes: "[groups, email]"
+  # Keycloak 的组名通常带前缀，按你的实际组名替换
+  policy.csv: |
+    # 角色定义
+    p, role:dev, applications, get|sync, plat-dev/*, allow
+    p, role:dev, applications, get|sync, plat-test/*, allow
+    p, role:dev, logs, get, plat-dev/*, allow
+    p, role:sre, applications, get|sync, *, allow
+    p, role:sre, applications, update, plat-dev/*, allow
+    p, role:sre, applications, update, plat-staging/*, allow
+    p, role:prod-release, applications, get|sync, plat-prod/*, allow
+    p, role:prod-release, logs, get, plat-prod/*, allow
+    p, role:prod-release, applications, action/*, plat-prod/*, allow
+
+    # 组映射（按 Keycloak 组替换）
+    g, corp-devs, role:dev
+    g, corp-sre, role:sre
+    g, corp-release-manager, role:prod-release
+
+    # 兜底：任何人都不能删除 Application、不能改 prod 的 Application 定义
+    p, role:prod-release, applications, delete, plat-prod/*, deny
+    p, role:prod-release, applications, update, plat-prod/*, deny

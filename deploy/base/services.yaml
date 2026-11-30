@@ -1,0 +1,23 @@
+# stable Service：对外入口，Rollouts 会往 selector 里注入 rollouts-pod-template-hash
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-nginx
+  labels: {app: demo-nginx, managed-by: argocd}
+spec:
+  type: ClusterIP
+  selector: {app: demo-nginx}
+  ports:
+    - {name: http, port: 80, targetPort: 80}
+---
+# canary Service：灰度期间的临时入口，只指向 canary ReplicaSet
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-nginx-canary
+  labels: {app: demo-nginx, managed-by: argocd}
+spec:
+  type: ClusterIP
+  selector: {app: demo-nginx}
+  ports:
+    - {name: http, port: 80, targetPort: 80}

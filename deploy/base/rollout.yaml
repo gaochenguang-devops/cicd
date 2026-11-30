@@ -1,0 +1,48 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: demo-nginx
+  labels:
+    app: demo-nginx
+    managed-by: argocd
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  # 超时即中止并回滚（注意这两个字段在 spec 顶层，不在 strategy.canary 下）
+  progressDeadlineSeconds: 60
+  progressDeadlineAbort: true
+  selector:
+    matchLabels:
+      app: demo-nginx
+  strategy:
+    canary:
+      stableService: demo-nginx
+      canaryService: demo-nginx-canary
+      maxSurge: 1
+      maxUnavailable: 0
+      # 没有 Ingress/Mesh，setCanaryScale/setWeight 都会报
+      # "requires TrafficRouting"，所以灰度靠：
+      #   观察窗口(pause) + 进度超时自动 abort(progressDeadlineAbort)
+      steps:
+        - pause: {duration: 20s}
+  template:
+    metadata:
+      labels:
+        app: demo-nginx
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 96Mi
+          readinessProbe:
+            httpGet: {path: /, port: 80}
+            initialDelaySeconds: 3
+            periodSeconds: 5
