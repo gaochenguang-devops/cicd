@@ -27,6 +27,7 @@ type Metrics struct {
 	LeaseLostTotal  atomic.Int64
 	SplitBrainTotal atomic.Int64
 	TickPanicTotal  atomic.Int64
+	ConsistencyViolation atomic.Int64
 
 	// gauges（由 tick 写）
 	SnapshotAgeMs   atomic.Int64
@@ -35,6 +36,7 @@ type Metrics struct {
 	WriteProbeAgeMs atomic.Int64
 	LeaseRemainSec  atomic.Int64
 	PeerDownMs      atomic.Int64
+	GtidGapTx       atomic.Int64
 	StateCode       atomic.Int64 // 状态字符串的哈希不稳定，这里只用来做简单变化检测
 }
 
@@ -57,6 +59,10 @@ func (m *Metrics) Render(w io.Writer, s *model.Snapshot) {
 		fmt.Fprintf(w, "ha_agent_frozen{node=%q} %d\n", s.Node, b(s.Frozen))
 		fmt.Fprintf(w, "ha_agent_semisync_on{node=%q} %d\n", s.Node, b(s.SemisyncOn))
 		fmt.Fprintf(w, "ha_agent_peer_up{node=%q} %d\n", s.Node, b(s.PeerOK))
+		fmt.Fprintf(w, "ha_agent_gtid_gap_tx{node=%q} %d\n", s.Node, s.GtidGap)
+		fmt.Fprintf(w, "ha_agent_errant_uuid_count{node=%q} %d\n", s.Node, s.ErrantUUIDs)
+		fmt.Fprintf(w, "ha_agent_replica_error{node=%q} %d\n", s.Node, b(s.ReplIOError != "" || s.ReplSQLError != ""))
+		fmt.Fprintf(w, "ha_agent_gtid_diverge{node=%q} %d\n", s.Node, b(s.GtidDiverge != ""))
 	}
 
 	// 通用 gauge
@@ -79,4 +85,5 @@ func (m *Metrics) Render(w io.Writer, s *model.Snapshot) {
 	fmt.Fprintf(w, "ha_agent_lease_lost_total %d\n", m.LeaseLostTotal.Load())
 	fmt.Fprintf(w, "ha_agent_split_brain_total %d\n", m.SplitBrainTotal.Load())
 	fmt.Fprintf(w, "ha_agent_tick_panic_total %d\n", m.TickPanicTotal.Load())
+	fmt.Fprintf(w, "ha_agent_consistency_violation_total %d\n", m.ConsistencyViolation.Load())
 }

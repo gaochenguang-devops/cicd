@@ -112,3 +112,53 @@ func covered(iv interval, merged []interval) bool {
 	}
 	return false
 }
+
+// GTIDUUIDs 统计每个 server_uuid 名下的事务总数。
+// 用于检测 errant transaction：正常集群里集合只应包含"本机 uuid + 主库 uuid"，
+// 出现第三个 uuid 说明有人手工在副本上写过（或历史遗留的脏事务）。
+func GTIDUUIDs(s string) map[string]int64 {
+	out := map[string]int64{}
+	for uuid, ivs := range parseGTID(s) {
+		var n int64
+		for _, iv := range mergeIntervals(ivs) {
+			n += iv.hi - iv.lo + 1
+		}
+		out[uuid] = n
+	}
+	return out
+}
+
+// GTIDGapCount 统计 a 中有、但 b 中没有覆盖的事务条数。
+// 副本侧用它衡量 "Retrieved_Gtid_Set 超前 Executed_Gtid_Set" 的积压量：
+// 已收到但还没执行的事务数，持续 >0 说明 SQL 线程在落后。
+func GTIDGapCount(a, b string) int64 {
+	as := parseGTID(a)
+	bs := parseGTID(b)
+	var gap int64
+	for uuid, ivs := range as {
+		merged := mergeIntervals(bs[uuid])
+		for _, iv := range ivs {
+			gap += iv.hi - iv.lo + 1 - coveredCount(iv, merged)
+		}
+	}
+	return gap
+}
+
+// coveredCount 返回 iv 中被 merged 覆盖的事务条数。
+func coveredCount(iv interval, merged []interval) int64 {
+	var n int64
+	for _, m := range merged {
+		lo, hi := iv.lo, iv.hi
+		if m.lo > lo {
+			lo = m.lo
+		}
+		if m.hi < hi {
+			hi = m.hi
+		}
+		if hi >= lo {
+			n += hi - lo + 1
+		}
+	}
+	return n
+}
+

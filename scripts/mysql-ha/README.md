@@ -107,6 +107,29 @@ kubectl -n mysql-ha rollout restart deployment/mysql-b   # 后主库
 | `test-degraded.sh` | 杀副本，验证读流量回落主库 |
 | `test-no-double-write.sh` | 0.3s 采样 HAProxy 后端，统计"同时可写后端数"与双写样本 |
 | `test-write-fail.sh` | 收回 `haagent` 写权限，验证"能连但写不了"时主动让位（V1.2） |
+| `check-consistency.sh` | 只读巡检：复制错误面、双节点 GTID 账本比对（errant/子集）、积压、端点实测；退出码 0=一致 1=偏差 |
+
+## 一致性防护（V1.3）
+
+**基线只读**：my.cnf 里 `read_only = ON` + `super_read_only = ON` 双写死。mysqld 起到 Agent 接管之间那几秒也写不进去（这段窗口是 errant GTID 的高发区）；主库由 Agent 在提升时关掉。
+
+**`/status` 新增一致性字段**
+
+| 字段 | 含义 |
+|---|---|
+| `repl_io_error` / `repl_sql_error` | 复制错误原文（排障用） |
+| `gtid_diverge` | 非空即与主库账本不一致，值就是 `/health/ro` 的拒绝原因 |
+| `gtid_gap_tx` | 已收未执行的事务数（观察项，不参与拒绝） |
+| `errant_uuid_count` | 本机有、主库完全没有的 uuid 数量 |
+
+`/health/ro` 在副本分支依次检查：复制错误面 → GTID 账本 → 线程状态 → 复制源 → 滞后。新增拒绝原因 `replica_io_error`、`replica_sql_error`、`gtid_not_subset:*`、`errant_uuid:*`。
+
+**判定上的两个坑**
+
+- `Last_SQL_Error` 非空不代表坏了——线程在跑时可能只是历史残留，只有"线程停 + 有错误文本"才判死。
+- errant 不能用 uuid 白名单判：集群历史里合法的旧主 uuid 两边都有，会误杀。只看"**本机有、对端完全没有**"。
+
+**指标**：`ha_agent_replica_error`、`ha_agent_gtid_diverge`、`ha_agent_gtid_gap_tx`、`ha_agent_errant_uuid_count`、`ha_agent_consistency_violation_total`；Prometheus 抓取 `job=mysql-ha-agent`（`mysql-a/b.mysql-ha.svc.cluster.local:8080`），告警组 `corp-mysql-ha`。
 
 ## 副本被重置后如何重新加入（别再踩这个坑）
 

@@ -122,7 +122,7 @@ RTO 说明：设计稿快路径 9–11s 对应"主机还活着、只是 mysqld �
 | 端点 | 200 条件 | 503 典型 reasons |
 |---|---|---|
 | `/health/rw` | 快照 <3s ∧ MySQL 探活成功 ∧ `read_only=0` ∧ 持 etcd 领导权 ∧ 写探针 <10s ∧ 状态 ∉ {FROZEN, SPLIT_BRAIN} | `snapshot_stale` / `mysql_probe_failed` / `read_only` / `not_leader` / `write_probe_stale` / `frozen` |
-| `/health/ro` | 快照 <3s ∧ 探活成功 ∧（只读 ∧ IO+SQL 双跑 ∧ 滞后 ≤3s）**或**（可写 ∧ 集群无健康副本时主库回落） | `replica_not_running` / `lag_xxx>3000ms` / `has_healthy_replica` |
+| `/health/ro` | 快照 <3s ∧ 探活成功 ∧（只读 ∧ IO+SQL 双跑 ∧ 滞后 ≤3s ∧ **复制源=当前 leader** ∧ **复制错误面为空** ∧ **gtid 是主库子集**）**或**（可写 ∧ 集群无健康副本时主库回落） | `replica_not_running` / `lag_xxx>3000ms` / `has_healthy_replica` / `replica_source_mismatch` / `replica_io_error` / `replica_sql_error` / `gtid_not_subset:*` / `errant_uuid:*` |
 
 摘流（1 次失败 1–2s）与切主（连续 3 次 ≈6s）阈值分离体现在 HAProxy：读后端 `fall 3 rise 2`，写后端 `fall 2 rise 1` 但 `retries 0` + 禁止 `redispatch` —— 写连接绝不自动换节点，宁可报错也不写错库。
 

@@ -214,3 +214,63 @@ RTO 仍是 11s，瓶颈是 etcd 租约 TTL（10s）而不是移植代码——�
 
 `RESET MASTER` 清 errant 事务之后，副本**不能**靠"从主库 binlog 全量重放"恢复：主库流里 `ha_meta.heartbeat` 的第一条事件是 `Update_rows`，空表必然 `Error 1032`。正确路径是"快照 + `gtid_purged`"（详见 `K8s单机验证环境.md` §8 坑 9）。本次 `mysql-a` 就是这样重建成干净副本的，期间记录：`gtid_executed` 校正为与主库完全一致后，Agent 的 GTID 子集校验才放行建链。
 
+## 12. V1.3：把"不一致"从"事后发现"变成"当场熔断"
+
+V1.2 修的是"会不会写坏"，V1.3 修的是"已经坏了多久才知道"。核心判断：**脏副本继续服务读流量，比让它 503 危险得多。**
+
+**12.1 补上启动窗口的只读兜底**
+
+my.cnf 之前只有 `read_only = ON`，`super_read_only` 由 Agent 在提升/降级时 `SET`。问题是 mysqld 起来到 Agent 接管之间那几秒，`root`/DDL/event 可以直接写进副本——线上 `mysql-a` 的 `90ca1862:1-2` 就是这么来的。现在写死在 cnf：
+
+```ini
+read_only = ON
+super_read_only = ON
+```
+
+主库重启后同样起于 `super_read_only=ON`，由 Agent 在拿到领导权时走一次"围栏 + 提升"关掉。实测两次"先副后主"重启，两侧 `probe` 都是 `super_read_only=true → 提升后 false`，没有出现"两台都写不了"。
+
+**12.2 采集面：把复制错误和 GTID 账本拉进快照**
+
+`ProbeMySQL` 新增四项：`Last_IO_Error`、`Last_SQL_Error`、`Retrieved_Gtid_Set`、`@ server_uuid`（连同原有 `gtid_executed`）。`/status` 新增字段：
+
+| 字段 | 含义 |
+|---|---|
+| `repl_io_error` / `repl_sql_error` | 原样保留的复制错误文本 |
+| `gtid_diverge` | 非空即与主库账本不一致，值就是拒绝原因 |
+| `gtid_gap_tx` | `Retrieved - Executed` 的积压事务数（观察项） |
+| `errant_uuid_count` | 本机有、主库完全没有的 uuid 数量 |
+
+**12.3 判定：三类才熔断，两类只观测**
+
+| 条件 | 动作 |
+|---|---|
+| IO/SQL 线程停 **且** 带错误文本 | `/health/ro` 503（`replica_io_error` / `replica_sql_error`） |
+| `gtid_executed` 不是主库子集 | 503（`gtid_not_subset: ...`） |
+| 集合同出现"本机有、主库完全没有"的 uuid | 503（`errant_uuid:<uuid>`），事件 + 指标 |
+| 线程在跑但 `Last_SQL_Error` 有历史文本 | **放行**（最常见的误杀点） |
+| `gtid_gap_tx > 0` | **放行**，只写 gauge（瞬态积压是正常的） |
+
+**12.4 线上踩到的一个真误判（值得记住）**
+
+第一版规则是"uuid 必须属于 {本机, 主库}"。上线 10 秒后 `mysql-a` 立刻被判 `errant_uuid:39457c71` 并摘掉读流量——但 `39457c71` 是**快照引入的旧主 uuid**，两台机器的 `gtid_executed` 里都有它，是完全合法的历史。改成"**本机有、对端完全没有**才算 errant"后恢复正常。教训：判断 errant 不能靠 uuid 白名单，只能靠"对端有没有这批事务"。
+
+**12.5 端点契约变化**
+
+`/health/ro` 的判定顺序变为：快照新鲜 → 探活 → （主库回落 / 副本分支）→ **复制错误面 → GTID 账本 → 线程状态 → 复制源 → 滞后**。新增拒绝原因：`replica_io_error`、`replica_sql_error`、`gtid_not_subset:*`、`errant_uuid:*`。
+
+**12.6 监控与巡检**
+
+- Prometheus 新增抓取 `job=mysql-ha-agent`（`mysql-a/b.mysql-ha.svc.cluster.local:8080`），两个 target 均 `up`，指标按 `node` 打标签。
+- 新增指标：`ha_agent_replica_error`、`ha_agent_gtid_diverge`、`ha_agent_gtid_gap_tx`、`ha_agent_errant_uuid_count`、`ha_agent_consistency_violation_total`。
+- 告警组 `corp-mysql-ha`（7 条）：Agent 抓不到、复制报错、GTID 不一致、errant uuid、积压 >20、1 小时切主 >2 次、主库半同步关闭。
+- 巡检脚本 `scripts/mysql-ha/check-consistency.sh`：角色自适应打印复制状态、双节点 GTID 账本比对（python3 做区间运算）、积压、`/health/*` 实测；退出码 0/1，可直接挂到定时巡检。首次运行输出 `RESULT: consistent`。
+
+**12.7 单测**
+
+24 → **37**：新增 `consistency_test.go`（干净副本、子集缺失、errant uuid、**共有历史 uuid 不误杀**、线程停才判死、leader 账本未知时跳过、gap 只观测）、`gtid_test` 的 `GTIDUUIDs`/`GTIDGapCount`、`httpapi/server_test.go`（把 `/health/ro` 判定抽成纯函数 `roVerdict`，覆盖"脏副本必被摘"、"残留错误文本不误摘"、"主库有健康副本时让读"）。
+
+**12.8 验收（2026-11-30 03:41Z）**
+
+`mysql-b` 主（`HEALTHY, epoch=1, semisync_on=true`）、`mysql-a` 从（`REPLICA, IO/SQL=Yes, source=mysql-b, lag 0, sro=true`）、`gtid_diverge` 两侧为空、`errant_uuid_count=0`、`gtid_gap_tx=0`；HAProxy `rw→mysql2 / ro→mysql1`；`check-consistency.sh` 全绿；Prometheus 两 target `up`、规则组加载 7 条。
+
+

@@ -55,6 +55,7 @@ type Agent struct {
 	nextPromoteAt     time.Time
 	lastReplTry   time.Time
 	lastState     string
+	lastDiverge   string
 	fencer        Fencer
 }
 

@@ -19,8 +19,11 @@ data:
     max_binlog_size = 256M
     binlog_expire_logs_seconds = 604800
 
-    # 基线默认只读：非持领导权的节点即使进程重启也不会自己变成可写
+    # 基线默认只读：非持领导权的节点即使进程重启也不会自己变成可写。
+    # super_read_only 一并写死——否则 mysqld 起来到 Agent 接管之间那几秒，
+    # root/DDL/event 可以直接写进副本，留下 errant GTID（V1.3 补的洞）。
     read_only = ON
+    super_read_only = ON
     skip_replica_start = ON
 
     # loose- 前缀：--initialize 阶段插件尚未加载，未知变量只告警不致命

@@ -72,38 +72,52 @@ func (s *Server) handleRW(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleRO(w http.ResponseWriter, _ *http.Request) {
 	snap := s.A.Snapshot()
-	if stale(snap, s.Cfg.SnapshotMaxAge) {
-		denySnap(w, snap, "snapshot_stale")
+	if reasons := roVerdict(snap, s.Cfg); len(reasons) > 0 {
+		denySnap(w, snap, reasons...)
 		return
+	}
+	allowSnap(w, snap)
+}
+
+// roVerdict 是 /health/ro 的纯判定：返回空表示放行，否则是要写进响应的拒绝原因。
+// 抽成纯函数是为了能直接在单测里覆盖"脏副本必须被摘"这类安全路径。
+func roVerdict(snap *model.Snapshot, cfg config.Config) []string {
+	if stale(snap, cfg.SnapshotMaxAge) {
+		return []string{"snapshot_stale"}
 	}
 	if !snap.MySQLProbeOK {
-		denySnap(w, snap, "mysql_probe_failed")
-		return
+		return []string{"mysql_probe_failed"}
 	}
-	if snap.ReadOnly {
-		if !(snap.ReplIO && snap.ReplSQL) {
-			denySnap(w, snap, "replica_not_running")
-			return
+	if !snap.ReadOnly {
+		// 本机是主库：只有存在健康副本时才把读流量让出去（设计稿 §4.5 的回落语义）
+		if snap.PeerReplicaOK {
+			return []string{"has_healthy_replica"}
 		}
-		// P0-4：副本必须从当前 leader 复制。旧主降级后可能还挂着指向旧源的链路，
-		// 相对旧源"滞后 0"但对当前主库可能落后很多，不能拿来承接读。
-		if snap.SourceHost == "" || snap.SourceHost != snap.Leader {
-			denySnap(w, snap, "replica_source_mismatch")
-			return
-		}
-		if snap.LagMs > 3000 {
-			denySnap(w, snap, fmt.Sprintf("lag_%dms>3000ms", snap.LagMs))
-			return
-		}
-		allowSnap(w, snap)
-		return
+		return nil
 	}
-	// 本机是主库：只有存在健康副本时才把读流量让出去（设计稿 §4.5 的回落语义）
-	if !snap.PeerReplicaOK {
-		allowSnap(w, snap)
-		return
+	// V1.3：先看复制错误面与 GTID 账本，再看滞后。
+	// 线程停住且带错误文本 = 链路已经坏了，继续放读流量就是在读旧数据。
+	if !snap.ReplIO && snap.ReplIOError != "" {
+		return []string{"replica_io_error"}
 	}
-	denySnap(w, snap, "has_healthy_replica")
+	if !snap.ReplSQL && snap.ReplSQLError != "" {
+		return []string{"replica_sql_error"}
+	}
+	if snap.GtidDiverge != "" {
+		return []string{snap.GtidDiverge}
+	}
+	if !(snap.ReplIO && snap.ReplSQL) {
+		return []string{"replica_not_running"}
+	}
+	// P0-4：副本必须从当前 leader 复制。旧主降级后可能还挂着指向旧源的链路，
+	// 相对旧源"滞后 0"但对当前主库可能落后很多，不能拿来承接读。
+	if snap.SourceHost == "" || snap.SourceHost != snap.Leader {
+		return []string{"replica_source_mismatch"}
+	}
+	if snap.LagMs > 3000 {
+		return []string{fmt.Sprintf("lag_%dms>3000ms", snap.LagMs)}
+	}
+	return nil
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {

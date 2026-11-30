@@ -214,3 +214,63 @@ data:
             annotations:
               summary: "规则评估耗时 > 5s（组 {{ $labels.rule_group }}）"
               description: "查询过重会拖慢告警判定，检查该组表达式是否扫了过多序列。"
+
+
+      # ── 6. MySQL 双节点 HA（ha-agent 自己上报的状态机与复制健康） ─────────────
+      - name: corp-mysql-ha
+        rules:
+          - alert: MySQLHAAgentDown
+            expr: up{job="mysql-ha-agent"} == 0
+            for: 3m
+            labels: {severity: critical}
+            annotations:
+              summary: "ha-agent 抓不到：{{ $labels.node }}"
+              description: "Agent /metrics 不可达，空间切换已失去判定能力，检查 Pod 与 /healthz。"
+
+          - alert: MySQLHAReplicaError
+            expr: ha_agent_replica_error > 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: "复制链路报错：{{ $labels.node }}"
+              description: "SHOW REPLICA STATUS 的 Last_IO_Error/Last_SQL_Error 非空，读入口应已被摘除，查 /status 与 MySQL 错误日志。"
+
+          - alert: MySQLHAGtidGap
+            expr: ha_agent_gtid_gap_tx > 20
+            for: 5m
+            labels: {severity: warning}
+            annotations:
+              summary: "副本积压未执行事务：{{ $labels.node }}"
+              description: "Retrieved 超前 Executed 已达 {{ $value }} 个事务，SQL 线程跟不上，读流量随时可能因 lag 被摘。"
+
+          - alert: MySQLHAErrantUUID
+            expr: ha_agent_errant_uuid_count > 0
+            for: 1m
+            labels: {severity: critical}
+            annotations:
+              summary: "副本出现 errant 事务：{{ $labels.node }}"
+              description: "gtid_executed 里出现主库/本机之外的 uuid，说明有人绕过复制写过副本，需按 README 的快照流程重建。"
+
+          - alert: MySQLHAGtidDiverge
+            expr: ha_agent_gtid_diverge > 0
+            for: 1m
+            labels: {severity: critical}
+            annotations:
+              summary: "副本 GTID 与主库不一致：{{ $labels.node }}"
+              description: "本机 gtid_executed 不是主库子集，或出现第三个 uuid。/health/ro 已摘除读流量，按 README 的快照 + gtid_purged 流程重建。"
+
+          - alert: MySQLHAFailoverBurst
+            expr: increase(ha_agent_failover_total[1h]) > 2
+            for: 5m
+            labels: {severity: warning}
+            annotations:
+              summary: "1 小时内切主超过 2 次：{{ $labels.node }}"
+              description: "频繁切主会放大抖动，查 ha_agent_gate_bypassed_total 与围栏失败计数。"
+
+          - alert: MySQLHASemisyncOff
+            expr: ha_agent_leader == 1 and on(node) ha_agent_semisync_on == 0
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "主库半同步已关闭：{{ $labels.node }}"
+              description: "没有健康副本时 Agent 会主动关闭半同步（正确行为）；若对端健康却仍为 0，查 /status 的 peer_replica_ok。"

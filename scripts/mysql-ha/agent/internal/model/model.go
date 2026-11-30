@@ -47,6 +47,14 @@ type Snapshot struct {
 	SourceHost    string `json:"source_host"`
 	LagMs         int64  `json:"lag_ms"`
 
+	// 一致性面（V1.3）：错误文本原样保留，便于排障；
+	// GtidDiverge 非空表示与主库账本对不上，/health/ro 必须拒绝。
+	ReplIOError  string `json:"repl_io_error,omitempty"`
+	ReplSQLError string `json:"repl_sql_error,omitempty"`
+	GtidDiverge  string `json:"gtid_diverge,omitempty"`
+	GtidGap      int64  `json:"gtid_gap_tx"`
+	ErrantUUIDs  int    `json:"errant_uuid_count"`
+
 	PeerOK        bool  `json:"peer_ok"`
 	PeerReadOnly  bool  `json:"peer_read_only"`
 	PeerReplicaOK bool  `json:"peer_replica_ok"`

@@ -55,6 +55,15 @@ data:
         static_configs:
           - targets: ['keycloak-metrics.keycloak.svc.cluster.local:9000']
 
+      # MySQL 双节点 HA：每个 Agent 的 /metrics（复制错误面、GTID 积压、切主计数）
+      - job_name: mysql-ha-agent
+        metrics_path: /metrics
+        static_configs:
+          - targets: ['mysql-a.mysql-ha.svc.cluster.local:8080']
+            labels: {node: 'mysql-a'}
+          - targets: ['mysql-b.mysql-ha.svc.cluster.local:8080']
+            labels: {node: 'mysql-b'}
+
       # 黑盒探测：每个对外入口一条 up 指标，覆盖所有服务的可达性
       - job_name: blackbox-http
         metrics_path: /probe

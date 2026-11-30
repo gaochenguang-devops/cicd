@@ -40,3 +40,35 @@ func TestMergeIntervals(t *testing.T) {
 		}
 	}
 }
+
+func TestGTIDUUIDs(t *testing.T) {
+	got := GTIDUUIDs("aaaa:1-10:20-30,bbbb:5")
+	if got["aaaa"] != 21 {
+		t.Fatalf("aaaa 事务数应为 21，实际 %d", got["aaaa"])
+	}
+	if got["bbbb"] != 1 {
+		t.Fatalf("bbbb 事务数应为 1，实际 %d", got["bbbb"])
+	}
+	if len(got) != 2 {
+		t.Fatalf("应只有 2 个 uuid，实际 %v", got)
+	}
+}
+
+func TestGTIDGapCount(t *testing.T) {
+	cases := []struct {
+		name string
+		a, b string
+		want int64
+	}{
+		{"完全相同", "aaaa:1-10", "aaaa:1-10", 0},
+		{"超前一截", "aaaa:1-100", "aaaa:1-50", 50},
+		{"中间缺口", "aaaa:1-10:20-30", "aaaa:1-30", 0},
+		{"多 uuid 部分缺失", "aaaa:1-10,bbbb:1-5", "aaaa:1-10", 5},
+		{"空集", "", "aaaa:1-10", 0},
+	}
+	for _, c := range cases {
+		if got := GTIDGapCount(c.a, c.b); got != c.want {
+			t.Errorf("%s: GTIDGapCount(%q,%q)=%d, want %d", c.name, c.a, c.b, got, c.want)
+		}
+	}
+}

@@ -51,6 +51,7 @@ func (a *Agent) Tick(ctx context.Context) {
 
 	state := ""
 	var reasons []string
+	var cons ConsistencyReport
 
 	switch {
 	// ── FROZEN：围栏失败后的安全态。强制只读并立刻让位（P0-3），
@@ -123,6 +124,12 @@ func (a *Agent) Tick(ctx context.Context) {
 	default:
 		if self.RO {
 			state = model.StateReplica
+			cons = a.RefreshConsistency(ctx, self, peer)
+			if cons.Diverge != "" {
+				// 账本对不上：宁可让读入口 503，也不能把脏数据当"旧副本"服务出去
+				state = model.StateDegraded
+				reasons = []string{cons.Diverge}
+			}
 			if leader != "" && leader != a.Cfg.Node {
 				if a.EnsureReplica(ctx, leader, self) && !self.ReplSQL {
 					state = model.StateRecovering
@@ -164,6 +171,11 @@ func (a *Agent) Tick(ctx context.Context) {
 		MySQLProbeOK: self.OK, ReadOnly: self.RO, SuperReadOnly: self.SRO,
 		ReplIO: self.ReplIO, ReplSQL: self.ReplSQL,
 		SourceHost: self.Source, LagMs: self.LagMs,
+		ReplIOError:  self.LastIOError,
+		ReplSQLError: self.LastSQLError,
+		GtidDiverge:  cons.Diverge,
+		GtidGap:      cons.GapTx,
+		ErrantUUIDs:  len(cons.ErrantUUIDs),
 
 		PeerOK: peer.OK, PeerReadOnly: peer.RO,
 		PeerReplicaOK: PeerReplicaHealthy(peer, a.Cfg.Node),
