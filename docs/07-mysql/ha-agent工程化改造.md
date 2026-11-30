@@ -147,7 +147,7 @@ go build -trimpath -ldflags="-s -w" -o /out/ha-agent ./cmd/ha-agent
 ## 9. 已知限制
 
 1. **单机无法做真实网络分区**，`peerDownSince` 的正确性主要靠单测保障；集群侧只能验"对端进程消失"。
-2. **cooldown 是一把双刃剑**：2 节点场景下，第二次真实故障若落在 5 分钟冷却内，会走"紧急提升"分支（对端长时间不可达才放行），否则宁可只读。生产应按 RTO 预算调小 `FAILOVER_COOLDOWN`。
+2. **cooldown 不再是硬阻塞**：V1.2 起门禁只记账（`gate_bypass` 事件 + `ha_agent_gate_bypassed_total`），不再决定可用性——见 §11 的实测原因。要抑制翻转，靠的是租约 TTL + `SELF_DOWN_GRACE`，而不是拒绝提升。
 3. **Agent 与 mysqld 同 Pod**：容器重启会丢内存态，V1.0 的 FROZEN 就是这样产生的；V1.1 用"frozen 即让位"兜住了后果，但结构上仍应分离。
 4. **围栏上限是 L1（SQL）**：按需求不提供"SSH/命令停对端进程"。对端 Agent 死、mysqld 仍可写且网络可达时，可用 SQL 把它压成只读；网络不可达时只能等 margin，靠"不可达即视为死亡"的假设。这是明确的取舍，不是遗漏。
 5. **election leader 观察直接读键**：依赖 `concurrency.Election` 的键布局（`<prefix>/<leaseID>`）。升级 etcd client 时需回归这一处。
@@ -162,3 +162,55 @@ go build -trimpath -ldflags="-s -w" -o /out/ha-agent ./cmd/ha-agent
 | 被冷却拦住 | 查看 `/status` 的 `failover` reasons 是否 `gate_blocked`；确认对端确实长时间不可达后再考虑调参，**不要**直接改账本键 |
 | FROZEN | 现在会自动让位；如需清理本机标记：`curl -X POST -H "X-HA-Token: $ADMIN_TOKEN" http://<pod-ip>:8080/admin/unfreeze` |
 | 重建 Agent | `delete job ha-agent-build` → `apply 40-build-job.yaml` → 等 complete → 逐个 `rollout restart` |
+
+## 11. V1.2：P0 治理第二轮（本轮）
+
+V1.1 解决了"提升期的正确性"，但仍留下 5 条**会把集群写成"两台都只读"**的路径。本轮按这 5 条改判定逻辑，每条都有单测或真实演练兜底。
+
+**11.1 五条改动**
+
+| # | 缺陷（V1.1 实际行为） | V1.2 行为 | 代码位置 |
+|---|---|---|---|
+| P0-1 | 写探针失败只让 `/health/rw` 转 503，leader 仍攥着租约，写入口永久断 | 连续 `WRITE_PROBE_FAIL_LIMIT`（默认 3）次失败 → 强制只读 + `Resign("write_probe_failed_3x")` | `tick.go` / `decide.go` |
+| P0-2 | 门禁命中时既不提升也不让位，最长卡 300s（`max_per_hour` 卡满则 1 小时） | 门禁降级为**记账 + 告警**（`gate_bypass` 事件、`gate_bypassed_total`）；另加"提升真失败"的退避（`PROMOTE_RETRY_SEC`）与"连续失败 N 次放弃领导权"（`PROMOTE_FAIL_LIMIT`）、"卡住超过 `SELF_DOWN_GRACE` 主动让位" | `promote.go` |
+| P0-3 | 半同步用内存零值当真相，而 my.cnf 里 `source_enabled=ON`：新主刚提升、副本没连上时"以为关了其实还开着"，每次提交空等 `timeout=3000` | `SemisyncManage` 每轮先读 `@@global.rpl_semi_sync_source_enabled` 的真实值，再决定是否下发；`/status` 的 `semisync_on` 也就是真实值 | `tick.go` / `mysqldb/control.go` |
+| P0-4 | "健康副本"只看 `RO + ReplSQL + lag`，不看复制源：旧主残留链路会被当成健康副本（半同步等不到 ACK、读流量送到追不上主的副本） | 统一用 `PeerReplicaHealthy`（含 `peer.Source == 本节点`）；`/health/ro` 增加 `replica_source_mismatch` | `decide.go` / `tick.go` / `httpapi` |
+| P0-5 | 围栏只 `SET read_only`，挡不住已开启事务的提交，围栏→提升之间可能再落一笔旧主写 | 围栏后等 `information_schema.innodb_trx` 排空（上限 3s，超时算围栏失败）；成功时把对端 `gtid_executed` 一并写进 `fenced` 事件留证 | `fence.go` / `mysqldb/control.go` |
+
+**11.2 门禁为什么必须降级为"记账"（实测证据）**
+
+演练 5（收回 `haagent` 在 `ha_meta` 的 INSERT 权限，模拟"能连但写不了"）暴露了最坏组合：
+
+1. `mysql-a` 写探针连失败 → 让位（P0-1 生效，符合预期）；
+2. `mysql-b` 拿到领导权，但对端刚降级、仍是"从我这复制"的副本形态，`IsOnlyWritableCandidate` 判定为"拓扑正常" → 门禁硬拦（当时距上次成功切主不到 5 分钟）；
+3. 结果 **`mysql-a ro=1` 且 `mysql-b ro=1`**，写入口全断；两台再各自"卡住超时让位"，形成乒乓。
+
+结论：**隔离已确认（对端只读或连续不可达）时，提升不可能造成双写；此时任何频次拒绝都等价于主动停机。** 所以门禁被降级为观测手段，保留 `ShouldBlockPromotion` 只在"隔离尚未确认"时有效。
+
+**11.3 新增参数**
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| `WRITE_PROBE_FAIL_LIMIT` | 3 | 连续写探针失败几次判定主库"写不了"，触发降级让位 |
+| `PROMOTE_RETRY_SEC` | 5 | 提升真失败后的重试退避，避免每 tick 反复围栏 |
+| `PROMOTE_FAIL_LIMIT` | 3 | 提升连续失败几次后放弃领导权，让对端尝试 |
+
+**11.4 单测**
+
+17 → **24** 个：新增 `decide_test.go`（健康副本必须校验复制源、半同步 want 不看 lag 但看源、`ShouldBlockPromotion` 四种组合、写失败阈值、卡住放弃），`agent_test.go` 增加"写失败驱动让位"与"提升退避"回归，`config_test` 增加三个新参数的非法值用例。
+
+**11.5 演练结果（V1.2，2026-11-30）**
+
+| 演练 | 结果 |
+|---|---|
+| 主库 Pod 崩溃（`test-failover.sh`） | **RTO 11s**，新主 `sid=101 ro=0 epoch=1`，旧主自动回归副本（`Source_Host=mysql-a`、IO/SQL=Yes、滞后 0） |
+| 副本故障（`test-degraded.sh`） | **6s** 读回落主库，主库 `/health/ro=200`，`failover_total` 不增加 |
+| 双写采样（`test-no-double-write.sh`） | 126 次采样，**最大同时可写后端 = 1，双写样本 0** |
+| 写探针失败（`test-write-fail.sh`，新增） | 收回权限后 **26s** 内 leader `/health/rw` 转 503 并主动让位，写入口由对端接管；恢复权限后旧主自动回到副本 |
+
+RTO 仍是 11s，瓶颈是 etcd 租约 TTL（10s）而不是移植代码——想再压，只能调 `LEASE_TTL`（代价是 etcd 抖动时更容易误判）。
+
+**11.6 本轮又踩到的运维坑**
+
+`RESET MASTER` 清 errant 事务之后，副本**不能**靠"从主库 binlog 全量重放"恢复：主库流里 `ha_meta.heartbeat` 的第一条事件是 `Update_rows`，空表必然 `Error 1032`。正确路径是"快照 + `gtid_purged`"（详见 `K8s单机验证环境.md` §8 坑 9）。本次 `mysql-a` 就是这样重建成干净副本的，期间记录：`gtid_executed` 校正为与主库完全一致后，Agent 的 GTID 子集校验才放行建链。
+

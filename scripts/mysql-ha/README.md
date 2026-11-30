@@ -73,7 +73,9 @@ go vet ./...
 | `LEASE_TTL` / `PROMOTE_MARGIN` | 10 / 5 | 秒；`PROMOTE_MARGIN` 必须 < `LEASE_TTL` |
 | `WRITE_PROBE_SEC` / `WRITE_PROBE_MAX_AGE` | 5 / 10s | 写探针间隔与结果有效时长 |
 | `SELF_DOWN_THRESHOLD` / `SELF_DOWN_GRACE` | 3 / 15s | 连续探测失败几次判死；让位后多久不重新竞选 |
-| `FAILOVER_COOLDOWN` / `FAILOVER_MAX_PER_HOUR` | 300s / 2 | 切主频次门禁 |
+| `FAILOVER_COOLDOWN` / `FAILOVER_MAX_PER_HOUR` | 300s / 2 | 切主频次**账本**：V1.2 起只记账与告警（`gate_bypass` 事件、`gate_bypassed_total`），不再阻塞提升——否则两台会同时只读 |
+| `WRITE_PROBE_FAIL_LIMIT` | 3 | 连续写探针失败几次判定主库"写不了"，立即降级让位（V1.2） |
+| `PROMOTE_RETRY_SEC` / `PROMOTE_FAIL_LIMIT` | 5 / 3 | 提升真失败后的退避；连续失败几次放弃领导权（V1.2） |
 | `FENCE_MODE` | sql / none | 围栏方式：默认 sql（连对端 mysqld 执行只读）；Agent 不提供 SSH/命令停对端进程 |
 | `SNAPSHOT_MAX_AGE` | 5s | `/healthz` 判定"Agent 还活着"的快照年龄上限 |
 | `REPL_USER` / `REPL_PASS` | repl / *** | 建链账号 |
@@ -95,4 +97,31 @@ kubectl -n mysql-ha rollout restart deployment/mysql-b   # 后主库
 构建 Job 会先执行 `go vet ./...` 与 `go test ./...`，任一失败则不产出二进制。
 
 > 注意：同时重启两个 Pod 会在"新主围栏对端"的瞬间产生竞争，务必逐个重启；V1.1 已把"围栏失败"改成 FROZEN + 主动让位，但仍不建议制造竞争。
+
+## 演练脚本
+
+| 脚本 | 覆盖 |
+|---|---|
+| `verify.sh` | 端点、分流、复制、半同步全量体检 |
+| `test-failover.sh` | 杀主库 Pod，测 RTO 与旧主自动回归 |
+| `test-degraded.sh` | 杀副本，验证读流量回落主库 |
+| `test-no-double-write.sh` | 0.3s 采样 HAProxy 后端，统计"同时可写后端数"与双写样本 |
+| `test-write-fail.sh` | 收回 `haagent` 写权限，验证"能连但写不了"时主动让位（V1.2） |
+
+## 副本被重置后如何重新加入（别再踩这个坑）
+
+`RESET MASTER` 会把本机真实 GTID 历史一起抹掉，之后**不能**指望从主库 binlog 全量重放来恢复：主库流里 `ha_meta.heartbeat` 的第一条事件是 `Update_rows`，空表必然 `Error 1032`。标准路径是"快照 + `gtid_purged`"：
+
+```bash
+# 1) 主库导出（带 GTID）
+mysqldump --databases ha_meta demo --single-transaction --set-gtid-purged=ON > /root/seed.sql
+# 2) 副本先清空再导入
+mysql -e "STOP REPLICA; RESET REPLICA ALL; RESET MASTER;
+          SET GLOBAL super_read_only=0; SET GLOBAL read_only=0;
+          DROP DATABASE IF EXISTS ha_meta; DROP DATABASE IF EXISTS demo;"
+mysql < /root/seed.sql
+# 3) 校正 gtid_executed 与主库一致（再 RESET MASTER 一次后 SET GLOBAL gtid_purged='<主库 set>'）
+# 4) 等 Agent 通过 GTID 子集校验并自动建链
+```
+
 

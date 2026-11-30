@@ -141,11 +141,13 @@ RTO 说明：设计稿快路径 9–11s 对应"主机还活着、只是 mysqld �
 6. **旧主回归报 `Error 1872 Replica failed to initialize applier metadata structure`**：上一轮 `RESET REPLICA ALL` 残留 applier metadata。修法：Agent 建链顺序固定为 `STOP REPLICA` → `RESET REPLICA ALL` → `CHANGE REPLICATION SOURCE TO ...` → `START REPLICA`。
 7. **MySQL 重启后连接池残留坏连接**：Agent 提升时写探针可能拿到 `invalid connection`，曾经把节点误置 FROZEN。修法：`execSQL` 对 `invalid/bad connection` 重试一次；提升期写探针失败改为 fail-closed（回退 `read_only=1`）而不是 FROZEN。
 8. **HAProxy 启动报 `cannot bind UNIX socket /var/run/haproxy/admin.sock`**：alpine 镜像无该目录。挂一个 `emptyDir` 到 `/var/run/haproxy` 即可。
+9. **`RESET MASTER` 之后不能靠"从主库 binlog 全量重放"救回副本**：清空 `gtid_executed` 的节点重新建链时会从头请求 binlog，而 `ha_meta.heartbeat` 在主库流里的第一条事件是 `Update_rows`（该行是更早由旧主写入的），空表必然 `Error 1032 Can't find record`，SQL 线程停住。正确做法是**快照 + `gtid_purged`**：主库 `mysqldump --databases ha_meta demo --single-transaction --set-gtid-purged=ON` → 副本 `STOP/RESET REPLICA ALL → RESET MASTER → 导入` → 再把 `gtid_executed` 校正成与主库一致，Agent 才会通过 GTID 子集校验并建链。**不要**用 `RESET MASTER` 当作"清 errant 事务"的常规手段——它会把本机真实历史一起抹掉（本项目就踩过一次，`mysql-a` 的 `gtid_executed` 从 587 条变成 15 条，binlog 编号回到 `000001`）。
+10. **同一节点反复重建 Pod 会堆积 relay log**：`/data/mysql-ha/mysql-a` 下按 Pod 名生成的 `*-relay-bin.00000N` 不会自动清理，几十次重启后能攒上百个文件。演练前可 `rm` 掉非当前 Pod 名的 relay 文件（`STOP REPLICA` 状态下操作）。
 
 ## 9. 已知限制（下一步）
 
 - `FROZEN` 目前只能人工 `POST /admin/unfreeze`（`X-HA-Token` 需与 Secret 里的 `admin-token` 一致）；设计稿要求的"自动恢复判定"未实现。
 - `/health/ro` 的"主库回落"判据依赖对端探测结果 `PeerReplicaOK`；对端 Agent 探活失败但 MySQL 实际健康时，主库会短暂误判为"无健康副本"而放行读流量（可接受，需记录）。
-- 未实现设计稿的 `cooldown=300s` / `max_per_hour=2` 切主频次限制、`/mysql-ha/state` CAS、事件归档与告警联动。
+- 未实现设计稿的 `/mysql-ha/state` CAS、事件归档告警联动（频次门禁与事件归档已在 V1.1 实现，V1.2 起门禁只记账不再硬阻塞）。
 - 单机形态没有真正的网络分区能力，`SPLIT_BRAIN` 分支只能靠人工造（把对端 `read_only` 手动改 0）验证。
 - Keepalived 与真实 VIP 未落地，生产需按设计稿 §4.1 补回。
