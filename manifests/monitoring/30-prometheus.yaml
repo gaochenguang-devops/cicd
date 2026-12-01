@@ -67,6 +67,17 @@ data:
             labels: {node: 'mysql-b'}
 
       # 黑盒探测：每个对外入口一条 up 指标，覆盖所有服务的可达性
+      # ── Jenkins 构建指标（prometheus 插件暴露 /prometheus，匿名可读，无需 basic_auth）──
+      # 抓 jenkins-metrics:8080 而不是 jenkins:80：该集群里 Service jenkins 的 80→8080 转发会 Empty reply（实测），走 8080 直连的独立 Service 正常
+      # 指标前缀 default_jenkins_*（插件配置里的 namespace=default）
+      # 关键序列：builds_last_build_result（1=成功 0=失败）、builds_last_build_duration_milliseconds、
+      #          builds_last_stage_duration_milliseconds_summary{stage=...}、executors_queue_length、builds_health_score
+      - job_name: jenkins
+        metrics_path: /prometheus
+        scrape_interval: 60s
+        static_configs:
+          - targets: ['jenkins-metrics.jenkins.svc.cluster.local:8080']
+
       - job_name: blackbox-http
         metrics_path: /probe
         params:
@@ -97,7 +108,7 @@ data:
 
       # 说明（已实测，不要再试）：
       #   harbor-core /metrics -> 404（Harbor 未开 metrics，需要 harbor-exporter 或开 METRICS 端口）
-      #   Jenkins 无 prometheus 插件，/metrics 不存在（且匿名访问被 403）
+      #   Jenkins：已装 prometheus 插件，端点 /prometheus（不是 /metrics）；走 jenkins-metrics:8080 抓
       #   SonarQube 社区版无 /metrics，需 sonar-monitoring 插件
 ---
 apiVersion: v1

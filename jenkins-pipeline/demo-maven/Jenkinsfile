@@ -216,7 +216,12 @@ pipeline {
                 }
             }
         }
-    }
+        stage('⑨ 工单回写') {
+            when { expression { env.OPENPROJECT_ENABLED != 'false' } }
+            steps {
+                notifyOpenProject(status: currentBuild.currentResult)
+            }
+        }    }
 
     post {
         success {

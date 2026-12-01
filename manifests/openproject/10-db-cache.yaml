@@ -1,0 +1,59 @@
+# OpenProject：PostgreSQL 与 memcached
+# 渲染方式：envsubst < 10-db-cache.yaml | kubectl apply -f -
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openproject-db
+  namespace: openproject
+  labels: {app: openproject-db}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: openproject-db}}
+  template:
+    metadata: {labels: {app: openproject-db}}
+    spec:
+      securityContext: {fsGroup: 999}
+      containers:
+        - name: postgres
+          image: harbor.corp.local/library/postgres:16
+          env:
+            - {name: POSTGRES_DB, value: openproject}
+            - {name: POSTGRES_USER, value: openproject}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: openproject-secret, key: db-password}}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports: [{containerPort: 5432}]
+          readinessProbe:
+            exec: {command: ["pg_isready", "-U", "openproject", "-d", "openproject"]}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: pg, mountPath: /var/lib/postgresql/data}
+      volumes:
+        - name: pg
+          persistentVolumeClaim: {claimName: openproject-pg}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openproject-cache
+  namespace: openproject
+  labels: {app: openproject-cache}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: openproject-cache}}
+  template:
+    metadata: {labels: {app: openproject-cache}}
+    spec:
+      containers:
+        - name: memcached
+          image: harbor.corp.local/library/memcached:1.6-alpine
+          args: ["-m", "128"]
+          ports: [{containerPort: 11211}]
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {cpu: 200m, memory: 192Mi}

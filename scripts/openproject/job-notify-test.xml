@@ -1,0 +1,26 @@
+<flow-definition plugin="workflow-job">
+  <description>OpenProject 工单回写自测（验证 shared-library: notifyOpenProject）</description>
+  <keepDependencies>false</keepDependencies>
+  <properties/>
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps">
+    <script>
+@Library('platform-lib') _
+node('maven') {
+  withEnv([
+    'OPENPROJECT_ENABLED=true',
+    'BRANCH_NAME=main',
+    'GIT_SHORT=49eeffcd',
+    'IMAGE_REF=192.168.200.12:30090/apps/maven-demo:1.0.59',
+    'ARTIFACT_PATH=build-artifacts/podinfo/main/1.0.59/podinfo-1.0.59.tar.gz',
+    'GITLAB_COMMIT_URL=http://192.168.200.12/root/demo-maven/-/commit/49eeffcd',
+    'BUILD_URL=http://192.168.200.12:30088/job/op-notify-test/'
+  ]) {
+    notifyOpenProject(wpIds: '37', status: 'SUCCESS')
+  }
+}
+    </script>
+    <sandbox>true</sandbox>
+  </definition>
+  <triggers/>
+  <disabled>false</disabled>
+</flow-definition>

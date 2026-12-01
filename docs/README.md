@@ -32,6 +32,7 @@
 | [Jenkins部署](02-流水线与交付/Jenkins部署.md) | Jenkins 单节点部署、JCasC（目录模式 + reload 零重启）、PVC、OIDC 安全域、GitLab webhook 与 dev/test/main/tag 发布策略 | Jenkins 起不来、改 JCasC、push 不触发、tag 不出构建 |
 | [Jenkins流水线](02-流水线与交付/Jenkins流水线.md) | Pipeline + Shared Library（maven-demo，构建 5 stage + 按环境部署 + prod 邮件审批） | 改共享库、加 Jenkins 任务、调审批 |
 | [Sonar与Artifactory](02-流水线与交付/Sonar与Artifactory.md) | 代码扫描门禁与制品归档的部署、CI 接入、凭据口径；§11 制品库实际用途盘账、§12 界面中文化方案（用户脚本 `scripts/jfrog/artifactory-zh.user.js`） | 质量门禁不通过、制品找不到、想把界面变中文 |
+| [OpenProject部署与集成](02-流水线与交付/OpenProject部署与集成.md) | 免费工单系统 OpenProject 15.5.1 社区版：PG+memcached+web/worker/cron 部署、LDAP 登录、Jenkins 回写工单、LDAP 组同步脚本；并固化 KC SSO/组同步/GitLab 原生集成属企业版的边界 | 要工单系统、要构建结果落到工单、想知道哪些集成免费 |
 | [JFrog制品库使用手册](02-流水线与交付/JFrog制品库使用手册.md) | 傻瓜式上手：登录、找/下/传、读 build-info、建仓库、权限天花板、命令行小抄、8 条故障对照、备份清理 | 第一次用 Artifactory、要取某个版本的包 |
 | [Jenkins集成SonarQube](02-流水线与交付/Jenkins集成SonarQube.md) | 插件级接入：JCasC 声明 Sonar 服务 → `/sonarqube-webhook/` 回调 → `waitForQualityGate` 阻断；绿/红/回绿三段实测输出、门禁选择、8 条报错对照 | 改 Jenkins 扫描、门禁不生效、webhook 403 |
 | [镜像与制品拉取](02-流水线与交付/镜像与制品拉取.md) | 镜像从 Harbor 进集群的两条路（域名 https / IP 名 containerd 别名） | 拉私有镜像失败、`no basic auth credentials` |
@@ -117,3 +118,6 @@
 
 新增/改口令的流程：改 `.env` → 改 `.env.example`（同名键）→ 改服务端 Secret → 文档里的变量名不用动（除非新增）。
 漏了哪个变量：`python scripts/secrets/render.py --check --quiet` 会逐条报 `[missing]` 并以 3 退出；运行时会留下 `__XXX__` 字样，一眼可见。
+| 2026-12-01 | 部署 OpenProject 社区版并完成集成 | 单节点新增 openproject 命名空间（PG16 + memcached + web/worker/cron，本地 PV 5Gi/4Gi）；网关加 openproject.corp.local；LDAP 认证源 corp-ldap（首次登录自动建号，实测 dev01 成功）；服务账号 svc-jenkins + API token 入 JCasC（openproject-token）；共享库新增 
+otifyOpenProject（curl 回写，规避未装 httpRequest、Host 校验 400、HTTPS 308 三坑），自检任务 op-notify-test3 回写 #37 成功；530-ldap-group-sync.py 补 LDAP 组同步；实测 EnterpriseToken 证明 OIDC/组同步/GitLab 集成为企业版 |
+

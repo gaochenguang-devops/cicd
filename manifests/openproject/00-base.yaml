@@ -1,0 +1,133 @@
+# OpenProject 社区版：命名空间 / 密钥 / 配置 / 存储 / 服务
+# 渲染方式：envsubst < 00-base.yaml | kubectl apply -f -
+# 需要的变量：OP_DB_PASS、OP_SECRET_KEY_BASE、OP_DATABASE_URL、OP_ADMIN_PASS
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openproject
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: openproject-secret
+  namespace: openproject
+type: Opaque
+stringData:
+  database-url: ${OP_DATABASE_URL}
+  secret-key-base: ${OP_SECRET_KEY_BASE}
+  db-password: ${OP_DB_PASS}
+  admin-password: ${OP_ADMIN_PASS}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openproject-env
+  namespace: openproject
+data:
+  # 对外域名与 HTTPS：网关已终止 TLS 并传 X-Forwarded-Proto=https
+  OPENPROJECT_HTTPS: "true"
+  OPENPROJECT_HSTS: "true"
+  OPENPROJECT_HOST__NAME: "openproject.corp.local"
+  # 首次初始化语言（决定默认类型/状态名称的语言）
+  OPENPROJECT_DEFAULT__LANGUAGE: "zh-CN"
+  # 缓存走后端 memcached
+  RAILS_CACHE_STORE: "memcache"
+  OPENPROJECT_CACHE__MEMCACHE__SERVER: "openproject-cache:11211"
+  RAILS_ENV: "production"
+  RAILS_MIN_THREADS: "4"
+  RAILS_MAX_THREADS: "12"
+  # 附件落本地磁盘（挂 assets PVC）
+  OPENPROJECT_ATTACHMENTS__STORAGE: "file"
+  # 首次 seed 出来的管理员（密码来自 Secret）
+  OPENPROJECT_SEED_ADMIN_USER_NAME: "OpenProject Admin"
+  OPENPROJECT_SEED_ADMIN_USER_MAIL: "admin@corp.local"
+  OPENPROJECT_SEED_ADMIN_USER_PASSWORD_RESET: "false"
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: openproject-pg
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: local-openproject-pg
+  hostPath:
+    path: /data/openproject/pg
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: openproject-assets
+spec:
+  capacity:
+    storage: 4Gi
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: local-openproject-assets
+  hostPath:
+    path: /data/openproject/assets
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: openproject-pg
+  namespace: openproject
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-openproject-pg
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: openproject-assets
+  namespace: openproject
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-openproject-assets
+  resources:
+    requests:
+      storage: 4Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openproject-db
+  namespace: openproject
+spec:
+  selector:
+    app: openproject-db
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openproject-cache
+  namespace: openproject
+spec:
+  selector:
+    app: openproject-cache
+  ports:
+    - port: 11211
+      targetPort: 11211
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openproject-web
+  namespace: openproject
+spec:
+  selector:
+    app: openproject-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

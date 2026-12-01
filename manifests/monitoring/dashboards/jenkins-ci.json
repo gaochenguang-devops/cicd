@@ -1,0 +1,228 @@
+{
+  "uid": "jenkins-ci",
+  "title": "Jenkins 流水线构建（CI 指标）",
+  "tags": ["cicd", "jenkins", "build"],
+  "timezone": "Asia/Shanghai",
+  "editable": true,
+  "schemaVersion": 39,
+  "refresh": "1m",
+  "time": {"from": "now-6h", "to": "now"},
+  "templating": {
+    "list": [
+      {
+        "name": "job",
+        "label": "任务",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "prom-main"},
+        "query": {"query": "label_values(default_jenkins_builds_last_build_result, jenkins_job)", "refId": "A"},
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {"text": "All", "value": "$__all"}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "最近一次构建结果",
+      "datasource": {"type": "prometheus", "uid": "prom-main"},
+      "gridPos": {"h": 5, "w": 6, "x": 0, "y": 0},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "default_jenkins_builds_last_build_result{jenkins_job=~\"$job\"}",
+          "legendFormat": "{{jenkins_job}}",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "FAILURE", "color": "red", "index": 0}, "1": {"text": "SUCCESS", "color": "green", "index": 1}}}
+          ],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}]}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "构建健康分（近期成功率）",
+      "datasource": {"type": "prometheus", "uid": "prom-main"},
+      "gridPos": {"h": 5, "w": 6, "x": 6, "y": 0},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "default_jenkins_builds_health_score{jenkins_job=~\"$job\"}",
+          "legendFormat": "{{jenkins_job}}",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "orange", "value": 50}, {"color": "green", "value": 80}]}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "队列积压（构建排队数）",
+      "datasource": {"type": "prometheus", "uid": "prom-main"},
+      "gridPos": {"h": 5, "w": 6, "x": 12, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "sum(default_jenkins_executors_queue_length)", "instant": true}
+      ],
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}, {"color": "red", "value": 3}]}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "近 1 小时构建数",
+      "datasource": {"type": "prometheus", "uid": "prom-main"},
+      "gridPos": {"h": 5, "w": 6, "x": 18, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "sum(increase(default_jenkins_builds_duration_milliseconds_summary_count{jenkins_job=~\"$job\"}[1h]))", "instant": true}
+      ],
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 0}, "overrides": []}
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "构建耗时（分钟，最近一次 / 按任务）",
+      "datasource": {"type": "prometheus", "uid": "prom-main"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 5},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "default_jenkins_builds_last_build_duration_milliseconds{jenkins_job=~\"$job\"} / 60000",
+          "legendFormat": "{{jenkins_job}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "min",
+          "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "auto"}
+        },
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "各阶段耗时（分钟，最近一次构建）",
+      "datasource": {"type": "prometheus", "uid": "prom-main"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 5},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "default_jenkins_builds_last_stage_duration_milliseconds_summary_sum{jenkins_job=~\"$job\"} / 60000",
+          "legendFormat": "{{jenkins_job}} / {{stage}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "min",
+          "custom": {"drawStyle": "bars", "lineWidth": 1, "fillOpacity": 60}
+        },
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "执行器：忙碌 / 空闲 / 在线",
+      "datasource": {"type": "prometheus", "uid": "prom-main"},
+      "gridPos": {"h": 7, "w": 12, "x": 0, "y": 13},
+      "targets": [
+        {"refId": "A", "expr": "sum(default_jenkins_executors_busy)", "legendFormat": "忙碌"},
+        {"refId": "B", "expr": "sum(default_jenkins_executors_idle)", "legendFormat": "空闲"},
+        {"refId": "C", "expr": "sum(default_jenkins_executors_online)", "legendFormat": "在线"}
+      ],
+      "fieldConfig": {
+        "defaults": {"unit": "short", "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10}}
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "任务概览（最近结果 / 耗时 / 健康分）",
+      "datasource": {"type": "prometheus", "uid": "prom-main"},
+      "gridPos": {"h": 7, "w": 12, "x": 12, "y": 13},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "default_jenkins_builds_last_build_result{jenkins_job=~\"$job\"}",
+          "legendFormat": "result",
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "expr": "default_jenkins_builds_last_build_duration_milliseconds{jenkins_job=~\"$job\"} / 60000",
+          "legendFormat": "duration_min",
+          "instant": true
+        },
+        {
+          "refId": "C",
+          "expr": "default_jenkins_builds_health_score{jenkins_job=~\"$job\"}",
+          "legendFormat": "health",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {"id": "labelsToFields", "options": {"mode": "columns"}},
+        {"id": "merge"}
+      ],
+      "fieldConfig": {
+        "defaults": {"custom": {"align": "auto", "cellOptions": {"type": "auto"}}},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "result"}, "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}]},
+          {"matcher": {"id": "byName", "options": "duration_min"}, "properties": [{"id": "unit", "value": "min"}, {"id": "decimals", "value": 1}]},
+          {"matcher": {"id": "byName", "options": "health"}, "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 0}]}
+        ]
+      },
+      "options": {"showHeader": true, "sortBy": [{"displayName": "duration_min", "desc": true}]}
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+# Harbor Trivy 扫描器的缓存盘：集群没有默认 StorageClass，helm 建的 PVC 会一直 Pending。
+# 用 hostPath PV 预绑定到 data-harbor-trivy-0（与 harbor-registry/database 同一套做法）。
+# 另外宿主机目录必须归 10000:10000，否则适配器起不来：mkdir /home/scanner/.cache/trivy: permission denied
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: harbor-trivy-pv
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /data/harbor/trivy
+    type: DirectoryOrCreate
+  claimRef:
+    namespace: harbor
+    name: data-harbor-trivy-0

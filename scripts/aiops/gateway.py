@@ -176,8 +176,8 @@ def ollama_ok() -> dict:
         return {"ok": False, "error": str(e)[:120]}
 
 
-STATS = {"received": 0, "deduped": 0, "dropped": 0, "triaged": 0, "failed": 0, "resolved_skipped": 0,
-         "diagnose": 0, "suppressed": 0, "llm_ms_total": 0}
+STATS = {"received": 0, "deduped": 0, "dropped": 0, "triaged": 0, "failed": 0, "resolved_forwarded": 0,
+         "resolved_skipped": 0, "diagnose": 0, "suppressed": 0, "llm_ms_total": 0}
 LOCK = threading.Lock()
 DEDUP = {}
 RECENT = []
@@ -271,6 +271,26 @@ def forward_raw(payload: dict, reason: str = "llm-failed"):
         LOG.info("fallback forward ok (%s): %s", reason, resp)
     except Exception as e:
         LOG.warning("fallback forward failed: %s", e)
+
+
+def forward_resolved(payload: dict):
+    """恢复通知：不调模型，原样转给 bridge。
+
+    Alertmanager 的 resolved 载荷里 status=resolved、alerts[*].endsAt 有值，
+    bridge 会渲染成「告警已恢复」。这里只裁剪条数，不改 status/annotations。
+    """
+    if not NOTIFY_URL:
+        return
+    try:
+        p = dict(payload)
+        p["status"] = "resolved"
+        p["alerts"] = payload.get("alerts", [])[:10]
+        req = urllib.request.Request(NOTIFY_URL, data=json.dumps(p, ensure_ascii=False).encode(),
+                                     headers={"Content-Type": "application/json"})
+        resp = urllib.request.urlopen(req, timeout=10).read().decode()[:200]
+        LOG.info("resolved forward ok: %s", resp)
+    except Exception as e:
+        LOG.warning("resolved forward failed: %s", e)
 
 
 def build_alert_user(alert_payload: dict) -> str:
@@ -370,6 +390,9 @@ def worker():
         last_call = time.time()
         if job["kind"] == "alert":
             triage_alert(job)
+        elif job["kind"] == "resolved":
+            forward_resolved(job["payload"])
+            bump("resolved_forwarded")
         Q.task_done()
 
 
@@ -447,9 +470,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "no alerts"})
             resolved = [a for a in alerts if a.get("status") == "resolved"]
             firing = [a for a in alerts if a.get("status") != "resolved"]
+            # 恢复通知单独入队：不研判、不参与去重，直接转给 bridge 发「已恢复」
+            rjob = None
+            if resolved:
+                rjob = {"id": uuid.uuid4().hex[:12], "kind": "resolved",
+                        "payload": {"receiver": body.get("receiver"), "status": "resolved",
+                                    "groupLabels": body.get("groupLabels"),
+                                    "commonLabels": body.get("commonLabels"),
+                                    "externalURL": body.get("externalURL"),
+                                    "alerts": resolved}}
+                try:
+                    Q.put_nowait(rjob)
+                except queue.Full:
+                    bump("dropped")
             if not firing:
-                bump("resolved_skipped")
-                return self._json(200, {"ok": True, "skipped": "resolved-only"})
+                return self._json(202, {"ok": True, "queued": "resolved", "id": rjob.get("id"),
+                                        "resolved": len(resolved), "dropped": Q.full()})
             fps = [a.get("fingerprint") or a.get("labels", {}).get("alertname") for a in firing]
             key = body.get("groupKey") or ",".join(sorted(str(x) for x in fps))
             now = time.time()

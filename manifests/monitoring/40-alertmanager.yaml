@@ -74,10 +74,13 @@ data:
             max_alerts: 10
 
       # 主线 receiver：告警先进 AI 网关（异步入队 202），研判结论由网关回推 dingtalk-bridge
+      # send_resolved 必须 true：网关收到 resolved 不调模型，直接转 bridge 发「已恢复」
+      # 注意：Alertmanager 不展开环境变量，apply 前必须把 ${AIOPS_TOKEN} 替换成 /data/aiops/aiops.env 里的真值，
+      #      否则网关 401、触发/恢复都静默丢（日志里是 POST /alert?token=${AIOPS_TOKEN} 401）
       - name: aiops
         webhook_configs:
           - url: 'http://192.168.200.12:8095/alert?token=${AIOPS_TOKEN}'
-            send_resolved: false
+            send_resolved: true
             max_alerts: 8
 
       # 以下两个保留但未路由（route 未引用），拿到真实配置后再启用

@@ -274,3 +274,47 @@ data:
             annotations:
               summary: "主库半同步已关闭：{{ $labels.node }}"
               description: "没有健康副本时 Agent 会主动关闭半同步（正确行为）；若对端健康却仍为 0，查 /status 的 peer_replica_ok。"
+      # ── 7. 流水线（Jenkins 构建）─────────────────────────────────────────────
+      # 序列来自 Jenkins prometheus 插件（job=jenkins，前缀 default_jenkins_*）
+      # 语义：last_build_result 1=成功 0=失败；health_score 0~100（近期成功比例）
+      - name: corp-jenkins-build
+        rules:
+          - alert: JenkinsDown
+            expr: up{job="jenkins"} == 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: "Jenkins 指标抓取中断"
+              description: "Prometheus 已连续 2 分钟抓不到 jenkins:8080/prometheus，构建与流水线看板会同时失真。"
+
+          - alert: JenkinsBuildFailed
+            expr: default_jenkins_builds_last_build_result{jenkins_job=~".+"} == 0
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "最近一次构建失败：{{ $labels.jenkins_job }}"
+              description: "该任务最后一次构建结果为失败。先看控制台第一个 ERROR 段；门禁类失败（Sonar/单测）优先修代码，不要用跳过参数。"
+
+          - alert: JenkinsBuildSlow
+            expr: max(default_jenkins_builds_last_build_duration_milliseconds{jenkins_job=~".+"}) > 900000
+            for: 5m
+            labels: {severity: warning}
+            annotations:
+              summary: "构建耗时超过 15 分钟：{{ $labels.jenkins_job }}"
+              description: "最后一次构建耗时 {{ $value | humanizeDuration }}。常见原因：Sonar 引擎排队、镜像层拉取慢、rollout 超时。"
+
+          - alert: JenkinsQueueBacklog
+            expr: sum(default_jenkins_executors_queue_length) > 0
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "Jenkins 队列积压 {{ $value }} 个任务"
+              description: "执行器被占满或任务被 disableConcurrentBuilds 挡住，构建会排队等待。查 /manage 的 Build Queue 与执行器占用。"
+
+          - alert: JenkinsBuildHealthLow
+            expr: min(default_jenkins_builds_health_score{jenkins_job=~".+"}) < 50
+            for: 30m
+            labels: {severity: warning}
+            annotations:
+              summary: "构建健康度低：{{ $labels.jenkins_job }} = {{ $value }}"
+              description: "该任务近期成功率不足一半，说明失败是持续性的（不是偶发）。先修最近一次失败原因，再看是否门禁/依赖问题。"

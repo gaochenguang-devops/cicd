@@ -1,0 +1,174 @@
+# OpenProject：初始化 Job + web / worker / cron
+# 渲染方式：envsubst < 20-app.yaml | kubectl apply -f -
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: openproject-seed
+  namespace: openproject
+spec:
+  backoffLimit: 5
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext: {fsGroup: 1000}
+      initContainers:
+        - name: wait-db
+          image: harbor.corp.local/library/postgres:16
+          command:
+            - sh
+            - -c
+            - until pg_isready -h openproject-db -p 5432 -U openproject; do echo waiting-db; sleep 3; done
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+      containers:
+        - name: seeder
+          image: harbor.corp.local/library/openproject:15-slim
+          command: ["./docker/prod/seeder"]
+          envFrom:
+            - configMapRef: {name: openproject-env}
+          env:
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: openproject-secret, key: database-url}}
+            - name: SECRET_KEY_BASE
+              valueFrom: {secretKeyRef: {name: openproject-secret, key: secret-key-base}}
+            - name: OPENPROJECT_SEED_ADMIN_USER_PASSWORD
+              valueFrom: {secretKeyRef: {name: openproject-secret, key: admin-password}}
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "2", memory: 2Gi}
+          volumeMounts:
+            - {name: assets, mountPath: /var/openproject/assets}
+      volumes:
+        - name: assets
+          persistentVolumeClaim: {claimName: openproject-assets}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openproject-web
+  namespace: openproject
+  labels: {app: openproject-web}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: openproject-web}}
+  template:
+    metadata: {labels: {app: openproject-web}}
+    spec:
+      securityContext: {fsGroup: 1000}
+      initContainers:
+        - name: wait-db
+          image: harbor.corp.local/library/postgres:16
+          command:
+            - sh
+            - -c
+            - until pg_isready -h openproject-db -p 5432 -U openproject; do echo waiting-db; sleep 3; done
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+      containers:
+        - name: web
+          image: harbor.corp.local/library/openproject:15-slim
+          command: ["./docker/prod/web"]
+          envFrom:
+            - configMapRef: {name: openproject-env}
+          env:
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: openproject-secret, key: database-url}}
+            - name: SECRET_KEY_BASE
+              valueFrom: {secretKeyRef: {name: openproject-secret, key: secret-key-base}}
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /health_checks/default, port: 8080}
+            initialDelaySeconds: 40
+            periodSeconds: 10
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /health_checks/default, port: 8080}
+            initialDelaySeconds: 180
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 200m, memory: 1Gi}
+            limits: {cpu: "2", memory: 2Gi}
+          volumeMounts:
+            - {name: assets, mountPath: /var/openproject/assets}
+      volumes:
+        - name: assets
+          persistentVolumeClaim: {claimName: openproject-assets}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openproject-worker
+  namespace: openproject
+  labels: {app: openproject-worker}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: openproject-worker}}
+  template:
+    metadata: {labels: {app: openproject-worker}}
+    spec:
+      securityContext: {fsGroup: 1000}
+      initContainers:
+        - name: wait-db
+          image: harbor.corp.local/library/postgres:16
+          command:
+            - sh
+            - -c
+            - until pg_isready -h openproject-db -p 5432 -U openproject; do echo waiting-db; sleep 3; done
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+      containers:
+        - name: worker
+          image: harbor.corp.local/library/openproject:15-slim
+          command: ["./docker/prod/worker"]
+          envFrom:
+            - configMapRef: {name: openproject-env}
+          env:
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: openproject-secret, key: database-url}}
+            - name: SECRET_KEY_BASE
+              valueFrom: {secretKeyRef: {name: openproject-secret, key: secret-key-base}}
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: assets, mountPath: /var/openproject/assets}
+      volumes:
+        - name: assets
+          persistentVolumeClaim: {claimName: openproject-assets}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openproject-cron
+  namespace: openproject
+  labels: {app: openproject-cron}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: openproject-cron}}
+  template:
+    metadata: {labels: {app: openproject-cron}}
+    spec:
+      securityContext: {fsGroup: 1000}
+      containers:
+        - name: cron
+          image: harbor.corp.local/library/openproject:15-slim
+          command: ["./docker/prod/cron"]
+          envFrom:
+            - configMapRef: {name: openproject-env}
+          env:
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: openproject-secret, key: database-url}}
+            - name: SECRET_KEY_BASE
+              valueFrom: {secretKeyRef: {name: openproject-secret, key: secret-key-base}}
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          volumeMounts:
+            - {name: assets, mountPath: /var/openproject/assets}
+      volumes:
+        - name: assets
+          persistentVolumeClaim: {claimName: openproject-assets}
