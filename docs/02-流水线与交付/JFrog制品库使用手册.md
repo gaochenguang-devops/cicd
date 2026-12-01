@@ -488,3 +488,141 @@ curl -s -u admin:'<PASS>' http://192.168.200.12:30092/artifactory/api/system/lic
 | 要边缘分发（Distribution Edge）、访问联邦 | **Enterprise+** |
 
 升之前先算账：本环境 8C/22G 的单机，跑 Enterprise X 的 HA 至少还要两台 + 共享存储，实验环境不划算；真上生产再谈。
+
+---
+
+## 18. Packages 视图是什么？为什么里面是空的？怎么让东西进去
+
+### 18.1 一句话
+
+**Packages 不是目录，也不是上传入口，它是"按包格式解析出来的只读视图"。** 和 Artifacts 的目录树是**同一批数据**的两种看法：Artifacts 按"仓库 → 路径"看文件，Packages 按"包名 → 版本 → 文件"看包。
+
+所以"往 Packages 里放东西"这个动作不存在——你只能往**仓库**里放，Packages 里有东西是放对了格式的副产品。
+
+### 18.2 现在为什么是空的
+
+因为 `build-artifacts` 的包类型是 **Generic（通用文件）**。Generic 没有"包"这个概念：`maven-demo.jar` 在它眼里就是一个文件，没有 GAV 坐标、没有 POM，自然也聚不成 `包 + 版本`。
+
+实测对照：
+
+| 仓库 | packageType | Packages 视图 |
+|---|---|---|
+| `build-artifacts` | Generic | **空**（文件都在 Artifacts 里，正常） |
+| `example-repo-local` | Generic | 空 |
+| 一个 Maven 仓库 | Maven | 会出现 `groupId : artifactId : version` 三级 |
+
+### 18.3 什么格式才会长出"包"
+
+要看仓库的 **Package Type**。OSS 免费版只支持 **Maven / Gradle / Ivy / SBT / Generic** 五种，所以本环境里**只有 Maven 类仓库能出包**（Gradle/Ivy/SBT 走的是同一套 Maven 布局，效果一样）。
+
+Docker/npm/PyPI/Helm 这些在 OSS 里根本没有（见 §17.1），所以别指望在 Packages 里看到镜像或 npm 包。
+
+Maven 包被识别的**硬条件**（少一个都不算包）：
+
+```
+maven-local/com/corp/demo/1.0.0/demo-1.0.0.pom     ← 必需，包的身份就靠它
+maven-local/com/corp/demo/1.0.0/demo-1.0.0.jar
+maven-local/com/corp/demo/maven-metadata.xml       ← 自动维护，不用手工传
+```
+
+只传 jar 不传 pom，结果就是"目录里有个 jar，Packages 里啥也没有"——这是最常见的困惑点。
+
+### 18.4 怎么放（三种方式，按推荐顺序）
+
+#### 方式 A：让 Maven 自己推（推荐，路径和 pom 都自动对）
+
+`pom.xml` 里加发布地址：
+
+```xml
+<distributionManagement>
+  <repository>
+    <id>corp-maven</id>
+    <url>http://192.168.200.12:30092/artifactory/maven-local</url>
+  </repository>
+</distributionManagement>
+```
+
+`~/.m2/settings.xml` 配凭据（id 要和上面一致）：
+
+```xml
+<servers>
+  <server><id>corp-maven</id><username>admin</username><password>口令</password></server>
+</servers>
+```
+
+然后：
+
+```bash
+mvn deploy -DskipTests
+# 推完 Packages 里立刻出现 com.corp : demo : 1.0.0
+```
+
+Gradle 等价写法：
+
+```groovy
+publishing {
+  repositories {
+    maven {
+      url = 'http://192.168.200.12:30092/artifactory/maven-local'
+      credentials { username = 'admin'; password = '口令' }
+      allowInsecureProtocol = true
+    }
+  }
+}
+```
+
+#### 方式 B：curl 手工放（两条命令，缺一不可）
+
+```bash
+ARTI=http://192.168.200.12:30092/artifactory/maven-local
+G=com/corp/demo; V=1.0.0
+
+# 1) 先放 pom —— 没有它就不是包
+curl -f -u admin:'<PASS>' -T ./pom.xml $ARTI/$G/$V/demo-$V.pom
+# 2) 再放 jar
+curl -f -u admin:'<PASS>' -T ./target/demo-$V.jar $ARTI/$G/$V/demo-$V.jar
+```
+
+`maven-metadata.xml` 由 Artifactory 自动生成（自己传反而会打架），所以不用管。
+
+#### 方式 C：jfrog CLI
+
+```bash
+jf rt u ./pom.xml maven-local/com/corp/demo/1.0.0/demo-1.0.0.pom
+jf rt u ./target/demo-1.0.0.jar maven-local/com/corp/demo/1.0.0/demo-1.0.0.jar
+```
+
+注意：CLI 只是省了拼 URL，**布局还得自己写对**，写错不会变成包。
+
+### 18.5 建 Maven 仓库只能在 UI（API 被 Pro 锁）
+
+实测 `PUT /api/repositories/maven-test` → `400 This REST API is available only in Artifactory Pro`，所以：
+
+1. 登录 `http://192.168.200.12:30092/ui/`（admin）；
+2. **Administration → Repositories → Create Repository**；
+3. 选 **Maven**；
+4. Repository Key 填 `maven-local`（字母数字和 `-`，别再改）；
+5. **Create Repository**。
+
+5 步搞定，之后 Packages 里就会随上传内容长出包。
+
+### 18.6 放完怎么确认
+
+```bash
+# 1) 文件在不在（200 即已落库）
+curl -s -o /dev/null -w '%{http_code}\n' -u admin:'<PASS>' \
+  http://192.168.200.12:30092/artifactory/maven-local/com/corp/demo/1.0.0/demo-1.0.0.pom
+
+# 2) 有没有被当成包（AQL 找 pom，有结果就是包）
+curl -s -u admin:'<PASS>' -H 'Content-Type: text/plain' \
+  --data 'items.find({"repo":"maven-local","name":{"$match":"*.pom"}}).limit(5)' \
+  http://192.168.200.12:30092/artifactory/api/search/aql
+
+# 3) UI 上看：Packages → 搜 demo → 看到版本 1.0.0
+```
+
+### 18.7 对当前项目的建议：**别把归档仓库改成 Maven**
+
+现在 `build-artifacts`（Generic）承担的是"每次构建交付了什么"的归档职能：jar + sha256 + build-info.json，路径 `应用/分支/版本`。这套用 Generic 是对的——直观、能放任意文件、审计一眼看懂。
+
+Maven 仓库解决的是**另一个问题**：让开发用 `<dependency>` 直接依赖你的包（依赖分发/私服）。如果哪天真要这个能力，**另建** `maven-local`，不要把 `build-artifacts` 改类型（改类型不会转换已有内容，只会让历史路径再也解析不出包）。
