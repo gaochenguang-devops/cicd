@@ -1,0 +1,39 @@
+# GitLab 侧冻结闸口（CE 可用版，放到业务仓库根目录 .gitlab-ci.yml）
+#
+# 原理：项目级 CI/CD 变量 RELEASE_FREEZE（true/false）优先级高于本文件里的默认值。
+# 冻结 = 把变量改成 true，下一次 pipeline 的 freeze-check 直接失败，
+#        needs 它的 deploy-prod 根本不会创建（rules 里也挡了一层）。
+#
+# 运维切换（二选一）：
+#   UI：Settings > CI/CD > Variables > RELEASE_FREEZE = true
+#   API：curl -X PUT -H "PRIVATE-TOKEN: xxx" \
+#        "http://192.168.200.12/api/v4/projects/1/variables/RELEASE_FREEZE" -d "value=true"
+stages: [guard, deploy]
+
+variables:
+  RELEASE_FREEZE: "false"      # 默认不冻结；真实开关在项目变量里
+
+freeze-check:
+  stage: guard
+  script:
+    - echo "RELEASE_FREEZE=$RELEASE_FREEZE"
+    - |
+      if [ "$RELEASE_FREEZE" = "true" ]; then
+        echo "=============================================="
+        echo " RELEASE FROZEN: $CI_PROJECT_PATH @ $CI_COMMIT_SHORT_SHA"
+        echo " 冻结期内禁止部署。紧急放行需走变更审批。"
+        echo "=============================================="
+        exit 1
+      fi
+    - echo "freeze-check passed"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+
+deploy-prod:
+  stage: deploy
+  needs: [freeze-check]
+  script:
+    - echo "真实环境这里做：更新 deploy/overlays/prod 的镜像 digest 并 push，由 ArgoCD 人工 sync"
+  rules:
+    # 双保险：既依赖 freeze-check，又在 rules 层直接排除冻结态
+    - if: '$CI_COMMIT_BRANCH == "main" && $RELEASE_FREEZE != "true"'

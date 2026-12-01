@@ -61,6 +61,10 @@ WEAK = re.compile(
 BENIGN_WORDS = {"password", "passwd", "secret", "token", "changeme", "admin", "root",
                 "redacted", "masked", "hidden", "密码", "口令", "verification", "failed", "error", "required"}
 
+# 名字里带吃口令样关键字、但语义上不是凭据的取值：集群令牌名、URL 模板、中文说明……
+BENIGN_HIT_WORDS = ("initial-cluster-token", "cluster-token", "csrf-token", "token_type",
+                    "tokenize", "tokenizer", "tokens_limit")
+
 INTERNAL_PATTERNS = [
     ("内网 IP", re.compile(r"\b(?:10|172|192)\.\d{1,3}\.\d{1,3}\.\d{1,3}\b")),
     ("内部域名", re.compile(r"\b[a-z0-9-]+\.corp\.local\b")),
@@ -129,7 +133,10 @@ def main():
 
     env = load_env()
     env_map = {}
-    skip_suffix = ("_USER", "_HOST", "_PORT", "_DN", "_NAME")
+    skip_suffix = ("_USER", "_HOST", "_PORT", "_DN", "_NAME",
+                   # 连接地址 / 模型名 / 桶名等：是配置，不是凭据
+                   "_MODEL", "_URL", "_ENDPOINT", "_REGION", "_BUCKET", "_IMAGE", "_TAG",
+                   "_VERSION", "_PATH", "_DIR", "_FILE", "_TIMEOUT", "_INTERVAL", "_LIMIT")
     for k, v in env.items():
         # 主机/端口/用户名/DN 是连接信息，不是凭据，不做真值匹配
         if k.endswith(skip_suffix) or k.startswith("SSH_"):
@@ -167,7 +174,7 @@ def main():
                 if not m:
                     continue
                 hit = m.group(0)
-                if is_weak(hit, label):
+                if is_weak(hit, label, line):
                     continue
                 counts["SECRET"] += 1
                 by_file["SECRET"][rel] = by_file["SECRET"].get(rel, 0) + 1
@@ -311,16 +318,24 @@ def anonymize(args):
     return 0
 
 
-def is_weak(hit, label):
+def is_weak(hit, label, ctx=""):
     if "<" in hit or "{" in hit or "%23" in hit:
         return True
     if any(h in hit for h in MASK_HINTS):
+        return True
+    # 关键字出现在无凭据语义的上下文中（--initial-cluster-token / csrf-token / tokenizer …）
+    if any(w in (hit + " " + ctx).lower() for w in BENIGN_HIT_WORDS):
         return True
     if label == "赋值型口令":
         value = re.split(r"[:=]", hit, maxsplit=1)[-1].strip().strip('"').strip("'")
         if not value or len(value) < 6:
             return True
         if value.lower() in BENIGN_WORDS:
+            return True
+        # URL 模板（?token= / ?token=&limit=10）、中文说明、带括号/逗号的散文
+        if re.search(r"[\u4e00-\u9fff&?()\[\]<>,\s]", value):
+            return True
+        if "=" in value or value.startswith("-"):
             return True
         if " " in value or value.count("/") == 1 and re.match(r"^[a-z0-9._/-]+$", value):
             return True   # "token verification failed"、Secret 资源名 argocd/gitlab-repo-creds

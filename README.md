@@ -30,10 +30,10 @@
 | --- | --- |
 | 形态 | 单节点（`192.168.200.12`），控制面 + 全部业务组件同机；无高可用 |
 | 部署方式 | GitLab / Runner / OpenLDAP / phpLDAPadmin 在宿主机（RPM / systemd / podman）；其余组件在 K8s |
-| 入口 | 日常走 `https://<服务>.corp.local`（MetalLB VIP `192.168.200.210` + nginx 网关 + 内部 CA 通配符证书，13 个域名）；NodePort 保留为运维应急 |
+| 入口 | 日常走 `https://<服务>.corp.local`（MetalLB VIP `192.168.200.210` + nginx 网关 + 内部 CA 通配符证书，14 个域名）；NodePort 保留为运维应急 |
 | 账号 | OpenLDAP 为唯一账号源 → Keycloak 联邦并签发 OIDC → 5 个系统登录；Artifactory 因 OSS 版限制走 LDAP 直连 |
 | 变更流 | `push main` → 4 stage 流水线 → 写 `deploy` 分支 → ArgoCD 同步 → Pod 滚动更新 |
-| 观测 | 21 个抓取目标、13 条入口黑盒探测、20 条告警规则、4 张 Grafana 看板；告警统一先经 AI 网关研判、再由其回推钉钉并同步一份邮件（模型故障时原样转发兜底） |
+| 观测 | 21 个抓取目标、14 条入口黑盒探测、27 条告警规则（6 组）、4 张 Grafana 看板；告警统一先经 AI 网关研判、再由其回推钉钉并同步一份邮件（模型故障时原样转发兜底） |
 | 镜像/制品 | 镜像只进 Harbor（`apps` / `library` 两个项目），二进制制品只进 Artifactory（`build-artifacts`），两者不重叠 |
 
 ---
@@ -42,7 +42,7 @@
 
 ### 2.1 客户端准备（一次性）
 
-1. **hosts**：把 13 个域名指向 VIP `192.168.200.210`（Windows `C:\Windows\System32\drivers\etc\hosts`）。
+1. **hosts**：把 14 个域名指向 VIP `192.168.200.210`（Windows `C:\Windows\System32\drivers\etc\hosts`）。
 2. **信任内部 CA**：导入仓库根目录的 `corp-ca.crt`（`CORP Internal CA`，指纹 `E116E0323765C73653B71B57F27FDB4F2C0DDCFD`，有效期至 2036-11-24）。
 3. 浏览器访问 `https://gitlab.corp.local`，点「Keycloak 统一登录」。
 
@@ -68,7 +68,7 @@ python scripts\tools\ssh_exec.py --script scripts\gateway\422-verify-routes.sh -
 # 统一入口：13 域名状态码 + 证书链 + 301 + 421
 python scripts\tools\ssh_exec.py --script scripts\gateway\422-verify-routes.sh --timeout 180
 
-# 监控栈：21 target + 18 规则 + 13 黑盒探测 + 4 看板 + 钉钉桥
+# 监控栈：21 target + 27 规则（6 组）+ 14 黑盒探测 + 4 看板 + 钉钉桥
 python scripts\tools\ssh_exec.py --script scripts\monitoring\521-verify.sh --timeout 300
 
 # 一次完整发版（4 stage 全绿 + ArgoCD 上线）
@@ -192,7 +192,7 @@ Artifactory 例外：UI 直接 LDAP bind（同一批账号，无 OIDC）。
 | Alertmanager | `https://alertmanager.corp.local` | `alertmanager:9093` | 同上 |
 | Grafana | `https://grafana.corp.local` | `grafana:3000` | Grafana 自身登录（网关不叠 Basic） |
 
-当前 13 个域名全部可达（`grafana` 于 2026-11-27 加入，黑盒探测 13/13 up）。已知差异：`gitlab` / `keycloak` 的 302 仍指向旧 http 地址（后端 `external_url` / `KC_HOSTNAME` 未切，属第二阶段，清单见 [`访问层与证书.md`](docs/01-入口与网络/访问层与证书.md) 6.1）。
+当前 14 个域名全部可达（黑盒 14/14 up）：`thanos` 于 2026-12-01 接入网关；`grafana` 同日修复——网关 `nginx.conf` 里原本缺它的 server 段（一直 421）+ CoreDNS `corp.hosts` 缺条目，补齐后 `302→/login` 200。已知差异：`gitlab` / `keycloak` 的 302 仍指向旧 http 地址（后端 `external_url` / `KC_HOSTNAME` 未切，属第二阶段，清单见 [`访问层与证书.md`](docs/01-入口与网络/访问层与证书.md) 6.1）。
 
 ### 4.2 NodePort 应急通道与宿主端口
 
@@ -340,19 +340,23 @@ cicd/
 | 02 流水线与交付 | [`Jenkins部署.md`](docs/02-流水线与交付/Jenkins部署.md) | Jenkins 部署、JCasC、OIDC 安全域、权限矩阵 |
 | 02 流水线与交付 | [`Jenkins流水线.md`](docs/02-流水线与交付/Jenkins流水线.md) | Pipeline + Shared Library、5 stage、构建排障表 |
 | 02 流水线与交付 | [`Sonar与Artifactory.md`](docs/02-流水线与交付/Sonar与Artifactory.md) | 质量门禁 `cicd-gate`、制品上传与校验、故障速查 |
+| 02 流水线与交付 | [`Jenkins集成SonarQube.md`](docs/02-流水线与交付/Jenkins集成SonarQube.md) | 插件级接入：JCasC 声明服务 → webhook 回调 → `waitForQualityGate` 阻断，绿/红/回绿三段实测 |
 | 02 流水线与交付 | [`镜像与制品拉取.md`](docs/02-流水线与交付/镜像与制品拉取.md) | Harbor / Artifactory / Jenkins 三处归档位置与拉取命令 |
 | 02 流水线与交付 | [`CI凭据治理.md`](docs/02-流水线与交付/CI凭据治理.md) | 方案 A、三处凭据审计、4 项待收敛、轮换 SOP |
 | 03 身份与账号 | [`统一身份SSO-Keycloak.md`](docs/03-身份与账号/统一身份SSO-Keycloak.md) | realm/LDAP 联邦/OIDC client，逐服务对接与回滚 |
 | 03 身份与账号 | [`OpenLDAP目录.md`](docs/03-身份与账号/OpenLDAP目录.md) | 目录结构、组继承、权限矩阵、遗留条目清理 |
 | 03 身份与账号 | [`LDAP新增用户手册.md`](docs/03-身份与账号/LDAP新增用户手册.md) | 建号 → 入组 → 同步 → 验证 → 离职 |
 | 04 可观测与告警 | [`可观测性.md`](docs/04-可观测与告警/可观测性.md) | 组件与抓取矩阵、能力边界、Grafana 看板、黑盒探测 |
-| 04 可观测与告警 | [`告警接入.md`](docs/04-可观测与告警/告警接入.md) | 20 条规则 5 组、分组抑制、钉钉加签接入与 errcode 排障 |
+| 04 可观测与告警 | [`告警接入.md`](docs/04-可观测与告警/告警接入.md) | 27 条规则 6 组、分组抑制、钉钉加签接入与 errcode 排障 |
 | 04 可观测与告警 | [`企业微信告警接入教程.md`](docs/04-可观测与告警/企业微信告警接入教程.md) | 复用 wechat-bridge，五步把 critical 告警接进企业微信群（附排障与回滚） |
 | 04 可观测与告警 | [`AI告警研判.md`](docs/04-可观测与告警/AI告警研判.md) | Ollama + 宿主网关：告警旁路研判、日志归因、模型选型坑与实测数据 |
+| 04 可观测与告警 | [`Prometheus改造Thanos长期存储.md`](docs/04-可观测与告警/Prometheus改造Thanos长期存储.md) | sidecar→MinIO→store→query→compactor：长期存储 + 全局查询，6 个坑与回滚步骤 |
 | 05 组件与测试 | [`组件清单.md`](docs/05-组件与测试/组件清单.md) | 七套系统的职责与边界、一次提交走过的链路 |
 | 05 组件与测试 | [`验收测试用例.md`](docs/05-组件与测试/验收测试用例.md) | 链路用例、实测时序、回归清单 |
 | 05 组件与测试 | [`Gerrit实操练习手册.md`](docs/05-组件与测试/Gerrit实操练习手册.md) | `sandbox/lab` 沙箱：push 评审 → +2 合入 → 冲突 rebase，附排障与一键重置 |
 | 06 安全与发布 | [`凭据与泄露审计.md`](docs/06-安全与发布/凭据与泄露审计.md) | 两轮扫描处置、内部信息暴露面、钩子、匿名化、轮换优先级 |
+| 06 安全与发布 | [`ArgoCD四环境隔离与灰度落地.md`](docs/06-安全与发布/ArgoCD四环境隔离与灰度落地.md) | 四 AppProject + 双 ApplicationSet + Rollouts，审批三层实现与越界被拒实测 |
+| 06 安全与发布 | [`发布冻结与基线操作手册.md`](docs/06-安全与发布/发布冻结与基线操作手册.md) | 冻结/解冻/打基线/回滚 4 条命令 + 例外通道 + GitLab CE 侧闸口 |
 | 脚本 | [`scripts/README.md`](scripts/README.md) | 脚本分组索引、执行方式、凭据占位约定、守卫钩子 |
 
 ---

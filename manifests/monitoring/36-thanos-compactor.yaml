@@ -1,0 +1,70 @@
+# Thanos Compactor：在 MinIO 里做两件事——小合大（2h → 12h/24h）+ 降采样（raw/5m/1h）
+# - 单实例、独占 bucket（多副本会同时改同一批块，Thanos 明确要求单写者；高可用用"单活+StatefulSet 1 副本"）
+# - 降采样产物让 30 天以上的大范围查询不用扫原始点
+# - 保留策略：原始 30 天、5m 聚合 90 天、1h 聚合永久（0d），超过才真正删除
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: thanos-compactor
+  namespace: monitoring
+  labels: {app: thanos-compactor}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: thanos-compactor}
+  template:
+    metadata:
+      labels: {app: thanos-compactor}
+    spec:
+      containers:
+        - name: thanos-compactor
+          image: harbor.corp.local/library/thanos:v0.36.1
+          imagePullPolicy: IfNotPresent
+          args:
+            - compact
+            - --data-dir=/var/thanos/compact
+            - --objstore.config-file=/etc/thanos/objstore.yaml
+            - --retention.resolution-raw=30d
+            - --retention.resolution-5m=90d
+            - --retention.resolution-1h=0d
+            - --wait
+            - --wait-interval=5m
+            # 单节点 sidecar 上传是"先传 chunks 再写 meta.json"的原子语义，10 分钟足够避开半成品块；
+            # 多集群/多上传者（如远程写）场景应回到默认 30m
+            - --consistency-delay=10m
+            - --compact.concurrency=1
+            - --downsample.concurrency=1
+            - --http-address=0.0.0.0:10902
+          ports:
+            - {name: http, containerPort: 10902}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: 10902}
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /var/thanos/compact}
+            - {name: objstore, mountPath: /etc/thanos, readOnly: true}
+      volumes:
+        - name: data
+          hostPath:
+            path: /data/thanos/compactor
+            type: DirectoryOrCreate
+        - name: objstore
+          configMap:
+            name: thanos-objstore
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thanos-compactor
+  namespace: monitoring
+  labels: {app: thanos-compactor}
+spec:
+  selector: {app: thanos-compactor}
+  ports:
+    - {name: http, port: 10902, targetPort: 10902}

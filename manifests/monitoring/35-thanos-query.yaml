@@ -1,0 +1,52 @@
+# Thanos Query：统一查询入口（PromQL），把 sidecar + store 的 StoreAPI 合成一个"全局视图"
+# - 对外 NodePort 30097（HTTP 10902），集群内走 10902；30095 已被 podinfo 占用
+# - 不做 TLS/鉴权，生产应放到 gateway 后面并加 basic auth
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: thanos-query
+  namespace: monitoring
+  labels: {app: thanos-query}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: thanos-query}
+  template:
+    metadata:
+      labels: {app: thanos-query}
+    spec:
+      containers:
+        - name: thanos-query
+          image: harbor.corp.local/library/thanos:v0.36.1
+          imagePullPolicy: IfNotPresent
+          args:
+            - query
+            - --http-address=0.0.0.0:10902
+            - --grpc-address=0.0.0.0:10901
+            - --store=prometheus.monitoring.svc.cluster.local:10901
+            - --store=thanos-store.monitoring.svc.cluster.local:10901
+            # 部分 store 不可达时仍返回其余结果（v0.36 的 flag 名是 query.partial-response）
+            - --query.partial-response
+          ports:
+            - {name: http, containerPort: 10902}
+            - {name: grpc, containerPort: 10901}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: 10902}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thanos-query
+  namespace: monitoring
+  labels: {app: thanos-query}
+spec:
+  type: NodePort
+  selector: {app: thanos-query}
+  ports:
+    - {name: http, port: 10902, targetPort: 10902, nodePort: 30097}
+    - {name: grpc, port: 10901, targetPort: 10901}

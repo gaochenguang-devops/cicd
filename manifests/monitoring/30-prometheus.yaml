@@ -1,5 +1,7 @@
 # Prometheus：抓 k8s 层 + ArgoCD 自监控；规则内置（不依赖 Operator）
-# 存储：hostPath /data/monitoring/prometheus，保留 7 天（单节点够用，后续可换 PVC/远程写）
+# 存储：hostPath /data/monitoring/prometheus，保留 7 天（本地缓存）
+# Thanos：同 Pod 内挂 sidecar，把 2h 块上传到 MinIO；因此必须锁死 min/max block = 2h，
+#         否则 Prometheus 自己压实出的块 sidecar 不上传（Thanos 只上传"不会变"的块）
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -83,6 +85,7 @@ data:
               - https://webapp.corp.local/
               - https://prometheus.corp.local/
               - https://alertmanager.corp.local/
+              - https://thanos.corp.local/
               - https://grafana.corp.local/
         relabel_configs:
           - source_labels: [__address__]
@@ -131,6 +134,9 @@ spec:
             - --config.file=/etc/prometheus/prometheus.yml
             - --storage.tsdb.path=/prometheus
             - --storage.tsdb.retention.time=7d
+            # Thanos 要求：本地块固定 2h，不再自行压实（压实后的块 sidecar 不上传）
+            - --storage.tsdb.min-block-duration=2h
+            - --storage.tsdb.max-block-duration=2h
             - --web.enable-lifecycle
             - --web.external-url=https://prometheus.corp.local
             - --web.route-prefix=/
@@ -151,6 +157,37 @@ spec:
             - {name: config, mountPath: /etc/prometheus, readOnly: true}
             - {name: rules, mountPath: /etc/prometheus/rules, readOnly: true}
             - {name: data, mountPath: /prometheus}
+
+        # ── Thanos sidecar：把 Prometheus 的 2h 块传到 MinIO，并对外提供 StoreAPI ──
+        # 以 prometheus 的属主(65534=nobody)运行：sidecar 要在 /prometheus 落 thanos.shipper.json
+        # 记录"哪些块已上传"，属主不一致会每次重启重传 + 报 permission denied
+        - name: thanos-sidecar
+          image: harbor.corp.local/library/thanos:v0.36.1
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 65534
+            runAsGroup: 65534
+          args:
+            - sidecar
+            - --prometheus.url=http://127.0.0.1:9090
+            - --tsdb.path=/prometheus
+            - --objstore.config-file=/etc/thanos/objstore.yaml
+            - --grpc-address=0.0.0.0:10901
+            - --http-address=0.0.0.0:10902
+            # 存量 TSDB 里已经有 Prometheus 自己压过的大块（compaction.level>1），
+            # 不加这个参数 sidecar 会静默跳过它们（只传 level=1 的 2h 块），历史数据永远上不去。
+            # 首次迁移用一次即可；bucket 里已有数据后应去掉，避免和 compactor 产出互相打架
+            - --shipper.upload-compacted
+          ports:
+            - {name: grpc, containerPort: 10901}
+            - {name: http, containerPort: 10902}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          volumeMounts:
+            # 读写挂载：sidecar 要读 tsdb 目录（并在 --shipper 模式下标记上传进度）
+            - {name: data, mountPath: /prometheus}
+            - {name: objstore, mountPath: /etc/thanos, readOnly: true}
       volumes:
         - name: config
           configMap:
@@ -169,6 +206,9 @@ spec:
           hostPath:
             path: /data/monitoring/prometheus
             type: DirectoryOrCreate
+        - name: objstore
+          configMap:
+            name: thanos-objstore
 ---
 apiVersion: v1
 kind: Service
@@ -180,3 +220,5 @@ spec:
   selector: {app: prometheus}
   ports:
     - {name: web, port: 9090, targetPort: 9090}
+    # sidecar 的 StoreAPI，thanos-query 从这里读"最近 2h 之外还留在本地"的数据
+    - {name: grpc, port: 10901, targetPort: 10901}

@@ -1,0 +1,96 @@
+# MinIO：Thanos 块存储后端（S3 兼容）
+# - 单节点单盘（hostPath /data/thanos/minio），够跑通"长期存储"链路；生产要换分布式/纠删码
+# - 桶由独立 Job（minio-init）创建：bitnami legacy 镜像的 MINIO_DEFAULT_BUCKETS 实测不生效，
+#   必须用 mc 显式建桶，否则 sidecar 一直报 "The specified bucket does not exist"
+# - 控制台 9001 不对外暴露，排障用 kubectl port-forward
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minio
+  namespace: monitoring
+  labels: {app: minio}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: minio}
+  template:
+    metadata:
+      labels: {app: minio}
+    spec:
+      containers:
+        - name: minio
+          image: harbor.corp.local/library/minio:bitnami
+          imagePullPolicy: IfNotPresent
+          args:
+            - server
+            - /bitnami/minio/data
+            - --console-address
+            - ":9001"
+          env:
+            - {name: MINIO_ROOT_USER, value: "${THANOS_S3_USER}"}
+            - {name: MINIO_ROOT_PASSWORD, value: "${THANOS_S3_PASS}"}
+            - {name: MINIO_SKIP_CLIENT, value: "yes"}
+          ports:
+            - {name: s3, containerPort: 9000}
+            - {name: console, containerPort: 9001}
+          readinessProbe:
+            httpGet: {path: /minio/health/ready, port: 9000}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /minio/health/live, port: 9000}
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /bitnami/minio/data}
+      volumes:
+        - name: data
+          hostPath:
+            path: /data/thanos/minio
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: monitoring
+  labels: {app: minio}
+spec:
+  selector: {app: minio}
+  ports:
+    - {name: s3, port: 9000, targetPort: 9000}
+    - {name: console, port: 9001, targetPort: 9001}
+---
+# 一次性建桶 Job：等 MinIO 起来 → alias set → mb --ignore-existing（幂等）
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-init
+  namespace: monitoring
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: mc
+          image: harbor.corp.local/library/minio-client:bitnami
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              until mc alias set th http://minio:9000 "${THANOS_S3_USER}" "${THANOS_S3_PASS}" >/dev/null 2>&1; do
+                echo "waiting for minio..."; sleep 3
+              done
+              mc mb --ignore-existing th/thanos
+              mc ls th
+          env:
+            - {name: THANOS_S3_USER, value: "${THANOS_S3_USER}"}
+            - {name: THANOS_S3_PASS, value: "${THANOS_S3_PASS}"}

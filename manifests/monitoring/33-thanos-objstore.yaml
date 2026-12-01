@@ -1,0 +1,17 @@
+# Thanos 对象存储配置（sidecar / store / compactor 共用这一份 CM）
+# 集群内走 MinIO Service 名，不开 TLS；生产用真实 S3 时把 endpoint/insecure 换掉即可
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: thanos-objstore
+  namespace: monitoring
+data:
+  objstore.yaml: |
+    type: S3
+    config:
+      bucket: thanos
+      endpoint: minio.monitoring.svc.cluster.local:9000
+      access_key: "${THANOS_S3_USER}"
+      secret_key: "${THANOS_S3_PASS}"
+      insecure: true
+      signature_version2: false

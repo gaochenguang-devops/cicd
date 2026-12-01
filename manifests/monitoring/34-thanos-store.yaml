@@ -1,0 +1,64 @@
+# Thanos Store Gateway：把 MinIO 里的历史块"挂"成 StoreAPI，供 Query 统一检索
+# 没有它，Query 只能看到 sidecar 手里的本地块（约 2h~retention），历史数据查不到
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: thanos-store
+  namespace: monitoring
+  labels: {app: thanos-store}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: thanos-store}
+  template:
+    metadata:
+      labels: {app: thanos-store}
+    spec:
+      containers:
+        - name: thanos-store
+          image: harbor.corp.local/library/thanos:v0.36.1
+          imagePullPolicy: IfNotPresent
+          args:
+            - store
+            - --data-dir=/var/thanos/store
+            - --objstore.config-file=/etc/thanos/objstore.yaml
+            - --grpc-address=0.0.0.0:10901
+            - --http-address=0.0.0.0:10902
+            - --index-cache-size=500MB
+            - --sync-block-duration=5m
+            - --block-meta-fetch-concurrency=8
+          ports:
+            - {name: grpc, containerPort: 10901}
+            - {name: http, containerPort: 10902}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: 10902}
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /var/thanos/store}
+            - {name: objstore, mountPath: /etc/thanos, readOnly: true}
+      volumes:
+        - name: data
+          hostPath:
+            path: /data/thanos/store
+            type: DirectoryOrCreate
+        - name: objstore
+          configMap:
+            name: thanos-objstore
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thanos-store
+  namespace: monitoring
+  labels: {app: thanos-store}
+spec:
+  selector: {app: thanos-store}
+  ports:
+    - {name: grpc, port: 10901, targetPort: 10901}
+    - {name: http, port: 10902, targetPort: 10902}

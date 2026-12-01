@@ -183,7 +183,7 @@ data:
             location / { proxy_pass http://$backend; }
         }
 
-        # 可观测两个控制台：带 Basic Auth，避免裸奔在办公网
+        # 可观测控制台：带 Basic Auth，避免裸奔在办公网
         server {
             listen 443 ssl;
             server_name prometheus.corp.local;
@@ -209,6 +209,36 @@ data:
             auth_basic_user_file /etc/nginx/auth/htpasswd;
             set $backend 10.103.87.112:9093;       # svc alertmanager.monitoring:9093
             location = /healthz { access_log off; auth_basic off; return 200 "ok\n"; }
+            location / { proxy_pass http://$backend; }
+        }
+
+        # Thanos 统一查询（全局 PromQL + 多 store / 长期存储视图；2026-12-01 新增）
+        # 与 prometheus 共用同一套 monitoring Basic Auth；上游是 thanos-query ClusterIP，不用 NodePort
+        server {
+            listen 443 ssl;
+            server_name thanos.corp.local;
+            ssl_certificate     /etc/nginx/tls/tls.crt;
+            ssl_certificate_key /etc/nginx/tls/tls.key;
+            ssl_protocols TLSv1.2 TLSv1.3;
+            ssl_session_cache shared:SSL:10m;
+            auth_basic           "corp monitoring";
+            auth_basic_user_file /etc/nginx/auth/htpasswd;
+            set $backend 10.100.39.106:10902;      # svc thanos-query.monitoring:10902
+            location = /healthz { access_log off; auth_basic off; return 200 "ok\n"; }
+            location / { proxy_pass http://$backend; }
+        }
+
+        # Grafana 看板（2026-12-01 补：此前只有文档写了这个域名，网关里一直没 server 段 → 421）
+        # 不叠 Basic Auth：Grafana 自己有登录（admin / GRAFANA_ADMIN_PASS），加了会双重弹窗
+        server {
+            listen 443 ssl;
+            server_name grafana.corp.local;
+            ssl_certificate     /etc/nginx/tls/tls.crt;
+            ssl_certificate_key /etc/nginx/tls/tls.key;
+            ssl_protocols TLSv1.2 TLSv1.3;
+            ssl_session_cache shared:SSL:10m;
+            set $backend 10.106.157.157:3000;      # svc grafana.monitoring:3000
+            location = /healthz { access_log off; return 200 "ok\n"; }
             location / { proxy_pass http://$backend; }
         }
 

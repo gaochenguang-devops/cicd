@@ -1,0 +1,73 @@
+#!/usr/bin/env groovy
+/**
+ * Jenkins × SonarQube 集成示例（插件方式，不带共享库）
+ *
+ * 依赖三处配置，缺一不可：
+ *   1. Jenkins 全局：SonarQube servers 里名为 "SonarQube" 的 installation（JCasC 维护）
+ *      serverUrl=http://sonarqube.sonar.svc.cluster.local:9000，credentialsId=sonar-token
+ *   2. SonarQube 侧：Webhook 指向 http://jenkins.jenkins.svc.cluster.local/sonarqube-webhook/
+ *   3. 本文件：withSonarQubeEnv 包住扫描，扫描之后再 waitForQualityGate
+ */
+pipeline {
+    agent any
+
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '10', artifactNumToKeepStr: '5'))
+        timeout(time: 25, unit: 'MINUTES')
+        disableConcurrentBuilds()
+    }
+
+    environment {
+        // Jenkins 容器里没有 mvn，工具装在 PVC 上
+        MAVEN_HOME = '/var/jenkins_home/tools/apache-maven-3.9.9'
+        PATH       = "${MAVEN_HOME}/bin:${env.JAVA_HOME}/bin:${env.PATH}"
+        GIT_REPO   = 'http://192.168.200.12/root/demo-maven.git'
+        APP_NAME   = 'maven-demo'
+        SONAR_PROJECT_KEY = 'maven-demo-jenkins'
+        SONAR_PROJECT_NAME = 'maven-demo-jenkins'
+    }
+
+    stages {
+        stage('① 拉代码') {
+            steps {
+                git url: env.GIT_REPO, branch: 'main', credentialsId: 'gitlab-pat'
+            }
+        }
+
+        stage('② 编译 + 单测') {
+            steps {
+                sh 'mvn -B -ntp clean verify'
+            }
+        }
+
+        stage('③ SonarQube 扫描') {
+            steps {
+                withSonarQubeEnv('SonarQube') {
+                    // SONAR_HOST_URL / SONAR_AUTH_TOKEN 由插件注入，不需要在脚本里写地址和令牌
+                    // sonar-maven-plugin 不在默认 pluginGroups 里，必须写全限定坐标
+                    sh 'mvn -B -ntp ' +
+                       'org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar ' +
+                       "-Dsonar.projectKey=${env.SONAR_PROJECT_KEY} " +
+                       "-Dsonar.projectName=${env.SONAR_PROJECT_NAME} " +
+                       "-Dsonar.projectVersion=1.0.${env.BUILD_NUMBER} " +
+                       "-Dsonar.sources=src/main/java " +
+                       "-Dsonar.tests=src/test/java"
+                }
+            }
+        }
+
+        stage('④ 质量门禁') {
+            steps {
+                // 等 SonarQube 通过 webhook 把分析结果回推过来；超时/不通过都会让构建红
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+    }
+
+    post {
+        success { echo "✅ 质量门禁通过，可以进入打包/推镜像阶段" }
+        failure { echo "❌ 构建失败：看上面 ②/③ 的日志，或 ④ 的质量门禁结论" }
+    }
+}

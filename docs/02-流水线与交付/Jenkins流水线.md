@@ -46,15 +46,17 @@ Jenkins 官方 Maven 集成要在"全局工具配置"里挂一个 maven 安装�
 
 做法：**把 Maven 解压到 `/var/jenkins_home/tools/apache-maven-3.9.9`（PVC 上，重启不丢）**，在 `Jenkinsfile` 的 `environment` 里把 `MAVEN_HOME/bin` 拼进 `PATH`，共享库统一用绝对路径 `${MAVEN_HOME}/bin/mvn` 调用。好处：不依赖任何插件，`mvn` 行为和在裸机上完全一致。
 
-### 2.2 Sonar：`sonar-maven-plugin` 坐标直调，不装 Sonar 插件 / sonar-scanner
+### 2.2 Sonar：共享库走"坐标直调 + 手查门禁"，插件方式另见专篇
 
-Jenkins 的 SonarQube 插件没装，节点上也没有 sonar-scanner。但 Maven 能直接拉插件：
+共享库里的 `sonarScan` 不依赖 Sonar 插件，靠 Maven 直调扫描器：
 
 ```
 mvn ... org.sonarsource.scanner.maven:sonar-maven-plugin:5.1.0.4751:sonar -Dsonar.token=$SONAR_TOKEN ...
 ```
 
-质量门禁不能只看 scanner 退出码——**scanner 永远返回 0**，真正拦截在门禁查询。所以 `sonarScan` 扫完主动查一次 `/api/qualitygates/project_status`，`"status":"ERROR"` 才 `error()` 中断。这是这套流水线里唯一"必须自己写判定"的地方。
+质量门禁不能只看 scanner 退出码——**scanner 永远返回 0**，真正拦截在门禁查询。所以这条路径里 `sonarScan` 扫完主动查一次 `/api/qualitygates/project_status`，`"status":"ERROR"` 才 `error()` 中断：令牌要进脚本，判定逻辑得自己维护。
+
+> 2026-11-30 起实例上已装 `sonar@2.19.1` + `sonar-quality-gates`，并完成**插件级**接入：JCasC 里声明 `SonarQube` 服务 → Sonar 侧 webhook 回调 → `withSonarQubeEnv` + `waitForQualityGate abortPipeline:true`。令牌不落 Jenkinsfile、门禁结论由插件回写。新写的流水线请用这条，做法见 `docs/02-流水线与交付/Jenkins集成SonarQube.md`（含绿/红/回绿三段实测）。
 
 ### 2.3 镜像：Jib，不用 docker build
 
