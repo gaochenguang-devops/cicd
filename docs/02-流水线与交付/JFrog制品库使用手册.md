@@ -428,3 +428,63 @@ curl -s -u admin:'<PASS>' http://192.168.200.12:30092/artifactory/api/system/lic
 
 > 同理，`Mission Control`（多站点管理）也只对企业版开放。
 
+
+---
+
+## 17. 免费版（OSS）到底能用什么、不能用什么
+
+> 许可证：`{"type":"OSS"}`（`/artifactory/api/system/license` 实测）。OSS = 非商业免费版，**制品库本体是全的，砍的是"多站点、高可用、扫描、发布编排、企业登录"这一圈**。
+> 下面"实测"列都是在本环境用 `curl` 打出来的结果，不是抄文档。
+
+### 17.1 能用的（够一套单团队 CI 用）
+
+| 能力 | 实测/说明 |
+|---|---|
+| 本地 / 远程 / 虚拟 三类仓库 | 官方矩阵：非商业版 **Included**；本环境已建 2 个 Local。注意建仓库要在 **UI** 点，`POST /api/repositories` 是 Pro 接口（400） |
+| 包格式 | OSS 仅 **Maven / Gradle / Ivy / SBT / Generic**；Docker/Helm/OCI 不在 OSS（所以镜像必须留在 Harbor） |
+| 制品读写 | 上传 / 下载 / 移动 / 复制 / 删除 / 批量部署 / include-exclude 规则，全可用（REST 与 CLI 都行） |
+| 校验和存储 | 存储按 checksum 去重；文件属性里 sha1/md5/sha256 都有（`api/storage/...` 实测返回三个值） |
+| 搜索 | **按文件名搜可用**（`/api/search/artifact?name=` 实测 200 有结果）；**AQL 可用**（实测 200 返回 items）；按 checksum 搜被锁（400 Pro） |
+| REST API + jfrog CLI | 可用；`jf rt u / dl / s / del` 正常 |
+| LDAP 认证 | 可用（本环境就是 LDAP 直连） |
+| 角色 + 权限目标（RBAC） | 能力上有，**只能在 UI 配**；`api/security/users|groups|permissions` 全 400。本环境目前没配自定义权限目标，所以实际只有 `admin` 能写 |
+| 项目（Projects） | 最多 **3 个** |
+| 备份 / 邮件通知 / 免费升级 | 可用 |
+| CI 集成 | 可用（Jenkins、GitLab CI 都接过） |
+| 规模 | **1 台 Artifactory 服务器**，无 HA、无负载均衡、无集群 |
+
+### 17.2 不能用的（点下去就是 400/404，不用怀疑配置）
+
+| 能力 | 边界 | 本环境实测 |
+|---|---|---|
+| Xray / 漏洞扫描 / 依赖追踪 / JAS | 非商业版完全不含 | `/xray/api/v1/system/ping` → **404** |
+| 仓库复制 / 联邦仓库 | Pro 起（复制）、Enterprise X 起（联邦） | `/api/replications` → **400 Pro** |
+| 高可用 / 多服务器 / 存储分片 | Enterprise X 起 | 单副本，`replicas: 1` |
+| 自定义仓库布局 / jar 在线签名 | Pro 起 | — |
+| 构建晋级 promote / demote / 清理策略 | Pro 起 | 当前流水线用"分支目录"模拟晋级（`dev/`→`main/`） |
+| Groovy 用户插件 | Pro 起 | `/api/plugins` → **400 Pro** |
+| LDAP 组映射 | Pro 起（认证可以，**组不行**） | 所以权限没法按 `platform-admins` 这类组自动授予，只能一人一配 |
+| SAML / OAuth / 多认证源 / NTLM | Pro 起 | 本环境用 LDAP 直连就是这个原因 |
+| Webhooks | Pro 起 | 所以 CI 侧只能"推完读回校验"，拿不到 Artifactory 主动回调 |
+| 按 checksum / 归档内容 / 属性 搜索 | OSS 不含 | `/api/search/checksum` → **400 Pro** |
+| 云存储（S3/GCS/Azure）、冷存储 | OSS 不含 | 用本地 PVC |
+| Distribution / Pipelines / Mission Control | Enterprise+ / 企业版 | 均 **404**（见 §16） |
+| Vault / SCIM / 访问联邦 | Enterprise X / + | — |
+| 厂商 SLA | 无 | 免费版无支持承诺，出问题自己扛 |
+
+### 17.3 对这套环境意味着什么（一句话一条）
+
+1. **Docker 只能放 Harbor**：OSS 的包格式里没有 Docker/OCI，这不是"没配"，是许可证边界。
+2. **权限只能一人一配**：LDAP 组不映射，`platform-admins` 这种组授不进去；要给某人写权限，得在 UI 里建角色 + 权限目标，或干脆给 `admin`。
+3. **"晋级"要靠目录结构**：没有 promote API，所以流水线用 `build-artifacts/<应用>/<分支>/<版本>` 表达"在哪个环境待发布"，人在 UI 里看得懂，审计也清楚。
+4. **没有 HA**：单副本 + 两个 PVC（filestore + Postgres）都必须备，重启期间不可用属正常。
+
+### 17.4 什么时候值得升
+
+| 诉求 | 最低版本 |
+|---|---|
+| 要漏洞扫描、仓库复制、promote/demote、自定义布局、SAML 单点、全包格式 | **Pro X** |
+| 要 HA、联邦仓库、JAS 高级扫描、3 台服务器 | **Enterprise X** |
+| 要边缘分发（Distribution Edge）、访问联邦 | **Enterprise+** |
+
+升之前先算账：本环境 8C/22G 的单机，跑 Enterprise X 的 HA 至少还要两台 + 共享存储，实验环境不划算；真上生产再谈。
