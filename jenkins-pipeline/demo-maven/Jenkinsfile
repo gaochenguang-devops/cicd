@@ -1,56 +1,128 @@
 #!/usr/bin/env groovy
 /**
- * 平台标准流水线：代码拉取 → Sonar 静态扫描 → Maven 打包 → 构建镜像 → 推送 JFrog
+ * demo-maven 标准流水线（Jenkins 主导 CI/CD）
  *
- * 前三段（stage）与后三段都通过共享库 platform-lib 里的步骤实现，
- * 本文件只负责"编排 + 传参"，业务细节全部沉在库中。
+ * 拉码(GitLab) → 打包(Maven) → Sonar 扫描+质量门禁 → 按 Dockerfile 构建镜像(Kaniko，无 docker daemon) →
+ * 推 Harbor → 发布 Artifactory →【生产审批】→ 部署到所选环境(kubectl) → 冒烟
+ *
+ * 构建参数：
+ *   ENVIRONMENT  dev / test / prod   —— 决定部署到 dev-app / test-app / prod-app
+ *   DEPLOY       true / false        —— 只构建不发布时的开关（灰度、复现构建用）
+ *   SKIP_SONAR   true / false        —— 紧急回滚重发老 tag 时跳过门禁，默认 false（不跳）
+ *
+ * 镜像 tag 不再人工输入：拉码后自动取 commit，版本号 = 1.0.<BUILD_NUMBER>-<commit前12位>，
+ * 既单调递增又能直接对上 GitLab 里的提交（回滚/追溯不用问人）。
+ *
+ * 约束：
+ *   - prod 只能从 main 部署；从分支发 prod 会直接失败，而不是"看起来成功了"；
+ *   - prod 必然停在审批节点：先给 platform-admins 发审批邮件，管理员从邮件直达 Jenkins 审批页，
+ *     批准才继续部署，驳回或 4 小时未处理则构建失败；
+ *   - dev/test 无卡点，但同样是"打包→推镜像→部署"完整链路，不是只 build。
  */
 @Library('platform-lib') _
 
 pipeline {
-    agent any
+    agent { label 'maven' }
 
     options {
-        // 没装 timestamper 插件，不加 timestamps()；需要时间戳可 wrap([$class: 'Timestamper'])
-        buildDiscarder(logRotator(numToKeepStr: '10', artifactNumToKeepStr: '5'))
-        timeout(time: 25, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '5'))
+        // 生产审批最长等 4 小时，整体给 8 小时；dev/test 仍会在各自阶段很快结束
+        timeout(time: 8, unit: 'HOURS')
         disableConcurrentBuilds()
     }
 
+    // GitLab push 自动触发：触发器属于「任务配置」，不写进 Jenkinsfile —— 因为 secretToken 是共享密钥，
+    // 放进代码仓等于把密钥提交上去（pre-commit 的 scan.py 会直接拦）。触发器的唯一来源是
+    //   scripts/jenkins/368-create-job.sh（token 从 .env / Secret 读，落库时由 Jenkins 加密）
+    // 分支策略不在这里配置（branchFilterType=All），而是在 stage ① 按事件判定，见下方 switch。
+
+    parameters {
+        choice(name: 'ENVIRONMENT', choices: ['dev', 'test', 'prod'],
+               description: '部署目标环境（dev→dev-app，test→test-app，prod→prod-app）')
+        booleanParam(name: 'DEPLOY', defaultValue: false,
+               description: '是否执行部署；默认只构建+推镜像，勾选后才部署（prod 还要过邮件审批）')
+        booleanParam(name: 'SKIP_SONAR', defaultValue: false,
+               description: '跳过 Sonar 质量门禁（仅紧急回滚重发旧 tag 时用）')
+    }
+
     environment {
-        // Jenkins 是 K8s 纯容器：没有 mvn / docker，Maven 装在 PVC 上（tools 目录）
-        MAVEN_HOME = '/var/jenkins_home/tools/apache-maven-3.9.9'
+        MAVEN_HOME = '/opt/maven'
         PATH       = "${MAVEN_HOME}/bin:${env.JAVA_HOME}/bin:${env.PATH}"
 
-        APP_NAME   = 'maven-demo'
-        GIT_REPO   = 'http://192.168.200.12/root/demo-maven.git'
+        APP_NAME    = 'maven-demo'
+        GIT_REPO    = 'http://192.168.200.12/root/demo-maven.git'
         HARBOR_HOST = '192.168.200.12:30090'
         SONAR_HOST  = 'http://192.168.200.12:30091'
+
+        // 生产审批收件人/发件人（邮箱不是口令，直接写在这里；换管理员改这一行）
+        PROD_APPROVER_EMAILS = '1021968831@qq.com'
+        SMTP_FROM            = '1021968831@qq.com'
     }
 
     stages {
-        stage('① 代码拉取') {
+        stage('① 参数校验') {
             steps {
                 script {
-                    // 版本号用构建号，保证每次产出的 jar / 镜像 tag 唯一且可追溯
-                    env.APP_VERSION = "1.0.${env.BUILD_NUMBER}"
-                    env.APP_BRANCH = env.BRANCH_NAME ?: 'main'
-                    env.GIT_SHORT = gitCheckout(repo: env.GIT_REPO, branch: env.APP_BRANCH)
-                    echo "版本 ${env.APP_VERSION}，提交 ${env.GIT_SHORT}"
+                    // GitLab 注入的触发信息（排查触发问题只看这几行就够）
+                    ['gitlabBranch','gitlabSourceBranch','gitlabActionType','gitlabTargetBranch'].each { k ->
+                        if (env."${k}") { echo "[trigger] ${k}=${env."${k}"}" }
+                    }
+
+                    String rawRef   = (env.gitlabBranch ?: '').trim()
+                    String  actType = (env.gitlabActionType ?: '').toUpperCase()
+                    boolean pushEvt = (actType == 'PUSH' || actType == 'TAG_PUSH')
+                    // tag 推送：插件给的是 refs/tags/x 或裸 tag 名（v1.0.48 这类形态）
+                    boolean isTag   = rawRef.startsWith('refs/tags/') ||
+                                      (pushEvt && rawRef != '' && !rawRef.startsWith('refs/heads/') && rawRef ==~ /^v?\d+\.\d+.*/) ||
+                                      (pushEvt && rawRef == '')
+
+                    String branch = rawRef ?: (env.gitlabSourceBranch ?: (env.BRANCH_NAME ?: (env.GIT_BRANCH ?: 'main')))
+                    branch = branch.replaceFirst('^origin/', '')
+                                   .replaceFirst('^refs/heads/', '')
+                                   .replaceFirst('^refs/tags/', '')
+                    if (branch == '') { branch = isTag ? 'tag' : 'main' }
+
+                    String effEnv
+                    boolean effDeploy
+                    if (pushEvt || rawRef) {
+                        // 分支/tag 策略：dev、test 直接发；main 与 tag 发生产但必须过邮件审批
+                        switch (isTag ? 'TAG' : branch) {
+                            case 'dev':  effEnv = 'dev';  effDeploy = true; break    // dev  → dev-app，无卡点
+                            case 'test': effEnv = 'test'; effDeploy = true; break    // test → test-app，无卡点
+                            case 'main': effEnv = 'prod'; effDeploy = true; break    // main → prod-app，走 ⑦ 审批
+                            case 'TAG':  effEnv = 'prod'; effDeploy = true; break    // tag  → prod-app，走 ⑦ 审批
+                            default:     effEnv = 'dev';  effDeploy = false           // 其他分支只构建，不碰任何环境
+                        }
+                    } else {
+                        // 手动/API 触发：完全按参数走
+                        effEnv = params.ENVIRONMENT.trim()
+                        effDeploy = params.DEPLOY
+                    }
+
+                    if (effEnv == 'prod' && branch != 'main' && !isTag) {
+                        error("生产部署只允许 main 分支或 tag，当前=${branch}")
+                    }
+                    env.APP_BRANCH    = branch
+                    env.APP_IS_TAG    = isTag ? 'true' : 'false'
+                    env.EFF_ENV       = effEnv
+                    env.EFF_DEPLOY    = effDeploy ? 'true' : 'false'
+                    echo "触发=${actType == 'TAG_PUSH' ? 'GitLab tag push（自动）' : (pushEvt ? 'GitLab push（自动）' : '手动/API')} 分支=${branch} tag=${env.APP_IS_TAG} 环境=${effEnv} 部署=${env.EFF_DEPLOY}"
                 }
             }
         }
 
-        stage('② 静态扫描 Sonar') {
+        stage('② 代码拉取') {
             steps {
                 script {
-                    sonarScan(
-                        appName   : env.APP_NAME,
-                        version   : env.APP_VERSION,
-                        branch    : env.APP_BRANCH,
-                        sonarHost : env.SONAR_HOST,
-                        projectKey: env.APP_NAME
-                    )
+                    // tag 触发时要按 refs/tags/<name> 拉，否则会被当成同名远程分支
+                    if (env.APP_IS_TAG == 'true') {
+                        env.GIT_SHORT = gitCheckout(repo: env.GIT_REPO, ref: "refs/tags/${env.APP_BRANCH}")
+                    } else {
+                        env.GIT_SHORT = gitCheckout(repo: env.GIT_REPO, branch: env.APP_BRANCH)
+                    }
+                    // tag 直接从 git 取，不让人填：1.0.<构建号>-<commit 前 12 位>
+                    env.APP_VERSION = "1.0.${env.BUILD_NUMBER}-${env.GIT_SHORT}"
+                    echo "提交 ${env.GIT_SHORT}，版本 ${env.APP_VERSION}"
                 }
             }
         }
@@ -63,20 +135,40 @@ pipeline {
             }
         }
 
-        stage('④ 构建镜像') {
+        stage('④ Sonar 扫描 + 质量门禁') {
+            when { expression { !params.SKIP_SONAR } }
             steps {
                 script {
-                    env.IMAGE_REF = buildAndPushImage(
+                    // sonarScan 内部：mvn compile + sonar:sonar，再主动查 /api/qualitygates/project_status
+                    // scanner 退出码永远是 0，真正的拦截在门禁查询那一步，ERROR 直接让构建失败
+                    sonarScan(
                         appName    : env.APP_NAME,
                         version    : env.APP_VERSION,
-                        harborHost : env.HARBOR_HOST,
-                        harborProject: 'apps'
+                        branch     : env.APP_BRANCH,
+                        sonarHost  : env.SONAR_HOST,
+                        projectKey : env.APP_NAME,
+                        sonarCredId: 'sonar-token'
                     )
                 }
             }
         }
 
-        stage('⑤ 推送 JFrog') {
+        stage('⑤ 构建并推镜像') {
+            steps {
+                container('kaniko') {
+                    script {
+                        env.IMAGE_REF = buildAndPushImage(
+                            appName      : env.APP_NAME,
+                            version      : env.APP_VERSION,
+                            harborHost   : env.HARBOR_HOST,
+                            harborProject: 'apps'
+                        )
+                    }
+                }
+            }
+        }
+
+        stage('⑥ 发布制品') {
             steps {
                 script {
                     env.ARTIFACT_PATH = publishArtifact(
@@ -89,26 +181,63 @@ pipeline {
                 }
             }
         }
+
+        stage('⑦ 生产审批') {
+            when { expression { env.EFF_DEPLOY == 'true' && env.EFF_ENV == 'prod' } }
+            steps {
+                script {
+                    // 收件人/发件人由 environment 常量提供；邮箱不是密钥，不需要 withCredentials
+                    env.PROD_APPROVER = productionApproval(
+                        appName       : env.APP_NAME,
+                        version       : env.APP_VERSION,
+                        image         : env.IMAGE_REF,
+                        artifact      : env.ARTIFACT_PATH,
+                        branch        : env.APP_BRANCH,
+                        commit        : env.GIT_SHORT,
+                        approvers     : env.PROD_APPROVER_EMAILS,
+                        from          : env.SMTP_FROM,
+                        approverGroup : 'platform-admins',
+                        timeoutMinutes: 240
+                    )
+                }
+            }
+        }
+
+        stage('⑧ 部署') {
+            when { expression { env.EFF_DEPLOY == 'true' } }
+            steps {
+                script {
+                    env.DEPLOY_RESULT = deployService(
+                        environment: env.EFF_ENV,
+                        image      : env.IMAGE_REF,
+                        appName    : env.APP_NAME,
+                        manifestDir: 'deploy'
+                    )
+                }
+            }
+        }
     }
 
     post {
         success {
             echo """
-            ================ 构建成功 ================
+            ================ 发布成功 ================
             应用     : ${env.APP_NAME} ${env.APP_VERSION}
             提交     : ${env.GIT_SHORT}
             镜像     : ${env.IMAGE_REF}
             制品     : ${env.ARTIFACT_PATH}
-            Sonar    : ${env.SONAR_HOST}/dashboard?id=${env.APP_NAME}
+            环境     : ${env.EFF_ENV}${env.EFF_DEPLOY == 'true' ? '' : '（仅构建，未部署）'}
             =========================================
             """
         }
         failure {
-            echo "构建失败：${currentBuild.fullDisplayName}，看 job 日志里第一个 ERROR 段落。"
+            echo "失败：${currentBuild.fullDisplayName}，先看日志里第一个 ERROR 段。"
         }
         always {
-            // 容器内工作区在 PVC 上，跑完清掉避免堆积（不用 cleanWs，该插件未安装）
             deleteDir()
         }
     }
 }
+
+
+

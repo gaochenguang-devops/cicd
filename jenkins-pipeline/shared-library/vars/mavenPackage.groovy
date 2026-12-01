@@ -13,7 +13,7 @@ def call(Map cfg) {
     }
 
     sh """
-        ${cfg.mvn ?: '/var/jenkins_home/tools/apache-maven-3.9.9/bin/mvn'} -B -ntp clean package
+        ${cfg.mvn ?: 'mvn'} -B -ntp clean package
     """
 
     // 归档 jar；单测报告只留在日志里（未装 junit 插件，不用 junit 步骤）
@@ -22,3 +22,4 @@ def call(Map cfg) {
     echo "[mavenPackage] 打包完成：target/${cfg.appName}.jar (version ${cfg.version})"
     return "target/${cfg.appName}.jar"
 }
+

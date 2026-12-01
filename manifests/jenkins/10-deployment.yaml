@@ -17,6 +17,8 @@ spec:
       labels:
         app: jenkins
     spec:
+      # 部署用 SA：靠 in-cluster token 调 kubectl，权限见 30-deploy-rbac.yaml
+      serviceAccountName: jenkins-deployer
       imagePullSecrets:
         - name: harbor-regcred
       securityContext:
@@ -25,14 +27,14 @@ spec:
         fsGroup: 1000
       initContainers:
         - name: install-plugins
-          image: harbor.corp.local/library/jenkins:lts-jdk21
+          image: harbor.corp.local/library/jenkins:2.592-jdk25
           command:
             - jenkins-plugin-cli
             - --verbose
             - --plugin-download-directory
             - /var/jenkins_home/plugins
             - --plugins
-            - configuration-as-code ldap oic-auth git workflow-aggregator credentials-binding matrix-auth kubernetes
+            - configuration-as-code ldap oic-auth git workflow-aggregator credentials-binding matrix-auth kubernetes prometheus email-ext gitlab-plugin
           volumeMounts:
             - name: home
               mountPath: /var/jenkins_home
@@ -41,7 +43,7 @@ spec:
             limits: {cpu: 1, memory: 1Gi}
       containers:
         - name: jenkins
-          image: harbor.corp.local/library/jenkins:lts-jdk21
+          image: harbor.corp.local/library/jenkins:2.592-jdk25
           ports:
             - containerPort: 8080
               name: http
@@ -52,8 +54,11 @@ spec:
               value: Asia/Shanghai
             - name: JAVA_OPTS
               value: "-Xms256m -Xmx1024m -Duser.timezone=Asia/Shanghai -Djenkins.install.runSetupWizard=false"
+            # JCasC 目录模式：manifests/jenkins/casc/ 下按域拆成多个文件
+            # （00-credentials / 10-core / 20-plugins），改动可单独 review，
+            # 生效方式是 apply-casc.sh 热重载（POST /configuration-as-code/reload），不需要重启
             - name: CASC_JENKINS_CONFIG
-              value: /var/jenkins_home/casc/jenkins.yaml
+              value: /var/jenkins_home/casc
             - name: LDAP_MANAGER_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -64,6 +69,14 @@ spec:
           envFrom:
             - secretRef:
                 name: jenkins-casc-secrets
+            # SMTP 账号口令 + 生产审批收件人；与监控告警邮箱共用同一邮箱，但只在 jenkins 命名空间复制一份
+            - secretRef:
+                name: jenkins-smtp
+                optional: true
+            # GitLab webhook 校验 token；由 JCasC globalNodeProperties 注入到所有构建
+            - secretRef:
+                name: jenkins-gitlab-webhook
+                optional: true
           volumeMounts:
             - name: home
               mountPath: /var/jenkins_home
@@ -76,6 +89,11 @@ spec:
             - name: java-cacerts
               mountPath: /opt/java/openjdk/lib/security/cacerts
               subPath: cacerts
+              readOnly: true
+            # 宿主自带的 kubectl（镜像里没有，也不额外下载）：
+            # 只挂二进制，凭据仍走 in-cluster SA token
+            - name: kubectl
+              mountPath: /usr/local/bin/kubectl
               readOnly: true
           readinessProbe:
             httpGet: {path: /login, port: 8080}
@@ -96,9 +114,21 @@ spec:
         - name: casc
           configMap:
             name: jenkins-casc
+            # 整个 ConfigMap 的 key 映射为目录下的 yaml 文件，JCasC 按文件名顺序加载
+            items:
+              - key: 00-credentials.yaml
+                path: 00-credentials.yaml
+              - key: 10-core.yaml
+                path: 10-core.yaml
+              - key: 20-plugins.yaml
+                path: 20-plugins.yaml
         - name: java-cacerts
           secret:
             secretName: jenkins-java-cacerts
+        - name: kubectl
+          hostPath:
+            path: /usr/bin/kubectl
+            type: File
 ---
 apiVersion: v1
 kind: Service
@@ -120,3 +150,4 @@ spec:
       port: 50000
       targetPort: 50000
       nodePort: 30089
+

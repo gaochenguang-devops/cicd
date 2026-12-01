@@ -1,0 +1,34 @@
+# Jenkins Kubernetes Cloud（pod agent）所需的 RBAC
+#
+# 角色分工：
+#   Controller（SA jenkins-deployer）→ 需要在 jenkins 命名空间创建/删除 agent Pod；
+#   Agent Pod 复用同一 SA → 已有 dev/test/prod 的 ci-deployer 权限，可直接 kubectl 部署。
+#
+# 只给 Pod 生命周期相关动词，不给 exec 之外的任何写权限；exec 用于 Jenkins 采集日志。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: jenkins-agent-manager
+  namespace: jenkins
+  labels: {app: jenkins, role: agent-manager}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/status", "pods/log", "pods/exec", "events"]
+    verbs: ["get", "list", "watch", "create", "delete", "patch"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: jenkins-deployer-agent-manager
+  namespace: jenkins
+subjects:
+  - kind: ServiceAccount
+    name: jenkins-deployer
+    namespace: jenkins
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: jenkins-agent-manager

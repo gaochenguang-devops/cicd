@@ -109,7 +109,7 @@ python scripts\tools\ssh_exec.py --script scripts\pipeline\103-e2e2.sh --timeout
 - **GitLab 是流水线的大脑**（源码 + `.gitlab-ci.yml` + `deploy` 分支），Runner 是干活的手；
 - **Harbor 存镜像、Artifactory 存制品**，职责不重叠（镜像不进 Artifactory）；
 - **Sonar 是上线前的闸门**，ArgoCD 是上线执行者，两者都只认 GitLab；
-- **Jenkins 是并行的第二套 CI**：已打通「拉代码 → Sonar 门禁 → Maven 打包 → Jib 推 Harbor → 制品推 JFrog」，但**不写 deploy 分支**，不参与主链路。
+- **Jenkins 是并行的第二套 CI**：已打通「GitLab push/tag 自动触发 → Sonar 门禁 → Maven 打包 → Kaniko 按 Dockerfile 构建并推 Harbor → 制品推 JFrog → 按环境 kubectl 部署」，`dev`/`test` 直发、`main`/`tag` 过生产审批；**不写 deploy 分支**，不参与 ArgoCD 主链路。
 
 ### 3.2 部署形态（谁在 K8s，谁在宿主机）
 
@@ -123,7 +123,7 @@ python scripts\tools\ssh_exec.py --script scripts\pipeline\103-e2e2.sh --timeout
 | Harbor v2.15.4 | K8s `ns harbor`（Helm） | NodePort `30090` | core/jobservice/nginx/portal/registry + db/redis |
 | ArgoCD v3.5.9 | K8s `ns argocd` | NodePort `30080` / `30082`（中文代理） | 7 Deployment + 1 StatefulSet |
 | Keycloak 26.6 | K8s `ns keycloak` | NodePort `30087` | keycloak + keycloak-db |
-| Jenkins lts-jdk21 | K8s `ns jenkins`（JCasC） | NodePort `30088` / `30089` | 1 |
+| Jenkins 2.592（周版 jdk25，K8s Cloud Pod agent） | K8s `ns jenkins`（JCasC） | NodePort `30088` / `30089` | 1 |
 | SonarQube 10.7-community | K8s `ns sonar` | NodePort `30091` | sonarqube + sonar-db |
 | JFrog Artifactory OSS 7.104.7 | K8s `ns artifactory` | NodePort `30092` / `30100`（router 8082 为入口） | artifactory + artifactory-db |
 | podinfo 6.17.0 | K8s `ns podinfo` | NodePort `30095` | 2 副本 + redis 1 |
@@ -148,9 +148,9 @@ python scripts\tools\ssh_exec.py --script scripts\pipeline\103-e2e2.sh --timeout
 7. ArgoCD 由 webhook / 轮询发现 `deploy` 变化 → 同步 `podinfo`、`webapp` → 从 Harbor 拉新镜像；
 8. 滚动更新完成（提交到 Pod 就绪约 2 分钟）。
 
-**A2. Jenkins 链路（并行第二套，止于推 JFrog）**
+**A2. Jenkins 链路（并行第二套：build → 推 Harbor/Artifactory → 按环境 kubectl 部署）**
 
-`maven-demo-pipeline` 拉 `root/demo-maven` → 共享库 `platform-lib` 执行 Sonar 门禁 → Maven 打包 → Jib 推 `apps/maven-demo:1.0.<构建号>` → jar + sha256 + build-info 推 Artifactory（回读校验）。**不写 deploy 分支、不触发 ArgoCD**。
+`maven-demo-pipeline` 由 GitLab webhook 自动触发（`push` 与 `tag push`）→ 共享库 `platform-lib` 执行 Sonar 门禁 → Maven 打包 → Kaniko 按仓库内 Dockerfile 构建并推 `apps/maven-demo:1.0.<构建号>-<sha12>` → jar + sha256 + build-info 推 Artifactory（回读校验）→ 按分支/tag 部署：`dev`/`test` 直发对应环境，`main` 与 `tag` 必须先过生产审批（邮件 + Jenkins 原生审批页，限 `platform-admins`）才部署 `prod-app`。**不写 deploy 分支、不触发 ArgoCD**。
 
 **B. 登录链路**
 
@@ -461,7 +461,7 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 | ArgoCD | v3.5.9（含 Dex v2.45.1，中文代理 30082） |
 | Keycloak | 26.6（realm `corp`，LDAP 联邦 READ_ONLY） |
 | OpenLDAP / phpLDAPadmin | osixia/openldap 1.5.0 / 0.9.0（podman） |
-| Jenkins | lts-jdk21（JCasC，NodePort 30088/30089） |
+| Jenkins | 2.592（周版 jdk25，K8s Cloud Pod agent，NodePort 30088/30089） |
 | SonarQube | 10.7-community + sonar-auth-oidc-plugin 2.1.1 |
 | JFrog Artifactory | OSS 7.104.7 |
 | PostgreSQL | 16（Keycloak / Sonar / Artifactory / Harbor 各自独立实例） |
@@ -483,3 +483,4 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 8. **R1 的 thinking 会吃掉 token 预算**：`deepseek-r1:8b` 在 `num_predict<=1000` 时常全用于思考、`content` 为空，且 `think:false` 无效；AI 研判默认用 `qwen2.5:7b-instruct`，需要强推理时再点名 R1（见 [`AI告警研判.md`](docs/04-可观测与告警/AI告警研判.md) 第 6 节）。
 
 > 文档维护约定：新增/停用任何组件，先改本文件「概览 / 部署形态 / 入口表」，再同步对应 `docs/` 正文，最后跑一次 `python scripts\secrets\scan.py` 与文档断链检查。详细索引与阅读顺序见 [`docs/README.md`](docs/README.md)。
+

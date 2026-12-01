@@ -1,0 +1,6 @@
+.git
+.gitignore
+deploy
+*.md
+target/*
+!target/maven-demo.jar

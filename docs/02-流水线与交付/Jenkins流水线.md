@@ -1,6 +1,7 @@
 # Jenkins Pipeline + Shared Library 流水线（maven-demo）
 
-> **⚠️ 2026-11-27 起：Harbor 的推/拉地址统一用 `https://harbor.corp.local`**（`EXT_ENDPOINT` 已切成该域名，否则 OIDC 回调对不上、登录报 `redirect_uri`）。本文里的 `192.168.200.12:30090` 属历史记录/直连排障口径；`podman login/push`、`docker pull`、`HARBOR_REGISTRY`、Jib 的 `jib.to.image` 现在都写域名。containerd 侧保留 `192.168.200.12:30090 → https://harbor.corp.local` 别名，老清单不会被拉断。细节见 `docs/03-身份与账号/统一身份SSO-Keycloak.md` §9.5 与 `docs/01-入口与网络/访问层与证书.md` 5.9 第 8 条。
+> **2026-12-01 补充**：主流水线已升级为「参数化 + 按环境部署 + Sonar 门禁」版本（`ENVIRONMENT=dev/test/prod`、prod 人工审批、Sonar 门禁），见 [`Jenkins主导CI-CD方案.md`](Jenkins主导CI-CD方案.md)。本文保留 5 stage 的原始搭建过程与排障细节，两者共用同一套 Shared Library。
+> **⚠️ 2026-11-27 起：Harbor 的推/拉地址统一用 `https://harbor.corp.local`**（`EXT_ENDPOINT` 已切成该域名，否则 OIDC 回调对不上、登录报 `redirect_uri`）。本文里的 `192.168.200.12:30090` 属历史记录/直连排障口径；`podman login/push`、`docker pull`、`HARBOR_REGISTRY` 现在都写域名（旧 Jib 时代的 `jib.to.image` 已随 Jib 下线）。containerd 侧保留 `192.168.200.12:30090 → https://harbor.corp.local` 别名，老清单不会被拉断。细节见 `docs/03-身份与账号/统一身份SSO-Keycloak.md` §9.5 与 `docs/01-入口与网络/访问层与证书.md` 5.9 第 8 条。
 
 > 实测时间：2026-11-26 02:30（UTC+8）　状态：**已跑通，build #6 SUCCESS，全程 27.4 s**
 >
@@ -9,7 +10,7 @@
 
 ## 1. 一句话结论
 
-`git push` → Jenkins 自动（当前手动触发）执行 5 个 stage：**代码拉取 → Sonar 扫描 + 质量门禁 → Maven 打包 → Jib 构建镜像推 Harbor → jar/sha256/build-info 推 Artifactory**，任一环节失败即中断，不产出半成品。
+`git push` → Jenkins 自动（GitLab webhook 触发，2026-12-01 起）执行 5 个 stage：**代码拉取 → Sonar 扫描 + 质量门禁 → Maven 打包 → Kaniko 按 Dockerfile 构建镜像并推 Harbor → jar/sha256/build-info 推 Artifactory**，任一环节失败即中断，不产出半成品。dev/test 分支随后直接部署对应环境；main 与 tag 需过 ⑦ 生产审批才部署（见 §11）。
 
 一次成功构建的实际产出（build #6）：
 
@@ -58,13 +59,14 @@ mvn ... org.sonarsource.scanner.maven:sonar-maven-plugin:5.1.0.4751:sonar -Dsona
 
 > 2026-11-30 起实例上已装 `sonar@2.19.1` + `sonar-quality-gates`，并完成**插件级**接入：JCasC 里声明 `SonarQube` 服务 → Sonar 侧 webhook 回调 → `withSonarQubeEnv` + `waitForQualityGate abortPipeline:true`。令牌不落 Jenkinsfile、门禁结论由插件回写。新写的流水线请用这条，做法见 `docs/02-流水线与交付/Jenkins集成SonarQube.md`（含绿/红/回绿三段实测）。
 
-### 2.3 镜像：Jib，不用 docker build
+### 2.3 镜像：仓库内 Dockerfile + Kaniko（2026-12-01 起）
 
-Pod 里没有 `/var/run/docker.sock`，buildah 在非特权 Pod 里也起不来。**Jib 走 registry API 直接分层上传，天然不需要 daemon**。
+Jib 已下线（`pom.xml` 不再有 `jib-maven-plugin`）。镜像定义统一放在 `demo-maven/Dockerfile`，流水线在 Pod 内的 `kaniko` 容器执行构建，本地 `docker build` 与 CI 走同一份定义。
 
-- `from` = Harbor `library/eclipse-temurin:21-jre`（宿主机 podman 从 `docker.m.daocloud.io` 拉下再 push 进去的基础镜像）
-- `to` = Harbor `apps/maven-demo:<1.0.N>`
-- 打完立刻 `curl` 查一次 manifest，`manifest_http=200` 才算推成功（阶段内自带门禁）
+- 基础镜像 = Harbor `library/eclipse-temurin:21-jre-alpine-patched`（apk upgrade 过的 0 漏洞基线）
+- 产物 = Harbor `apps/maven-demo:<1.0.N>-<sha12>`
+- 推完用 registry API 读 manifest 校验；Harbor 扫描未完成时会返回 412，扫描完成后为 200
+- Kaniko 无需 docker daemon、无需 privileged；执行器镜像为自建的 `library/kaniko-executor:v1.23.2-shell`（官方 scratch 镜像没有 sh，不能当 Jenkins 容器）
 
 ## 3. 代码结构：编排在 Jenkinsfile，细节全在共享库
 
@@ -72,7 +74,9 @@ Pod 里没有 `/var/run/docker.sock`，buildah 在非特权 Pod 里也起不来�
 jenkins-pipeline/
 ├── demo-maven/                      ← GitLab: root/demo-maven (id 4)
 │   ├── Jenkinsfile                  ← 只有编排 + 传参，无业务细节
-│   ├── pom.xml                      ← Java 21 / JUnit5 / surefire 3.2.5 / jib 3.4.4
+│   ├── Dockerfile                   ← 运行时镜像定义（Kaniko 按它构建）
+│   ├── .dockerignore
+│   ├── pom.xml                      ← Java 21 / JUnit5 / surefire 3.2.5 / maven-jar-plugin 写 Main-Class
 │   └── src/…/App.java, AppTest.java ← 订单小计/折扣/税 演示类 + 4 个用例
 └── shared-library/                  ← GitLab: root/jenkins-shared-library (id 3)
     ├── vars/
@@ -110,7 +114,7 @@ unclassified:
 | `gitCheckout(repo, branch)` | 拉代码、打印短 commit | `checkout` + `git rev-parse --short HEAD` |
 | `sonarScan(...)` | 编译到 `compile` + 扫描 + 门禁判定 | 先 `compile`（Java 扫描要 `target/classes`）；门禁用 curl 判定 |
 | `mavenPackage(...)` | 打包 + 归档 | `mvn -B -ntp -DskipTests package`，`archiveArtifacts target/*.jar` |
-| `buildAndPushImage(...)` | Jib 构建 + 推送 + manifest 校验 | 两个 Harbor robot 分别做 from/to 认证 |
+| `buildAndPushImage(...)` | Kaniko 按 Dockerfile 构建 + 推 Harbor + manifest 校验 | `container('kaniko')` 内写 `/kaniko/.docker/config.json`，`/kaniko/executor --context=dir://$WORKSPACE` |
 | `publishArtifact(...)` | 上传 jar/sha256/build-info + 回读校验 | `curl -T` 三次上传，再查 `/api/storage/...` 确认 `downloadUri` |
 
 ## 4. 五个 stage 详解（附 build #6 实际日志片段）
@@ -146,17 +150,21 @@ Recording fingerprints / Archiving artifacts
 
 `finalName` 固定为 `maven-demo`，后续所有步骤引用 `target/maven-demo.jar`，不随版本号漂移。
 
-### ④ 构建镜像（Jib → Harbor）
+### ④ 构建镜像（Dockerfile + Kaniko → Harbor）
 
+```text
++ /kaniko/executor --context=dir:///home/jenkins/agent/workspace/maven-demo-pipeline
+    --dockerfile=/home/jenkins/agent/workspace/maven-demo-pipeline/Dockerfile
+    --build-arg=APP_VERSION=1.0.36-03971b9a3e2d
+    --destination=192.168.200.12:30090/apps/maven-demo:1.0.36-03971b9a3e2d
+    --insecure-registry=192.168.200.12:30090 --insecure-pull --skip-tls-verify --snapshot-mode=redo
+INFO[0005] COPY --chown=app:app target/maven-demo.jar /app/app.jar
+INFO[0006] Pushed 192.168.200.12:30090/apps/maven-demo@sha256:8b71bc44...
++ curl ... /v2/apps/maven-demo/manifests/1.0.36-03971b9a3e2d → manifest_http=200
+[buildAndPushImage] 已按 Dockerfile 构建并推送 192.168.200.12:30090/apps/maven-demo:1.0.36-03971b9a3e2d
 ```
-+ mvn -B -ntp -DskipTests jib:build -Djib.allowInsecureRegistries=true -DsendCredentialsOverHttp=true
-  -Djib.from.image=…/library/eclipse-temurin:21-jre  -Djib.from.auth.username=robot$library+jenkins-lib-pull
-  -Djib.to.image=…/apps/maven-demo  -Djib.to.tags=1.0.6  -Djib.to.auth.username=robot$apps+jenkins-ci
-[INFO] Using credentials from <from><auth> for …/library/eclipse-temurin:21-jre
-[INFO] Built and pushed image as …/apps/maven-demo:1.0.6
-+ curl … /v2/apps/maven-demo/manifests/1.0.6 → manifest_http=200
-[buildAndPushImage] 已推送到 192.168.200.12:30090/apps/maven-demo:1.0.6
-```
+
+构建 #6 的历史日志是 Jib 口径（`mvn ... jib:build`），保留在旧记录里，不再代表当前实现。
 
 两个 robot 的原因见 5.3：Harbor 的项目级 robot **不能跨项目授权**，`library`（拉基础镜像）和 `apps`（推业务镜像）必须各一个。
 
@@ -354,26 +362,48 @@ kubectl -n default create secret docker-registry harbor-pull \
 | `apps` 私有项目 | 集群部署必须带 `imagePullSecret`（node 侧 `hosts.toml` 无 auth） | 给 namespace 预置 secret，或项目转 public |
 | 未装 `timestamper`/`junit`/`ws-cleanup`/`maven-plugin` | 无时间戳、无单测趋势、用 `deleteDir()` 代 `cleanWs()`、Maven 手装 | 装插件后可去掉这些 workaround |
 | 止于"推 JFrog" | 未自动部署到集群 | 后续可让 ArgoCD 订阅更新镜像 tag（同 podinfo 的 GitOps 模式） |
-| Job 只能手动/API 触发 | `pollSCM` 未配，无 webhook | 需要时加 `triggers { pollSCM('H/5 * * * *') }` 或 GitLab webhook |
+| ~~Job 只能手动/API 触发~~ | — | **已解决（2026-12-01）**：装 `gitlab-plugin` + webhook，push 即构建，见 §11 |
 
 ## 9. 日常改动姿势（改完怎么才能生效）
 
 | 要改什么 | 改哪里 | 怎么生效 |
 |---|---|---|
 | 共享库逻辑 | 本地 `jenkins-pipeline\shared-library\vars\*.groovy` → `--put` 到 `/root/jenkins-src/shared-library/vars/` → `git commit && git push origin main` | **下次构建自动重克隆库**，无需 reload |
-| 演示工程 / Jenkinsfile | 同上，路径 `/root/jenkins-src/demo-maven/` | 下次构建生效 |
-| JCasC（凭据/库注册/OIDC） | 本地 `manifests\jenkins\jenkins-casc-full.yaml` | `create configmap --dry-run \| apply` → 等 ~30 s 确认 Pod 内文件已更新 → `rollout restart` |
-| **口令/令牌轮换** | Secret `jenkins-casc-secrets`（模板见 `jenkins-casc-secret.example.yaml`） | 改 Secret 后**必须** `rollout restart`，环境变量才重新注入 |
-| Job 配置 | 重新跑 `scripts\jenkins\368-create-job.sh`（覆盖 config.xml） | 立即生效 |
+| 演示工程 / Jenkinsfile | 同上，路径 `/root/jenkins-src/demo-maven/` | 下次构建生效（推 `dev`/`test`/`main` 任一分支持平到 Jenkins） |
+| JCasC（凭据/库注册/OIDC/插件配置） | 本地 `manifests\jenkins\casc\{00-credentials,10-core,20-plugins}.yaml` | `JENKINS_PASS=... bash manifests\jenkins\apply-casc.sh manifests\jenkins\casc` → **reload 热更新，不重启 Pod** |
+| **口令/令牌轮换** | Secret `jenkins-casc-secrets`（模板见 `jenkins-casc-secret.example.yaml`） | 环境变量型 Secret 仍需 `rollout restart` 才重新注入；凭据型（`credentialsId`）走 reload 即可 |
+| Job 配置 / 触发器 | 重新跑 `scripts\jenkins\368-create-job.sh`（覆盖 config.xml） | 立即生效；改完触发器要先手动构建一次，属性才落到 `config.xml` |
 
-**注意**：JCasC 里 `credentials` 的改动对正在跑的构建不生效，需要重启；共享库改动则完全不需要。
+**注意**：JCasC 的 `credentials` 是全量声明，reload 按文件重建凭据仓库，**UI/脚本临时加的凭据会被覆盖**；所以凭据只认 `00-credentials.yaml`。共享库改动完全不需要 reload。
 
 ## 10. 相关文件
 
 - `jenkins-pipeline\demo-maven\`：Jenkinsfile、pom.xml、源码、`README.md`
-- `jenkins-pipeline\shared-library\`：5 个 var + `Defaults.groovy` + `README.md`（含凭据 ID 表）
-- `manifests\jenkins\jenkins-casc-full.yaml`：JCasC（敏感值全为 `${VAR}` 占位）
+- `jenkins-pipeline\shared-library\`：`gitCheckout` / `mavenPackage` / `sonarScan` / `buildAndPushImage` / `deployService` / `productionApproval` + `README.md`（含凭据 ID 表）
+- `manifests\jenkins\casc\`：JCasC 目录模式（00-credentials / 10-core / 20-plugins），敏感值全为 `${VAR}` 占位
+- `manifests\jenkins\apply-casc.sh`：配置变更体检 + ConfigMap 更新 + 等待卷同步 + reload（零重启）
 - `manifests\jenkins\jenkins-casc-secret.example.yaml`：Secret 模板（仓库不放真实口令）
-- `manifests\jenkins\10-deployment.yaml`：Deployment（含 `envFrom: secretRef jenkins-casc-secrets`）
-- `scripts\jenkins\350~390*.sh`：本轮从探测到验证的脚本（`368-create-job.sh` 可复用建 Job，`378/379/382` 是验证，`385~387` 是 Secret 迁移，`384/388~390` 是 Artifactory 专用账号的失败探测）
-- `docs/02-流水线与交付/Jenkins部署.md`：Jenkins 本身的部署、OIDC、权限矩阵
+- `manifests\jenkins\10-deployment.yaml`：Deployment（含 `envFrom: secretRef jenkins-casc-secrets`、`CASC_JENKINS_CONFIG=/var/jenkins_home/casc`）
+- `scripts\jenkins\350~390*.sh`：本轮从探测到验证的脚本（`368-create-job.sh` 可复用建 Job）
+- `docs/02-流水线与交付/Jenkins部署.md`：Jenkins 本身的部署、OIDC、权限矩阵、JCasC 热更新（§6.8）、push 触发与发布策略（§6.9）
+
+## 11. 触发与发布策略：GitLab push 即构建（2026-12-01）
+
+链路：`git push` → GitLab webhook（`/project/maven-demo-pipeline`，token 校验）→ `gitlab-plugin` 触发 job → Jenkinsfile ① 段按事件判定环境 → 按环境部署，prod 必经 ⑦ 生产审批。
+
+| 事件 | 判定依据 | 环境 | 部署 | 卡点 |
+|---|---|---|---|---|
+| push `dev` | `gitlabActionType=PUSH`、`gitlabBranch=dev` | dev | 自动部署 `dev-app` | 无 |
+| push `test` | 同上，`=test` | test | 自动部署 `test-app` | 无 |
+| push `main` | 同上，`=main` | prod | 部署 `prod-app` | ⑦ 邮件 + 原生审批页（`platform-admins`） |
+| push tag | `gitlabActionType=TAG_PUSH`、`gitlabBranch=refs/tags/vX` | prod | 部署 `prod-app` | ⑦ 同上 |
+| 其他分支 | 默认分支 | dev | **不部署**（只编译） | — |
+
+几个实测结论，改动前务必看一眼：
+
+1. init 插件名必须是 `gitlab-plugin`，写 `gitlab` 会 404 + `Init:CrashLoopBackOff`。
+2. 触发器（含 `secretToken`）属于**任务配置**，由 `scripts/jenkins/368-create-job.sh` 从 `.env` 读 token 生成，**不进 Jenkinsfile**——写进代码仓等于提交密钥，pre-commit 的 `scan.py` 会拦。实测把 `triggers` 块删掉后 push 仍能触发（#56）。
+3. GitLab hook 的 `tag_push_events` 默认关闭，不打开 tag 推送连投递记录都不会有。
+4. tag 推送注入的是完整 `refs/tags/vX`，① 段据此判 `isTag`，② 段用 `gitCheckout(ref: "refs/tags/<tag>")` 精确拉取。
+5. 生产审批的 `input` 使用 `submitter: platform-admins`，审批页为 `${BUILD_URL}input/`（需登录 Jenkins，避免邮件转发即放行）。
+

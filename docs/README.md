@@ -29,8 +29,8 @@
 | [CI-CD流水线](02-流水线与交付/CI-CD流水线.md) | Harbor + GitLab Runner：构建 → 门禁 → 推镜像 → 写 deploy 分支 | 改 `.gitlab-ci.yml`、加新服务流水线 |
 | [GitOps与ArgoCD](02-流水线与交付/GitOps与ArgoCD.md) | 清单与源码分家（`main` / `deploy`）、三道门禁、ArgoCD 自动同步与回滚 | 改同步策略、回滚、排查 Synced 不对 |
 | [部署与回滚](02-流水线与交付/部署与回滚.md) | 从裸机到 GitLab×ArgoCD 跑通的第一阶段全记录 | 重建环境、补装组件 |
-| [Jenkins部署](02-流水线与交付/Jenkins部署.md) | Jenkins 单节点部署、JCasC、PVC、OIDC 安全域 | Jenkins 起不来、改 JCasC |
-| [Jenkins流水线](02-流水线与交付/Jenkins流水线.md) | Pipeline + Shared Library（maven-demo，5 stage，只构建不写 deploy） | 改共享库、加 Jenkins 任务 |
+| [Jenkins部署](02-流水线与交付/Jenkins部署.md) | Jenkins 单节点部署、JCasC（目录模式 + reload 零重启）、PVC、OIDC 安全域、GitLab webhook 与 dev/test/main/tag 发布策略 | Jenkins 起不来、改 JCasC、push 不触发、tag 不出构建 |
+| [Jenkins流水线](02-流水线与交付/Jenkins流水线.md) | Pipeline + Shared Library（maven-demo，构建 5 stage + 按环境部署 + prod 邮件审批） | 改共享库、加 Jenkins 任务、调审批 |
 | [Sonar与Artifactory](02-流水线与交付/Sonar与Artifactory.md) | 代码扫描门禁与制品归档的部署、CI 接入、凭据口径 | 质量门禁不通过、制品找不到 |
 | [Jenkins集成SonarQube](02-流水线与交付/Jenkins集成SonarQube.md) | 插件级接入：JCasC 声明 Sonar 服务 → `/sonarqube-webhook/` 回调 → `waitForQualityGate` 阻断；绿/红/回绿三段实测输出、门禁选择、8 条报错对照 | 改 Jenkins 扫描、门禁不生效、webhook 403 |
 | [镜像与制品拉取](02-流水线与交付/镜像与制品拉取.md) | 镜像从 Harbor 进集群的两条路（域名 https / IP 名 containerd 别名） | 拉私有镜像失败、`no basic auth credentials` |
@@ -100,6 +100,8 @@
 | --- | --- | --- |
 | 2026-11-27 | 全量事实比对（K8s 对象 / 域名 / 抓取目标 / 规则 / 凭据 / LDAP / 端口 / 容量） | 域名数 12→13、规则 6→18、目标 6→21、`8C/16G→8C/22G`、盘 45G/72%→52G/82%、Pod 46→49；SSO 与访问表的 Harbor 回调/地址改成 https；「external URL 未做」移入已完成；Jenkins 接 Sonar/Artifactory 的「未接」标记已关闭；补监控组件到部署清单；**同时发现 `30-prometheus.yaml` 与线上 CM 不一致（三个 job 被冲掉），已补回清单并恢复 21 target** |
 | 2026-11-30 | 目录与命名整理 + 数字校准 | 06 目录两篇去掉 `08-`/`09-` 编号前缀（与"文件名用中文、不编号"约定对齐）：`08-argocd-multienv-gitops.md → ArgoCD四环境隔离与灰度落地.md`、`09-发布冻结与基线操作手册.md → 发布冻结与基线操作手册.md`，同步改索引与 H1；按线上 CM 实测把规则数从"20 条/5 组"校正为 **27 条/6 组**（新增 `corp-mysql-ha` 组 7 条），涉及本索引、`告警接入.md`、`可观测性.md`；新增《Jenkins集成SonarQube》并把《Jenkins流水线》2.2 节的"插件没装"更正为"已装 + 插件级接入" |
+| 2026-12-01 | Jenkins 2.592 + 告警治理 + Kubernetes Cloud | 周版 2.592（jdk25）升级与弃用插件清理；JCasC 改 `oic` / `gitSource` / `entries+group`；新增 K8s Cloud，控制器 0 执行器，构建改跑 `maven` 标签 Pod agent（镜像 `library/jenkins-agent:jdk21-maven-kubectl`）；镜像构建从 Jib 改为仓库内 Dockerfile + Kaniko（`library/kaniko-executor:v1.23.2-shell`），构建 #39 SUCCESS 55s |
+| 2026-12-01 | Jenkins 生产审批 + push 触发 + JCasC 目录化 | ⑦ 生产审批改共享库 `productionApproval`（HTML 邮件 + `${BUILD_URL}input/` + `submitter: platform-admins` + 240 min，结果邮件）；装 `gitlab-plugin` 打通 push 即构建（`tag_push_events` 需显式打开），dev/test 直发、main/tag 走审批（实测 #50/#51/#52/#55）；JCasC 由单文件 `jenkins-casc-full.yaml` 拆为 `manifests/jenkins/casc/` 目录模式 + `apply-casc.sh` reload 零重启（两次实证 `RESTARTS=0`） |
 
 ---
 

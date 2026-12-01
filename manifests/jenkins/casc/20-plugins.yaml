@@ -1,0 +1,57 @@
+# ==============================================================================
+# 20-plugins.yaml —— 插件级配置：邮件、Sonar、共享库、站点地址
+#
+# 这里是"运维会经常调"的部分（SMTP、收件人策略、模板调试开关、共享库版本）。
+# 改这里不需要重启：走 manifests/jenkins/apply-casc.sh 热重载即可。
+# ==============================================================================
+unclassified:
+  # 生产审批邮件走企业/告警邮箱的 SMTP；账号口令来自 Secret jenkins-smtp
+  # （从 monitoring/alert-mailbox 复制，仅 Jenkins 命名空间可见）
+  mailer:
+    # 465 在集群 Pod 出网被拦；587 STARTTLS 实测可用
+    smtpHost: "smtp.qq.com"
+    smtpPort: "587"
+    useSsl: false
+    useTls: true
+    charset: "UTF-8"
+    authentication:
+      username: "${SMTP_USER}"
+      password: "${SMTP_PASS}"
+  # email-ext 的 emailext 步骤优先用这里的 MailAccount，不是上面的 Jenkins Mailer；
+  # 只配 mailer 会导致 emailext 连 localhost:25，报 "SMTP connection error"
+  email-ext:
+    charset: "UTF-8"
+    defaultContentType: "text/html"
+    # 排障时临时改 true，看 SMTP 交互；平时保持 false，避免日志噪声
+    debugMode: false
+    mailAccount:
+      address: "${SMTP_USER}"
+      smtpHost: "smtp.qq.com"
+      smtpPort: "587"
+      # 用户名口令用 Jenkins 凭据（JCasC 的 smtpUsername/smtpPassword 在这里不落盘）
+      credentialsId: "smtp-auth"
+      useTls: true
+      useSsl: false
+  sonarGlobalConfiguration:
+    buildWrapperEnabled: false
+    installations:
+      - name: "SonarQube"
+        serverUrl: "http://sonarqube.sonar.svc.cluster.local:9000"
+        credentialsId: "sonar-token"
+  location:
+    url: "https://jenkins.corp.local/"
+    adminAddress: "jenkins@corp.local"
+  globalLibraries:
+    libraries:
+      - name: "platform-lib"
+        defaultVersion: "main"
+        implicit: false
+        allowVersionOverride: true
+        includeInChangesets: false
+        retriever:
+          modernSCM:
+            scm:
+              # 旧键 git 废弃，改用 gitSource
+              gitSource:
+                remote: "http://192.168.200.12/root/jenkins-shared-library.git"
+                credentialsId: "gitlab-pat"

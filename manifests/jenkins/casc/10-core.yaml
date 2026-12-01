@@ -1,0 +1,99 @@
+# ==============================================================================
+# 10-core.yaml —— 控制器本体：安全域 / 授权 / 调度云 / 消息
+#
+# 这一层是"重建 Jenkins 也必须一致"的部分：OIDC、权限矩阵、K8s agent 模板。
+# 重建后能立刻对外提供同样的登录与构建能力，所以必须进 JCasC。
+# ==============================================================================
+jenkins:
+  systemMessage: "Jenkins @ 192.168.200.12 · 账号统一走 Keycloak OIDC（源：LDAP dc=corp,dc=local）"
+  # 控制器只做调度：执行器 0，构建全部由 Kubernetes Cloud 动态拉起的 Pod agent 承担
+  numExecutors: 0
+  clouds:
+    - kubernetes:
+        name: "k8s"
+        serverUrl: "https://kubernetes.default.svc"
+        namespace: "jenkins"
+        # Pod 内 agent 回连 Jenkins：Service jenkins 的 8080 与 50000 均在集群内可达
+        jenkinsUrl: "http://jenkins-metrics.jenkins.svc.cluster.local:8080"
+        jenkinsTunnel: "jenkins.jenkins.svc.cluster.local:50000"
+        skipTlsVerify: true
+        connectTimeout: 10
+        readTimeout: 20
+        containerCapStr: "6"
+        podRetention: "never"
+        # 不配 credentialsId：使用 controller Pod 自带的 SA token（jenkins-deployer）
+        templates:
+          - name: "maven"
+            label: "maven"
+            serviceAccount: "jenkins-deployer"
+            idleMinutes: 5
+            imagePullSecrets:
+              - name: "harbor-regcred"
+            containers:
+              - name: "jnlp"
+                image: "harbor.corp.local/library/jenkins-agent:jdk21-maven-kubectl"
+                alwaysPullImage: true
+                workingDir: "/home/jenkins/agent"
+                ttyEnabled: true
+                resourceRequestCpu: "300m"
+                resourceRequestMemory: "512Mi"
+                resourceLimitCpu: "2"
+                resourceLimitMemory: "2Gi"
+              # 镜像构建用 Kaniko：无 daemon、无需 privileged，按仓库内 Dockerfile 构建并直接推 Harbor
+              - name: "kaniko"
+                image: "192.168.200.12:30090/library/kaniko-executor:v1.23.2-shell"
+                alwaysPullImage: true
+                command: "cat"
+                ttyEnabled: true
+                # DOCKER_CONFIG 在流水线脚本里 export，避免 JCasC 对 envVars 结构的额外约束
+                resourceRequestCpu: "500m"
+                resourceRequestMemory: "512Mi"
+                resourceLimitCpu: "2"
+                resourceLimitMemory: "2Gi"
+  securityRealm:
+    # 2.59x 起旧符号 oicSecurityRealm 废弃，统一用 oic
+    oic:
+      clientId: "jenkins"
+      clientSecret: "${OIDC_CLIENT_SECRET}"
+      avatarHandler: "serveFromProvider"
+      serverConfiguration:
+        wellKnown:
+          wellKnownOpenIDConfigurationUrl: "https://keycloak.corp.local/realms/corp/.well-known/openid-configuration"
+          scopesOverride: "openid profile email groups"
+      userNameField: "preferred_username"
+      fullNameFieldName: "name"
+      emailFieldName: "email"
+      groupsFieldName: "groups"
+      disableSslVerification: true
+      logoutFromOpenidProvider: true
+      # 显式声明大小写策略（与历史行为一致），消除 SECURITY-3461 提示
+      userIdStrategy: "caseInsensitive"
+      groupIdStrategy: "caseInsensitive"
+      properties:
+        - escapeHatch:
+            username: "breakglass"
+            secret: "${BREAKGLASS_PASS}"
+            group: "platform-admins"
+  authorizationStrategy:
+    # 旧 permissions: 列表（字符串 "权限:名字"）已废弃且会产生歧义告警；
+    # 改为 entries + 显式的 group/user 类型，名字不再需要猜测
+    globalMatrix:
+      entries:
+        - group:
+            name: "platform-admins"
+            permissions:
+              - "Overall/Administer"
+        - group:
+            name: "authenticated"
+            permissions:
+              - "Overall/Read"
+              - "Job/Read"
+              - "View/Read"
+        - group:
+            name: "devops"
+            permissions:
+              - "Job/Build"
+        - group:
+            name: "developers"
+            permissions:
+              - "Job/Build"

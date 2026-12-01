@@ -1,0 +1,10 @@
+# 带 shell 的 Kaniko 执行器：官方 executor 镜像是 scratch，没有 sh/cat，
+# Jenkins kubernetes plugin 的 container('kaniko') 需要能执行 sh，故加一层 alpine。
+# 构建：podman build -t kaniko-executor:v1.23.2-shell . \
+#       && podman push --tls-verify=false 192.168.200.12:30090/library/kaniko-executor:v1.23.2-shell
+FROM gcr.io/kaniko-project/executor:v1.23.2 AS k
+FROM docker.io/library/alpine:3.20
+COPY --from=k /kaniko/executor /kaniko/executor
+RUN apk add --no-cache ca-certificates bash curl
+ENV DOCKER_CONFIG=/kaniko/.docker
+ENTRYPOINT ["/kaniko/executor"]

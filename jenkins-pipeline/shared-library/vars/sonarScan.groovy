@@ -17,7 +17,7 @@ def call(Map cfg) {
 
     String host = cfg.sonarHost ?: 'http://192.168.200.12:30091'
     String key = cfg.projectKey ?: cfg.appName
-    String mvnc = cfg.mvn ?: '/var/jenkins_home/tools/apache-maven-3.9.9/bin/mvn'
+    String mvnc = cfg.mvn ?: 'mvn'
 
     withCredentials([string(credentialsId: cfg.sonarCredId ?: 'sonar-token', variable: 'SONAR_TOKEN')]) {
         sh """
@@ -33,6 +33,7 @@ def call(Map cfg) {
               -Dsonar.sources=src/main/java \
               -Dsonar.tests=src/test/java \
               -Dsonar.java.binaries=target/classes \
+              -Dsonar.coverage.jacoco.xmlReportPaths=${cfg.coverageReport ?: 'target/site/jacoco/jacoco.xml'} \
               -Dsonar.qualitygate.wait=false
         """
 
@@ -54,3 +55,4 @@ def call(Map cfg) {
         echo '[sonarScan] 质量门禁 OK'
     }
 }
+
