@@ -16,7 +16,7 @@
 | LDAP **用户登录**（账号来自 corp.local） | ✅ 可用 | 我们已配好，用户首次登录自动建号 |
 | Jenkins 构建结果回写工单 | ✅ 可用 | 走 API v3，自带共享库步骤 `notifyOpenProject` |
 | **Keycloak 单点登录（OIDC）** | ❌ 企业版功能 | 代码里有开关，`EnterpriseToken.allows_to?(:openid_connect)` 实测为 `false`，配了也不生效 |
-| **LDAP 组自动同步**（原生） | ❌ 企业版功能 | `ldap_groups` 同样为 `false`；我们改用 API 脚本同步（等价效果） |
+| **LDAP 组自动同步**（原生） | ❌ 企业版功能 | `ldap_groups` 同样为 `false`；改用 530（组）+ 540（组→项目角色）两个脚本，已装 cron |
 | **GitLab 原生仓库集成** | ❌ 企业版功能 | `gitlab_integration` 为 `false`；改用「Jenkins 回写评论 + GitLab 提交链接」 |
 | 12 项以上报表、基线、团队计划等 | ❌ 企业版 | 社区版够跑 CI/CD 关联的工单闭环 |
 
@@ -175,13 +175,65 @@ LDAP 组 5 个，OP 用户 4 个，OP 组 5 个
 ```
 
 规则：**只同步已经登录过（已建号）的用户**，未登录的人先记在「未建号」里。
-想定时跑就加一条 crontab：
+
+### 6.1 组 → 项目角色（只同步组还不够，权限在这一步才生效）
+
+组成员本身不带来项目权限，还得把「组」加成项目成员并挂角色。
+`540-map-groups-to-roles.py` 负责这层绑定，映射表是同目录的 `ldap-group-roles.json`：
+
+```json
+{
+  "project": "demo",
+  "bindings": [
+    { "ldap_group": "platform-admins", "roles": ["project_admin"] },
+    { "ldap_group": "devops",          "roles": ["member"] },
+    { "ldap_group": "developers",      "roles": ["member"] },
+    { "ldap_group": "qa",              "roles": ["member"] },
+    { "ldap_group": "test",            "roles": ["reader"] }
+  ]
+}
+```
+
+```bash
+export OPENPROJECT_TOKEN=<svc-jenkins 的 API token>
+python3 scripts/openproject/540-map-groups-to-roles.py           # 应用
+DRY_RUN=1 python3 scripts/openproject/540-map-groups-to-roles.py # 只看差异
+```
+
+三个关键点：
+
+- **principal 用「组」而不是人**。530 只管组里有哪些人，540 只管组在项目里是什么角色。
+  于是 LDAP 加人 → 组里加人 → 项目权限自动生效，不需要再动 540。
+- **角色名是本地化的**（中文界面叫「项目管理员/成员/阅读者」），脚本按中英文别名匹配、
+  再用 id（11/9/10）兜底，换界面语言也不会解析失败。
+- 重复执行安全：角色一致就打印「跳过」，不会产生重复成员。
+
+实测（2026-12-01，demo 项目原本 0 个成员）：
 
 ```
-*/30 * * * * cd /root/cicd && . /root/.openproject.env && \
-  OPENPROJECT_TOKEN=$OPENPROJECT_API_TOKEN LDAP_BIND_PASS=$LDAP_ADMIN_PASS \
-  python3 scripts/openproject/530-ldap-group-sync.py >> /var/log/op-group-sync.log 2>&1
+项目 demo(id=3) 现有成员 0 个；映射 5 条
++ platform-admins 加入项目，角色 ['项目管理员']
++ devops 加入项目，角色 ['成员']
++ developers 加入项目，角色 ['成员']
++ qa 加入项目，角色 ['成员']
++ test 加入项目，角色 ['阅读者']
+完成：新增 5，更新 0，跳过 0
 ```
+
+**继承验证**（这一步才是真凭据）：`dev01` 在项目里的直接成员记录为 0 条，
+`roles_for_project` 仍返回「成员」——说明权限确实是通过 developers 组继承的。
+
+### 6.2 定时同步（已装成 cron，幂等）
+
+```bash
+bash scripts/openproject/sync-groups.sh        # 530 + 540 顺序跑一遍
+bash scripts/openproject/550-install-cron.sh   # 装成每小时第 17 分钟执行
+```
+
+- 凭据集中放 `/root/.op-sync.env`（权限 600，含 URL / token / LDAP bind），脚本不硬编码密码。
+- 日志 `/var/log/openproject-sync.log`；已实测手工执行时 5 个组、5 条映射全部「跳过」，
+  证明不会重复写。
+- 卸载：`crontab -l | grep -v sync-groups.sh | crontab -`。
 
 ---
 
@@ -287,4 +339,5 @@ tar czf /data/backups/openproject-assets-$(date +%F).tar.gz -C /data/openproject
 | 时间 | 变更 |
 | --- | --- |
 | 2026-12-01 | 首次部署 15.5.1 社区版；加网关 vhost；LDAP 认证源；svc-jenkins + API token；Jenkins 回写步骤与自检任务；LDAP 组同步脚本 |
+| 2026-12-01 | 补「组 → 项目角色」映射（540 + ldap-group-roles.json），demo 项目 5 个组按角色入组；sync-groups.sh + 每小时 cron（`/root/.op-sync.env` 600）；验证 `dev01` 无直接成员记录仍继承「成员」 |
 | 2026-12-01 | 结论固化：OIDC SSO / LDAP 组同步 / GitLab 原生集成为企业版功能，社区版用 LDAP + API 脚本替代 |

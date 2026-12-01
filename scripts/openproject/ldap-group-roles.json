@@ -1,0 +1,11 @@
+{
+  "_comment": "LDAP 组 -> OpenProject 项目角色。roles 用规范键：project_admin / member / reader",
+  "project": "demo",
+  "bindings": [
+    { "ldap_group": "platform-admins", "roles": ["project_admin"] },
+    { "ldap_group": "devops",          "roles": ["member"] },
+    { "ldap_group": "developers",      "roles": ["member"] },
+    { "ldap_group": "qa",              "roles": ["member"] },
+    { "ldap_group": "test",            "roles": ["reader"] }
+  ]
+}
