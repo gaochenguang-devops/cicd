@@ -32,6 +32,7 @@
 | [Jenkins部署](02-流水线与交付/Jenkins部署.md) | Jenkins 单节点部署、JCasC（目录模式 + reload 零重启）、PVC、OIDC 安全域、GitLab webhook 与 dev/test/main/tag 发布策略 | Jenkins 起不来、改 JCasC、push 不触发、tag 不出构建 |
 | [Jenkins流水线](02-流水线与交付/Jenkins流水线.md) | Pipeline + Shared Library（maven-demo，构建 5 stage + 按环境部署 + prod 邮件审批） | 改共享库、加 Jenkins 任务、调审批 |
 | [Sonar与Artifactory](02-流水线与交付/Sonar与Artifactory.md) | 代码扫描门禁与制品归档的部署、CI 接入、凭据口径；§11 制品库实际用途盘账、§12 界面中文化方案（用户脚本 `scripts/jfrog/artifactory-zh.user.js`） | 质量门禁不通过、制品找不到、想把界面变中文 |
+| [JFrog制品库使用手册](02-流水线与交付/JFrog制品库使用手册.md) | 傻瓜式上手：登录、找/下/传、读 build-info、建仓库、权限天花板、命令行小抄、8 条故障对照、备份清理 | 第一次用 Artifactory、要取某个版本的包 |
 | [Jenkins集成SonarQube](02-流水线与交付/Jenkins集成SonarQube.md) | 插件级接入：JCasC 声明 Sonar 服务 → `/sonarqube-webhook/` 回调 → `waitForQualityGate` 阻断；绿/红/回绿三段实测输出、门禁选择、8 条报错对照 | 改 Jenkins 扫描、门禁不生效、webhook 403 |
 | [镜像与制品拉取](02-流水线与交付/镜像与制品拉取.md) | 镜像从 Harbor 进集群的两条路（域名 https / IP 名 containerd 别名） | 拉私有镜像失败、`no basic auth credentials` |
 | [CI凭据治理](02-流水线与交付/CI凭据治理.md) | 方案 A 定义、GitLab 变量 / K8s Secret / Jenkins 凭据全量审计、4 项待收敛、轮换 SOP | 加流水线权限、口令轮换 |
@@ -102,6 +103,7 @@
 | 2026-11-30 | 目录与命名整理 + 数字校准 | 06 目录两篇去掉 `08-`/`09-` 编号前缀（与"文件名用中文、不编号"约定对齐）：`08-argocd-multienv-gitops.md → ArgoCD四环境隔离与灰度落地.md`、`09-发布冻结与基线操作手册.md → 发布冻结与基线操作手册.md`，同步改索引与 H1；按线上 CM 实测把规则数从"20 条/5 组"校正为 **27 条/6 组**（新增 `corp-mysql-ha` 组 7 条），涉及本索引、`告警接入.md`、`可观测性.md`；新增《Jenkins集成SonarQube》并把《Jenkins流水线》2.2 节的"插件没装"更正为"已装 + 插件级接入" |
 | 2026-12-01 | Jenkins 2.592 + 告警治理 + Kubernetes Cloud | 周版 2.592（jdk25）升级与弃用插件清理；JCasC 改 `oic` / `gitSource` / `entries+group`；新增 K8s Cloud，控制器 0 执行器，构建改跑 `maven` 标签 Pod agent（镜像 `library/jenkins-agent:jdk21-maven-kubectl`）；镜像构建从 Jib 改为仓库内 Dockerfile + Kaniko（`library/kaniko-executor:v1.23.2-shell`），构建 #39 SUCCESS 55s |
 | 2026-12-01 | Jenkins 生产审批 + push 触发 + JCasC 目录化 | ⑦ 生产审批改共享库 `productionApproval`（HTML 邮件 + `${BUILD_URL}input/` + `submitter: platform-admins` + 240 min，结果邮件）；装 `gitlab-plugin` 打通 push 即构建（`tag_push_events` 需显式打开），dev/test 直发、main/tag 走审批（实测 #50/#51/#52/#55）；JCasC 由单文件 `jenkins-casc-full.yaml` 拆为 `manifests/jenkins/casc/` 目录模式 + `apply-casc.sh` reload 零重启（两次实证 `RESTARTS=0`） |
+| 2026-12-01 | 新增《JFrog制品库使用手册》 | 傻瓜式全流程（登录/找/下/传/读 build-info/建仓库/权限天花板/命令小抄/故障表/备份清理）；补 Artifactory 用途盘账（92 个二进制 48.55 MB）与界面中文化方案（官方无中文包，交付 `scripts/jfrog/artifactory-zh.user.js`） |
 
 ---
 

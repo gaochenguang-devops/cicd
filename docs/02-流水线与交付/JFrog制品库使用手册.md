@@ -1,0 +1,371 @@
+# JFrog Artifactory 傻瓜式使用手册（本环境 192.168.200.12:30092）
+
+> 面向：第一次用这个制品库的人。每一步都写清"在哪台机器上点/敲什么、看到什么算成功"。
+> 版本：Artifactory OSS **7.104.7**（K8s `ns artifactory`，PVC 20Gi）　写于 2026-12-01，数据均为当日实测。
+
+---
+
+## 0. 30 秒看懂它是什么
+
+把它想成**公司内部的软件包网盘**：CI 每构建一次，就往里放一个"这次交付了什么"的证据包（jar + 校验文件 + 说明），以后要回滚、要审计、要给别的环境取包，都从这里拿。
+
+它**不管镜像**。镜像在 Harbor（`192.168.200.12:30090`）；这里只放**文件类制品**（jar、zip、tar.gz、二进制）。两者别混。
+
+---
+
+## 1. 一页速查
+
+| 项目 | 值 |
+|---|---|
+| 网页地址 | `http://192.168.200.12:30092/ui/`（备用入口 `:30100`，老式页面 `:30092/artifactory/`） |
+| API 根 | `http://192.168.200.12:30092/artifactory/api/` |
+| 仓库 | `build-artifacts`（业务制品，Generic 本地库）、`example-repo-local`（初始示例，可删） |
+| 账号 | LDAP 账号（如 `lead01`）或本地 `admin`（口令见 `.env` 的 `ARTI_PASS`） |
+| 制品路径规范 | `build-artifacts/<应用>/<分支>/<版本>/{jar, jar.sha256, build-info.json}` |
+| 单文件上传上限 | **100 MB**（`fileUploadMaxSizeMb=100`，超了报 413） |
+| 能改配置的账号 | 只有 `admin`。OSS 版无细粒度权限 API（返回 400 `available only in Artifactory Pro`） |
+| 当前存量 | 92 个二进制 / 48.55 MB / 156 条目 |
+
+---
+
+## 2. 第一次登录（3 步）
+
+1. 浏览器打开 `http://192.168.200.12:30092/ui/`。
+2. 右上角 **Sign In / 登录**，填 LDAP 账号（例：`lead01` + 域口令）或 `admin`。
+   - 登录页左侧有 JFrog 统一登录入口；本环境是 **LDAP 直连**，没有 OIDC。
+3. 登录成功后落到 **Home（首页）**，左侧出现导航栏：`Home / Artifacts / Repositories / Builds / Administration`。
+
+看不懂英文？两个办法（服务端没有中文语言包，只能客户端做）：
+
+- 简单：Chrome/Edge 地址栏右侧右键 → **始终翻译此网站**。
+- 更好：装仓库里的用户脚本 `scripts/jfrog/artifactory-zh.user.js`（Tampermonkey 新建脚本粘贴保存），菜单直接变中文，`Alt+J` 可关。
+
+常用入口记三个就够：**Artifacts（找/下东西）**、**Repositories（看仓库列表）**、**Administration（建仓库/看用户/看日志）**。
+
+---
+
+## 3. 找东西：3 种方式，从易到难
+
+### 3.1 点着找（推荐新手）
+
+1. 左侧 **Artifacts**。
+2. 左边树里点 `build-artifacts` → `maven-demo` → `main` → `1.0.57-326f8558384b`。
+3. 右侧列表看到三个文件，就是一次构建的完整交付物：
+
+```
+maven-demo.jar          5.38 KB   ← 程序本体
+maven-demo.jar.sha256   64 B      ← 校验值（一行纯 hash）
+build-info.json         约 300 B  ← 这次构建的说明
+```
+
+### 3.2 搜索框
+
+顶部搜索框输入文件名（支持通配），例如 `maven-demo.jar`、`*.sha256`，回车。结果可点进目录。
+
+### 3.3 命令行（脚本里最常用）
+
+```bash
+# 列目录（在哪台机器都行，只要有 curl）
+curl -s -u admin:'<ARTI_PASS>' \
+  'http://192.168.200.12:30092/artifactory/api/storage/build-artifacts/maven-demo/main'
+
+# 在服务器/K8s 内网也可以用 pod 直连，省一次 NodePort 跳转
+kubectl -n artifactory exec deploy/artifactory -- \
+  curl -s -u admin:'<ARTI_PASS>' 'http://localhost:8082/artifactory/api/storage/build-artifacts'
+```
+
+> 提示：`-u admin:'口令'` 里的单引号别省，口令里有特殊字符时会被 shell 吃掉。
+
+---
+
+## 4. 下载东西（3 步 + 1 步校验）
+
+### 4.1 网页下载
+
+点进具体文件 → 右键 **Download** 或直接点文件名。
+
+### 4.2 命令行下载
+
+```bash
+BASE=http://192.168.200.12:30092/artifactory/build-artifacts
+V=1.0.57-326f8558384b
+
+# 下 jar（-O 保留原名，-f 失败要报错而不是写个错误页）
+curl -f -u admin:'<ARTI_PASS>' -O $BASE/maven-demo/main/$V/maven-demo.jar
+curl -f -u admin:'<ARTI_PASS>' -O $BASE/maven-demo/main/$V/maven-demo.jar.sha256
+```
+
+### 4.3 校验（生产取包必做）
+
+```bash
+sha256sum maven-demo.jar
+# 期望：与 sha256 文件里那一行完全一致
+cat maven-demo.jar.sha256
+```
+
+Windows PowerShell 版：
+
+```powershell
+(Get-FileHash .\maven-demo.jar -Algorithm SHA256).Hash.ToLower()
+```
+
+不一致就**别用**：要么下载被截断，要么包被换过，重新下并核对 `build-info.json` 里的 `sha256`。
+
+---
+
+## 5. 上传东西
+
+### 5.1 网页上传（适合手工放个文件）
+
+1. 进 **Artifacts** → 点到目标目录（例：`build-artifacts` → `demo`）。
+2. 右上 **Deploy**（部署/上传）。
+3. 点 **Select File** 选本地文件；**Target Path** 会自动填当前目录，可按需补子目录。
+4. 点 **Deploy**。列表里出现该文件即成功。
+
+### 5.2 命令行上传（CI 就是这个）
+
+```bash
+curl -f -u admin:'<ARTI_PASS>' -T ./maven-demo.jar \
+  'http://192.168.200.12:30092/artifactory/build-artifacts/maven-demo/manual/1.0.0/maven-demo.jar'
+```
+
+`-T` 是上传，URL 末尾就是"在仓库里的最终路径"。**路径要自己写全**，不存在的目录会自动创建。
+
+### 5.3 三条铁律
+
+1. **单文件 ≤ 100 MB**。超了报 `413 Request Entity Too Large`，要么拆分、要么改 `fileUploadMaxSizeMb` 后重启（不推荐，生产别为一个大文件动配置）。
+2. **文件路径里别用中文和空格**。UI 能显示，但脚本下载容易出编码问题；用 `应用/分支/版本/文件名` 这种结构。
+3. **上传后一定读回校验**，这是流水线的做法，手工也别偷懒：
+
+```bash
+curl -s -u admin:'<ARTI_PASS>' \
+ 'http://192.168.200.12:30092/artifactory/api/storage/build-artifacts/maven-demo/manual/1.0.0/maven-demo.jar' \
+ | grep -o '"sha256":"[a-f0-9]*"'
+```
+
+---
+
+## 6. 看懂"这个包是谁、什么时候、哪个提交发的"
+
+点开任意文件 → **Properties / 属性**，或直接调 API，返回长这样（真实数据）：
+
+```json
+{
+  "repo": "build-artifacts",
+  "path": "/maven-demo/main/1.0.57-326f8558384b/maven-demo.jar",
+  "created": "2026-12-01T10:30:23.425Z",
+  "createdBy": "admin",
+  "size": "5386",
+  "checksums": { "sha1": "bfffeb…", "md5": "f0ac11…", "sha256": "18b7782ddf80…5972" },
+  "downloadUri": "http://192.168.200.12:30092/artifactory/build-artifacts/maven-demo/main/1.0.57-326f8558384b/maven-demo.jar"
+}
+```
+
+同目录的 `build-info.json` 是给人看的"交付单"：
+
+```json
+{"app":"maven-demo","version":"1.0.57-326f8558384b","branch":"main","build":"57",
+ "sha256":"18b7782ddf80…5972","commit":"326f8558384bad4800c9bb296d361ad29d4cf3da",
+ "image":"192.168.200.12:30090/apps/maven-demo:1.0.57-326f8558384b"}
+```
+
+读法（生产排障就看这四行）：
+
+| 字段 | 意思 | 怎么用 |
+|---|---|---|
+| `version` | `1.0.<构建号>-<commit 前 12 位>` | 和 Harbor 镜像 tag 一模一样，两边能对上 |
+| `commit` | 完整提交号 | `git show <commit>` 看这次改了什么 |
+| `build` | Jenkins 构建号 | 去 Jenkins `job/<名字>/<build>/console` 看当次日志 |
+| `image` | 对应镜像 | 回滚时 `kubectl set image` 直接用它 |
+
+---
+
+## 7. 建仓库（只有 admin 能做；OSS 只能网页建）
+
+**为什么只能网页**：`POST /api/repositories` 在 OSS 版返回 `400 This REST API is available only in Artifactory Pro`。
+
+步骤：
+
+1. **Administration → Repositories → Create Repository**（右上）。
+2. 选类型，先搞清三者区别：
+
+| 类型 | 是什么 | 本环境用不用 |
+|---|---|---|
+| **Local（本地）** | 自己往里放东西，真实存储 | ✅ 用（`build-artifacts`） |
+| **Remote（远程）** | 代理外部源（Maven Central、npm、Docker Hub），本地缓存 | ❌ 暂不用 |
+| **Virtual（虚拟）** | 把多个 Local/Remote 聚合成一个地址给客户端 | ❌ 暂不用 |
+
+3. 包类型选 **Generic**（万能文件），填 **Repository Key**（只能用字母数字和 `-`，例：`release-binaries`），Description 写中文没关系。
+4. **Create**。建完立刻能在 Artifacts 里看到。
+
+> 想删测试仓库：Repositories 列表里勾选 → Delete。**删仓库会连内容一起删**，别点错 `build-artifacts`。
+
+---
+
+## 8. 账号与权限（先认清 OSS 的天花板）
+
+- **登录方式**：LDAP 直连（同一批 `corp.local` 账号），外加本地 `admin`。
+- **能写的人**：实际上只有 `admin`。普通 LDAP 用户读 200、写 403。
+- **建用户/组/权限目标**：`api/security/users`、`api/security/groups` 在 OSS 全 400，只能在 **Administration → Security** 里手工点。
+- **要"开发只读、运维可写"这种分级**：OSS 做不干净，需要 Pro/Enterprise。当前妥协办法是：CI 用 `admin`（凭据放 Secret），人手工看用只读 LDAP 账号。
+
+给新同事开权限的最小动作：
+
+1. LDAP 里已经有账号（`phpLDAPadmin :8090`，见《LDAP新增用户手册》）。
+2. 让他直接登录 Artifactory —— LDAP 直连，**不需要在 Artifactory 里建用户**。
+3. 默认匿名/普通用户只读，够用。
+
+---
+
+## 9. CI 里怎么用（照抄现有实现）
+
+### 9.1 Jenkins（主流水线 ⑤ 段）
+
+共享库 `jenkins-pipeline/shared-library/vars/publishArtifact.groovy` 已经封好，Jenkinsfile 里只写一行：
+
+```groovy
+env.ARTIFACT_PATH = publishArtifact(
+    appName : 'maven-demo',
+    version : env.IMAGE_TAG,     // 1.0.57-326f8558384b
+    jar     : 'target/maven-demo.jar',
+    branch  : env.APP_BRANCH,    // main / dev / test
+    image   : env.IMAGE_FULL)
+```
+
+它内部做四件事：算 sha256 → 推 jar / .sha256 / build-info.json → 读回校验 → 打印路径。
+
+### 9.2 GitLab CI（podinfo）
+
+`.gitlab-ci.yml` 里 `ci/publish-artifact.sh`，用项目变量 `ARTIFACTORY_USER/PASSWORD`，逻辑同上。
+
+### 9.3 新项目接入，抄这三行就够
+
+```bash
+SHA=$(sha256sum app.jar | awk '{print $1}')
+curl -f -u "$ARTI_USER:$ARTI_PASS" -T app.jar \
+  "$ARTI_HOST/artifactory/build-artifacts/<应用>/<分支>/<版本>/app.jar"
+echo "$SHA" > app.jar.sha256
+```
+
+---
+
+## 10. 命令行小抄（一页带走）
+
+```bash
+# ===== 变量 =====
+ARTI=http://192.168.200.12:30092/artifactory
+U=admin; P='<ARTI_PASS>'
+
+# 服务活着吗（200 = OK）
+curl -s -o /dev/null -w '%{http_code}\n' -u $U:$P $ARTI/api/system/ping
+
+# 版本
+curl -s -u $U:$P $ARTI/api/system/version
+
+# 仓库清单 / 容量
+curl -s -u $U:$P $ARTI/api/repositories
+curl -s -u $U:$P $ARTI/api/storageinfo
+
+# 列目录（含子项 uri/size/lastModified）
+curl -s -u $U:$P $ARTI/api/storage/build-artifacts/maven-demo/main
+
+# 单个文件元数据（含 checksums/downloadUri）
+curl -s -u $U:$P $ARTI/api/storage/build-artifacts/maven-demo/main/1.0.57-326f8558384b/maven-demo.jar
+
+# 下载 / 上传 / 删除
+curl -f -u $U:$P -O $ARTI/build-artifacts/maven-demo/main/1.0.57-326f8558384b/maven-demo.jar
+curl -f -u $U:$P -T ./x.zip $ARTI/build-artifacts/demo/x.zip
+curl -f -u $U:$P -X DELETE $ARTI/build-artifacts/demo/x.zip
+
+# 按文件名搜（GAVC 之外的通用搜索）
+curl -s -u $U:$P "$ARTI/api/search/artifact?name=maven-demo.jar&repos=build-artifacts"
+```
+
+可选：**jfrog CLI**（比 curl 好读，OSS 可用 basic auth）
+
+```bash
+# 安装（服务器 Linux x86_64）
+curl -fL https://install-cli.jfrog.io | sh
+
+# 配置（一次）
+jf config add artifactory --artifactory-url=http://192.168.200.12:30092/artifactory \
+  --user=admin --password='<ARTI_PASS>' --interactive=false
+
+# 常用
+jf rt ping
+jf rt u ./x.zip build-artifacts/demo/
+jf rt dl build-artifacts/maven-demo/main/1.0.57-326f8558384b/maven-demo.jar
+jf rt s "build-artifacts/*.jar"
+jf rt del build-artifacts/demo/x.zip
+```
+
+---
+
+## 11. 故障速查表
+
+| 症状 | 原因 | 修法 |
+|---|---|---|
+| `401 Unauthorized` | 没带凭据 / 口令错 | `-u user:pass`；确认口令里特殊字符用单引号包住 |
+| `403 Forbidden` | 用普通 LDAP 账号做写操作 | 写操作用 `admin`（OSS 来不及做细分权限） |
+| `400 This REST API is available only in Artifactory Pro` | 用了 Pro 才有的接口（建仓库/用户/组、改仓库配置） | 改到网页上做，或升 Pro |
+| `413 Request Entity Too Large` | 单文件 > 100 MB | 拆包，或改 `fileUploadMaxSizeMb`（需重启，慎用） |
+| `404` | 路径写错（少一层版本目录最常见） | 先列父目录 `api/storage/<...>` 确认层级 |
+| UI 打不开但 API 通 | 访问的是 `:8081` 老端口 | 7.x 用 **8082**（K8s 映射 `30092`） |
+| 页面一直转圈、白屏 | 浏览器缓存了旧前端 / 反代头不对 | 强刷 Ctrl+F5；确认走的是 `/ui/` |
+| 磁盘涨得快 | 历史版本没清理 | 见 §12 清理；`api/storageinfo` 看占用 |
+
+---
+
+## 12. 备份 / 清理 / 升级
+
+- **数据在哪**：PVC `artifactory-data`（20Gi，宿主 `local-arti-data`）+ Postgres PVC `artifactory-pg`（5Gi）。**两个都要备**，只备文件不备库等于白备。
+- **备份**：`kubectl -n artifactory exec deploy/artifactory -- tar czf - /var/opt/jfrog/artifactory/data/filestore > filestore.tgz`，数据库用 `pg_dump`。
+- **清理**：artifactId 目录按 应用/分支/版本 分层，删旧版本直接删目录：
+
+```bash
+# 先看要删什么（别手滑）
+curl -s -u admin:'<PASS>' $ARTI/api/storage/build-artifacts/maven-demo/main | grep -o '/1\.0\.[0-9]*[^"]*'
+# 再删单个版本目录
+curl -f -u admin:'<PASS>' -X DELETE $ARTI/build-artifacts/maven-demo/main/1.0.10
+```
+
+- **升级**：换镜像 tag → `kubectl rollout`，先确认 `artifactory-db` 兼容（7.x 大版本升级要按官方顺序）。**升级不影响已存制品**，也不会让界面变中文（本来就没有中文）。
+
+---
+
+## 13. 附录 A：界面中英对照（配汉化脚本一起看）
+
+| 英文 | 中文 | 在哪 |
+|---|---|---|
+| Artifacts | 制品 | 左侧导航：浏览/下载 |
+| Repositories | 仓库 | 左侧导航：仓库列表 |
+| Deploy | 部署/上传 | 制品页右上按钮 |
+| Set Me Up | 快速接入 | 仓库页：给你生成客户端配置片段 |
+| Administration | 管理 | 左侧导航：建仓库/用户/日志 |
+| Storage | 存储 | 管理下：容量与清理 |
+| Checksums | 校验和 | 文件属性页 |
+| Build Info | 构建信息 | 构建页 |
+| Anonymous | 匿名访问 | 仓库权限设置 |
+
+## 14. 附录 B：一条命令导出全部制品清单（交接/审计用）
+
+```bash
+for repo in build-artifacts; do
+  curl -s -u admin:'<PASS>' "$ARTI/api/storage/$repo?list&deep=1&listFolders=0" \
+    | python3 -c 'import sys,json;[print(f["uri"],f.get("size"),f.get("lastModified")) for f in json.load(sys.stdin)["files"]]'
+done > artifacts-inventory.txt
+```
+
+产出一份"仓库里到底有什么"的清单，适合发给审计或做容量趋势对比。
+
+---
+
+## 15. 和别的系统什么关系（避免重复造轮子）
+
+| 需求 | 用哪个 | 说明 |
+|---|---|---|
+| 存运行镜像 | **Harbor** `:30090` | Artifactory OSS 没有 docker registry |
+| 存 jar/zip/tar 等文件 | **Artifactory** `build-artifacts` | 本文主角 |
+| 漏洞扫描 | Harbor + Trivy | OSS 没有 Xray |
+| 依赖代理（Maven Central 等） | 暂未做 | 要做得建 Remote 仓库，当前直连外网够用 |
+| 制品部署到 K8s | Jenkins `deployService` | Artifactory 只管存，不管发 |
