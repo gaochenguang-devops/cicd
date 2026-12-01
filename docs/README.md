@@ -31,7 +31,7 @@
 | [部署与回滚](02-流水线与交付/部署与回滚.md) | 从裸机到 GitLab×ArgoCD 跑通的第一阶段全记录 | 重建环境、补装组件 |
 | [Jenkins部署](02-流水线与交付/Jenkins部署.md) | Jenkins 单节点部署、JCasC（目录模式 + reload 零重启）、PVC、OIDC 安全域、GitLab webhook 与 dev/test/main/tag 发布策略 | Jenkins 起不来、改 JCasC、push 不触发、tag 不出构建 |
 | [Jenkins流水线](02-流水线与交付/Jenkins流水线.md) | Pipeline + Shared Library（maven-demo，构建 5 stage + 按环境部署 + prod 邮件审批） | 改共享库、加 Jenkins 任务、调审批 |
-| [Sonar与Artifactory](02-流水线与交付/Sonar与Artifactory.md) | 代码扫描门禁与制品归档的部署、CI 接入、凭据口径 | 质量门禁不通过、制品找不到 |
+| [Sonar与Artifactory](02-流水线与交付/Sonar与Artifactory.md) | 代码扫描门禁与制品归档的部署、CI 接入、凭据口径；§11 制品库实际用途盘账、§12 界面中文化方案（用户脚本 `scripts/jfrog/artifactory-zh.user.js`） | 质量门禁不通过、制品找不到、想把界面变中文 |
 | [Jenkins集成SonarQube](02-流水线与交付/Jenkins集成SonarQube.md) | 插件级接入：JCasC 声明 Sonar 服务 → `/sonarqube-webhook/` 回调 → `waitForQualityGate` 阻断；绿/红/回绿三段实测输出、门禁选择、8 条报错对照 | 改 Jenkins 扫描、门禁不生效、webhook 403 |
 | [镜像与制品拉取](02-流水线与交付/镜像与制品拉取.md) | 镜像从 Harbor 进集群的两条路（域名 https / IP 名 containerd 别名） | 拉私有镜像失败、`no basic auth credentials` |
 | [CI凭据治理](02-流水线与交付/CI凭据治理.md) | 方案 A 定义、GitLab 变量 / K8s Secret / Jenkins 凭据全量审计、4 项待收敛、轮换 SOP | 加流水线权限、口令轮换 |

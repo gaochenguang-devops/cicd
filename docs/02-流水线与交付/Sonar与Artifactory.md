@@ -651,5 +651,73 @@ CI 端文件（`root/podinfo` 仓库内）：
 3. **Artifactory 是否接管 Docker registry**（当前镜像仍走 Harbor，只放通用制品）。若接管，需要建 `docker-local`，并把 `IMAGE_NAME` 改为 Artifactory 的 registry 地址——与 Harbor 功能重复，建议先不并。
 4. **质量门阈值取向**：现为"评级劣化到 D 才拦"（`GT 3`）。若团队能接受首轮补齐，可收紧成 `GT 1`（A 级）——`996-sonar-gate2.sh` 把 `error=3` 改成 `1` 重跑即可。
 5. **Sonar 社区版无分支/PR 装饰**（10.7 Community 只有主干分析），多分支策略下每个分支会共用同一项目 key，需要按分支改 `sonar.projectKey`（例如 `podinfo-${CI_COMMIT_REF_SLUG}`）。
-6. **Jenkins 未接**：当前"现有工作流"是 GitLab CI；如要把 Jenkins 也串进来，可在 Jenkinsfile 里复用同一个扫描器镜像与 `SONAR_TOKEN`，制品上传复用 `ci/publish-artifact.sh` 的逻辑。
+6. **Jenkins 已接（2026-12-01 更新）**：Jenkins 主流水线 ⑤ 用共享库 `publishArtifact` 推同一套制品（`artifactory-admin` 凭据来自 JCasC + Secret），Sonar 门禁由 `sonarScan` 而非插件方式接入；两套 CI 共用同一个 Artifactory 仓库，路径规范一致（见 §11）。
 7. **30100 备用 Service 是否保留**：30092→8082 已稳定可用，30100 作为兜底可留着（多占一个 NodePort）。
+
+## 11. Artifactory 在本环境到底干什么（2026-12-01 实测盘账）
+
+### 11.1 定位：一句话
+
+**它不是镜像仓库，也不是依赖代理，而是"每次构建交付了什么"的可审计凭证库。** 镜像走 Harbor（`apps/`、`library/`），jar/sha256/build-info 走 Artifactory（`build-artifacts`），两者职责不重叠。
+
+### 11.2 实际用途（都在跑）
+
+| 用途 | 具体做法 | 价值 |
+|---|---|---|
+| 制品归档 | Jenkins `publishArtifact` 把 `maven-demo.jar` + `.jar.sha256` + `build-info.json` 推到 `build-artifacts/<应用>/<分支>/<版本>/` | 二进制单一来源，不靠人转存 |
+| 版本可追溯 | 版本号 = `1.0.<构建号>-<commit 前 12 位>`，与镜像 tag 完全同源 | 从制品反查提交，回滚不用问人 |
+| 回滚取证 | `build-info.json` 里带 `app/version/branch/build/sha256/commit/image` | 生产出问题能证明"当时发的是哪个包" |
+| 完整性校验 | 发布后读回 `/api/storage/...` 校验存在性，本地 sha256 与远端一致才算成功 | 避免"推了但没落盘" |
+| 交付物分发 | `curl -u user:pass -O <downloadUri>` 取包，供运维/审计/离线环境使用 | 不依赖 CI 工作区 |
+
+实测规模（`/api/storageinfo`）：92 个二进制、48.55 MB、156 个条目；仓库两个：`build-artifacts`（业务制品）、`example-repo-local`（初始示例）。
+
+分层实况：
+
+```
+build-artifacts/maven-demo/main/   37 个版本（1.0.6 … 1.0.59-326f8558384b）
+build-artifacts/maven-demo/dev/    4 个 （1.0.48 … 1.0.56-8d5a647058d9）
+build-artifacts/maven-demo/test/   3 个 （1.0.51 … 1.0.58-eeca103f7d5c）
+build-artifacts/maven-demo/v1.0.50/ tag 触发那次的制品
+build-artifacts/podinfo/main/      GitLab CI（.gitlab-ci.yml + ci/publish-artifact.sh）推的
+```
+
+### 11.3 谁在推、拿什么身份
+
+- **Jenkins**：共享库 `publishArtifact.groovy`，凭据 `artifactory-admin`（JCasC 声明，值在 Secret）。
+- **GitLab CI**：`root/podinfo` 的 `.gitlab-ci.yml` 四个 stage，用项目 CI 变量。
+- **权限现状（OSS 的硬限制）**：`api/security/users`、`api/security/groups`、`api/repositories`（改）全部 400 `This REST API is available only in Artifactory Pro`；实际只有 `admin` 能写，普通 LDAP 用户读 200、写 403。要真做权限分级只能升 Pro。
+
+### 11.4 没用上、可以不用急着上的能力
+
+remote/virtual 仓库（做 Maven/npm 依赖代理）、Xray 漏洞扫描（镜像扫描已由 Harbor + Trivy 承担）、build-info 与 CI 平台联动展示、复制/联邦。当前规模（单节点、单团队）都不划算。
+
+## 12. 界面中文化（汉化）方案
+
+### 12.1 先给结论
+
+**Artifactory 没有中文语言包，7.104.7 也没有语言切换开关。** 证据：
+
+- 官方 General Settings 只有日期格式、Logo、公告文案（`docs.jfrog.com/administration/docs/general-settings`），没有语言项；
+- 实测本环境 `/ui/` 首页是 Vue 单页应用，抓下来 `zh-CN|i18n|locale` 关键字命中 **0** 次，`<title>JFrog</title>`；
+- 本环境是 OSS：改仓库描述/公告这类接口直接返回 `This REST API is available only in Artifactory Pro`。
+
+所以"装个中文包"这条路不存在，只能在客户端做。
+
+### 12.2 三档方案对比
+
+| 方案 | 成本 | 效果 | 风险 |
+|---|---|---|---|
+| **A. 浏览器自带翻译**（推荐日常用） | 0 | Chrome/Edge 地址栏右键→"始终翻译此网站"；菜单、按钮、提示基本能读，仓库名/路径不翻译 | 无 |
+| **B. 用户脚本半汉化**（已交付） | 装 Tampermonkey 粘贴一次 | 词条级精确替换（整段文本相等才换，不动 URL/仓库名），覆盖导航、按钮、字段约 150 条 | 不动服务端；Alt+J 关闭、刷新即回英文 |
+| C. 反向代理注入翻译层 | 高 | 全员免装插件 | 每次 Artifactory 升级都要维护选择器；挂在入口 nginx 上出错会影响登录，不建议 |
+
+### 12.3 方案 B 怎么用
+
+脚本在 `scripts/jfrog/artifactory-zh.user.js`：
+
+1. Chrome/Edge 装 Tampermonkey（或 Violentmonkey）；
+2. 扩展里"新建脚本"，把文件内容整段粘进去，Ctrl+S 保存；
+3. 打开 `http://192.168.200.12:30092/ui/`，菜单即变中文；`Alt+J` 可临时关掉（会刷新回英文）。
+
+覆盖范围：一级导航（首页/制品/仓库/构建/管理…）、仓库页（本地/远程/虚拟、快速接入、上传/下载/删除/复制/移动）、列表字段（名称/大小/创建人/修改时间/校验和）、安全（用户/用户组/权限/访问令牌）、运维（日志/维护/备份/健康状态）。专有名词（Maven、Docker、Generic、Xray、仓库 key）保持原样，避免看不懂。
