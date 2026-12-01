@@ -312,6 +312,7 @@ jf rt del build-artifacts/demo/x.zip
 | `404` | 路径写错（少一层版本目录最常见） | 先列父目录 `api/storage/<...>` 确认层级 |
 | UI 打不开但 API 通 | 访问的是 `:8081` 老端口 | 7.x 用 **8082**（K8s 映射 `30092`） |
 | 页面一直转圈、白屏 | 浏览器缓存了旧前端 / 反代头不对 | 强刷 Ctrl+F5；确认走的是 `/ui/` |
+| **Distribution / Pipelines 点了没反应** | 这两个不是 Artifactory 的功能，是平台里**另外两个产品**，本环境没部署（API 404），且 OSS 许可证也不允许 | 见 §16；不需要就别管，或用汉化脚本 `Alt+H` 隐藏入口 |
 | 磁盘涨得快 | 历史版本没清理 | 见 §12 清理；`api/storageinfo` 看占用 |
 
 ---
@@ -369,3 +370,61 @@ done > artifacts-inventory.txt
 | 漏洞扫描 | Harbor + Trivy | OSS 没有 Xray |
 | 依赖代理（Maven Central 等） | 暂未做 | 要做得建 Remote 仓库，当前直连外网够用 |
 | 制品部署到 K8s | Jenkins `deployService` | Artifactory 只管存，不管发 |
+
+---
+
+## 16. 为什么 Distribution / Pipelines 点了没反应（2026-12-01 实测）
+
+### 16.1 结论
+
+它们**不是 Artifactory 的功能**，是 JFrog 平台里另外两个独立产品：
+
+| 菜单 | 产品 | 干什么的 | 本环境 |
+|---|---|---|---|
+| **Distribution** | JFrog Distribution（`rtfd`） | 把 Release Bundle 分发到边缘节点/多站点，做签名与发布通道 | 未部署 + OSS 无许可 |
+| **Pipelines** | JFrog Pipelines（`jfpipe`） | 平台自带的 CI/CD 编排（流水线、集成、步骤） | 未部署 + OSS 无许可 |
+| **Xray** | JFrog Xray | 制品漏洞/依赖扫描 | 未部署（镜像扫描已由 Harbor + Trivy 做） |
+
+菜单还在，是因为平台 UI 是**同一套前端**，会把所有产品入口都画出来；能不能点通取决于后端有没有那个微服务。
+
+### 16.2 证据（可直接复现）
+
+```bash
+# 1) 探测各产品端点：200/401=服务在，404=根本没有这个服务
+for p in /artifactory/api/system/ping /access/api/v1/system/ping /metadata/api/v1/system/ping \
+         /distribution/api/v1/system/ping /pipelines/api/v1/system/ping /xray/api/v1/system/ping; do
+  printf '%-46s %s\n' "$p" "$(curl -s -o /dev/null -w '%{http_code}' -u admin:'<PASS>' http://192.168.200.12:30092$p)"
+done
+```
+
+实测结果：
+
+```
+/artifactory/api/system/ping       200   ← 在
+/access/api/v1/system/ping         401   ← 在（要令牌，不是坏）
+/metadata/api/v1/system/ping       401   ← 在
+/distribution/api/v1/system/ping   404   ← 没有这个服务
+/pipelines/api/v1/system/ping      404   ← 没有这个服务
+/xray/api/v1/system/ping           404   ← 没有这个服务
+```
+
+```bash
+# 2) 平台当前到底注册了哪些服务：只有 jfrt/jfac/jfmd/jffe/jfob/jfevt/jftpl 七个
+curl -s -u admin:'<PASS>' http://192.168.200.12:30092/router/api/v1/system/health \
+ | python3 -c 'import sys,json;d=json.load(sys.stdin);print("required:",d["router"]["required_service_types"]);[print(" ",s["service_id"].split("@")[0],s["state"]) for s in d["services"]]'
+```
+
+```bash
+# 3) 许可证类型：OSS —— 这两个产品在 OSS 下无论怎么装都激活不了
+curl -s -u admin:'<PASS>' http://192.168.200.12:30092/artifactory/api/system/license
+# {"type":"OSS","validThrough":"","licensedTo":""}
+```
+
+### 16.3 三条路，按性价比排
+
+1. **不管它（推荐）**：不影响 Artifactory 任何功能，只是多了两个点不通的入口。
+2. **眼不见**：装 `scripts/jfrog/artifactory-zh.user.js`，默认就把 Distribution / Pipelines / Xray 从导航里隐藏；`Alt+H` 可切回显示。
+3. **真要用**：需要 ① 采购 Enterprise+/Enterprise X 许可；② 额外部署 `rtfd`、`jfpipe` 容器（各自要 CPU/内存/数据库，Pipelines 还要对象存储/数据库）；③ 重新按平台方式接线。单节点实验环境不值当——Pipelines 的职责 Jenkins 已经在承担，Distribution 的分发需求目前也没有。
+
+> 同理，`Mission Control`（多站点管理）也只对企业版开放。
+

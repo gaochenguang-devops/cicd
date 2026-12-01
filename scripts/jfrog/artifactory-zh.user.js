@@ -21,7 +21,8 @@
  *
  * 用法：
  *   Chrome/Edge 安装 Tampermonkey → 新建脚本 → 粘贴本文件 → 保存；打开 Artifactory 即生效。
- *   Alt+J 切换开关（关闭后刷新恢复英文）。
+ *   Alt+J 切换中文化开关（关闭后刷新恢复英文）。
+ *   Alt+H 切换"隐藏未部署产品入口"（默认开启，隐藏 Distribution / Pipelines / Xray —— 本环境没装，点进去必然 404）。
  * 维护：
  *   词条在 DICT 里，按需增删；只替换"整段文本完全相等"的节点，不做子串替换，避免把 URL/仓库名改坏。
  */
@@ -189,6 +190,12 @@
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'CODE', 'PRE']);
   const MARK = 'data-zht';
 
+  // 本环境没部署、点进去必然 404 的平台产品（Distribution / Pipelines / Xray）。
+  // 平台 UI 是同一套前端，未部署的产品入口照样显示，点开就是空白/转圈 —— 这里直接隐藏，眼不见。
+  // 想显示回来：Alt+H，或把下面这行改成 false。
+  let HIDE_UNDEPLOYED = localStorage.getItem('arti.hideUndeployed') !== '0';
+  const UNDEPLOYED = ['Distribution', 'Pipelines', 'Xray', 'Mission Control'];
+
   let enabled = localStorage.getItem('arti.zh.enabled') !== '0';
 
   function translateTextNode(node) {
@@ -228,8 +235,33 @@
     if (!enabled) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
-      try { walk(root === document ? document.body : root); } catch (e) { /* 忽略单次失败 */ }
+      try {
+        walk(root === document ? document.body : root);
+        hideUndeployed();
+      } catch (e) { /* 忽略单次失败 */ }
     }, 120);
+  }
+
+  // 隐藏未部署产品的入口：只认"整段文本完全相等"且是导航形态的元素，避免误伤正文
+  function hideUndeployed() {
+    if (!HIDE_UNDEPLOYED) return;
+    const nodes = document.querySelectorAll('a, button, li, [role="menuitem"], [role="tab"]');
+    nodes.forEach((el) => {
+      if (el.dataset.zhHidden === '1') return;
+      if (el.children.length > 2) return;               // 只管叶子级导航项
+      const t = (el.textContent || '').trim();
+      if (t.length > 20 || !UNDEPLOYED.includes(t)) return;
+      const target = el.closest('li') || el;
+      target.style.display = 'none';
+      target.dataset.zhHidden = '1';
+    });
+  }
+
+  function restoreUndeployed() {
+    document.querySelectorAll('[data-zh-hidden="1"]').forEach((el) => {
+      el.style.display = '';
+      delete el.dataset.zhHidden;
+    });
   }
 
   function start() {
@@ -258,6 +290,12 @@
       localStorage.setItem('arti.zh.enabled', enabled ? '1' : '0');
       // 关闭立即恢复：翻译只在 DOM 上改，刷新即回英文
       if (!enabled) location.reload();
+      return;
+    }
+    if (e.altKey && (e.key === 'h' || e.key === 'H')) {
+      HIDE_UNDEPLOYED = !HIDE_UNDEPLOYED;
+      localStorage.setItem('arti.hideUndeployed', HIDE_UNDEPLOYED ? '1' : '0');
+      if (HIDE_UNDEPLOYED) hideUndeployed(); else restoreUndeployed();
     }
   });
 })();
