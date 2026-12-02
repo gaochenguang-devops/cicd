@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nexus
+  namespace: nexus
+  labels: {app: nexus}
+spec:
+  replicas: 1
+  # 单实例 + 本地盘 RWO：滚动更新会同时挂同一个目录，改成 Recreate
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: nexus}
+  template:
+    metadata:
+      labels: {app: nexus}
+    spec:
+      securityContext:
+        runAsUser: 200
+        runAsGroup: 200
+        fsGroup: 200
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: nexus
+          image: ${NEXUS_IMAGE}
+          imagePullPolicy: IfNotPresent
+          env:
+            # 默认堆 2.7G，单节点 31G 内存要克制；Nexus 3.7x 用 INSTALL4J 参数覆盖
+            - name: INSTALL4J_ADD_VM_PARAMS
+              value: "-Xms512m -Xmx1536m -XX:MaxDirectMemorySize=1024m -Djava.util.prefs.userRoot=/nexus-data/javaprefs"
+          ports:
+            - {name: http, containerPort: 8081}
+            - {name: docker, containerPort: 8082}
+          readinessProbe:
+            httpGet: {path: /service/rest/v1/status, port: 8081}
+            initialDelaySeconds: 40
+            periodSeconds: 10
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /service/rest/v1/status, port: 8081}
+            initialDelaySeconds: 180
+            periodSeconds: 30
+            failureThreshold: 6
+          resources:
+            requests: {cpu: "200m", memory: "768Mi"}
+            limits:   {cpu: "2",    memory: "2560Mi"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: data, mountPath: /nexus-data}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: nexus-data

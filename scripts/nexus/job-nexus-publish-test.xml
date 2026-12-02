@@ -1,0 +1,22 @@
+<flow-definition plugin="workflow-job">
+  <description>Nexus 制品发布自测（验证 shared-library: publishToNexus）</description>
+  <keepDependencies>false</keepDependencies>
+  <properties/>
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps">
+    <script>
+@Library('platform-lib') _
+node('maven') {
+  stage('造一个假 jar') {
+    sh 'mkdir -p target &amp;&amp; echo "nexus self-test $(date +%s)" &gt; target/nexus-demo.jar'
+  }
+  stage('发布到 Nexus') {
+    def coord = publishToNexus(appName: 'nexus-demo', version: "1.0.${env.BUILD_NUMBER}", jar: 'target/nexus-demo.jar')
+    echo "COORD=${coord}"
+  }
+}
+    </script>
+    <sandbox>true</sandbox>
+  </definition>
+  <triggers/>
+  <disabled>false</disabled>
+</flow-definition>

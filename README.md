@@ -30,7 +30,7 @@
 | --- | --- |
 | 形态 | 单节点（`192.168.200.12`），控制面 + 全部业务组件同机；无高可用 |
 | 部署方式 | GitLab / Runner / OpenLDAP / phpLDAPadmin 在宿主机（RPM / systemd / podman）；其余组件在 K8s |
-| 入口 | 日常走 `https://<服务>.corp.local`（MetalLB VIP `192.168.200.210` + nginx 网关 + 内部 CA 通配符证书，14 个域名）；NodePort 保留为运维应急 |
+| 入口 | 日常走 `https://<服务>.corp.local`（MetalLB VIP `192.168.200.210` + nginx 网关 + 内部 CA 通配符证书，16 个域名）；NodePort 保留为运维应急 |
 | 账号 | OpenLDAP 为唯一账号源 → Keycloak 联邦并签发 OIDC → 5 个系统登录；Artifactory 因 OSS 版限制走 LDAP 直连 |
 | 变更流 | `push main` → 4 stage 流水线 → 写 `deploy` 分支 → ArgoCD 同步 → Pod 滚动更新 |
 | 观测 | 21 个抓取目标、14 条入口黑盒探测、27 条告警规则（6 组）、4 张 Grafana 看板；告警统一先经 AI 网关研判、再由其回推钉钉并同步一份邮件（模型故障时原样转发兜底） |
@@ -42,7 +42,7 @@
 
 ### 2.1 客户端准备（一次性）
 
-1. **hosts**：把 14 个域名指向 VIP `192.168.200.210`（Windows `C:\Windows\System32\drivers\etc\hosts`）。
+1. **hosts**：把 16 个域名指向 VIP `192.168.200.210`（Windows `C:\Windows\System32\drivers\etc\hosts`）。
 2. **信任内部 CA**：导入仓库根目录的 `corp-ca.crt`（`CORP Internal CA`，指纹 `E116E0323765C73653B71B57F27FDB4F2C0DDCFD`，有效期至 2036-11-24）。
 3. 浏览器访问 `https://gitlab.corp.local`，点「Keycloak 统一登录」。
 
@@ -107,7 +107,7 @@ python scripts\tools\ssh_exec.py --script scripts\pipeline\103-e2e2.sh --timeout
 
 - **OpenLDAP 是唯一账号源**，Keycloak 只做「联邦 + 发牌」，业务系统不各自建号；
 - **GitLab 是流水线的大脑**（源码 + `.gitlab-ci.yml` + `deploy` 分支），Runner 是干活的手；
-- **Harbor 存镜像、Artifactory 存制品**，职责不重叠（镜像不进 Artifactory）；
+- **Harbor 存镜像、Artifactory 存交付凭证、Nexus 存 Maven 依赖**，三者职责不重叠；
 - **Sonar 是上线前的闸门**，ArgoCD 是上线执行者，两者都只认 GitLab；
 - **Jenkins 是并行的第二套 CI**：已打通「GitLab push/tag 自动触发 → Sonar 门禁 → Maven 打包 → Kaniko 按 Dockerfile 构建并推 Harbor → 制品推 JFrog → 按环境 kubectl 部署」，`dev`/`test` 直发、`main`/`tag` 过生产审批；**不写 deploy 分支**，不参与 ArgoCD 主链路。
 
@@ -126,6 +126,7 @@ python scripts\tools\ssh_exec.py --script scripts\pipeline\103-e2e2.sh --timeout
 | Jenkins 2.592（周版 jdk25，K8s Cloud Pod agent） | K8s `ns jenkins`（JCasC） | NodePort `30088` / `30089` | 1 |
 | SonarQube 10.7-community | K8s `ns sonar` | NodePort `30091` | sonarqube + sonar-db |
 | JFrog Artifactory OSS 7.104.7 | K8s `ns artifactory` | NodePort `30092` / `30100`（router 8082 为入口） | artifactory + artifactory-db |
+| Sonatype Nexus 3 | K8s `ns nexus`（hostPath `/data/nexus`，uid 200） | 仅经网关 `nexus.corp.local`，Service 8081/8082 | 1 副本；Maven 依赖源（`maven-releases/snapshots/public`） |
 | podinfo 6.17.0 | K8s `ns podinfo` | NodePort `30095` | 2 副本 + redis 1 |
 | webapp | K8s `ns webapp` | NodePort `30096` | frontend + backend 各 1 |
 | MetalLB v0.14.9 | K8s `ns metallb-system` | VIP `192.168.200.210` | controller + speaker |
