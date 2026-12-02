@@ -30,7 +30,7 @@
 | [GitOps与ArgoCD](02-流水线与交付/GitOps与ArgoCD.md) | 清单与源码分家（`main` / `deploy`）、三道门禁、ArgoCD 自动同步与回滚 | 改同步策略、回滚、排查 Synced 不对 |
 | [部署与回滚](02-流水线与交付/部署与回滚.md) | 从裸机到 GitLab×ArgoCD 跑通的第一阶段全记录 | 重建环境、补装组件 |
 | [Jenkins部署](02-流水线与交付/Jenkins部署.md) | Jenkins 单节点部署、JCasC（目录模式 + reload 零重启）、PVC、OIDC 安全域、GitLab webhook 与 dev/test/main/tag 发布策略 | Jenkins 起不来、改 JCasC、push 不触发、tag 不出构建 |
-| [Jenkins流水线](02-流水线与交付/Jenkins流水线.md) | Pipeline + Shared Library（maven-demo，构建 5 stage + 按环境部署 + prod 邮件审批） | 改共享库、加 Jenkins 任务、调审批 |
+| [Jenkins流水线](02-流水线与交付/Jenkins流水线.md) | Pipeline + Shared Library（maven-demo，构建 6 stage，含 Artifactory 与 Nexus 双制品发布 + 按环境部署 + prod 邮件审批） | 改共享库、加 Jenkins 任务、调审批 |
 | [Sonar与Artifactory](02-流水线与交付/Sonar与Artifactory.md) | 代码扫描门禁与制品归档的部署、CI 接入、凭据口径；§11 制品库实际用途盘账、§12 界面中文化方案（用户脚本 `scripts/jfrog/artifactory-zh.user.js`） | 质量门禁不通过、制品找不到、想把界面变中文 |
 | [OpenProject部署与集成](02-流水线与交付/OpenProject部署与集成.md) | 免费工单系统 OpenProject 15.5.1 社区版：PG+memcached+web/worker/cron 部署、LDAP 登录、Jenkins 回写工单、LDAP 组→项目角色同步（530/540 脚本 + 每小时 cron）；并固化 KC SSO/组同步/GitLab 原生集成属企业版的边界 | 要工单系统、要构建结果落到工单、要权限跟着 LDAP 走 |
 | [JFrog制品库使用手册](02-流水线与交付/JFrog制品库使用手册.md) | 傻瓜式上手：登录、找/下/传、读 build-info、建仓库、权限天花板、命令行小抄、8 条故障对照、备份清理 | 第一次用 Artifactory、要取某个版本的包 |
@@ -107,6 +107,7 @@
 | 2026-12-01 | Jenkins 2.592 + 告警治理 + Kubernetes Cloud | 周版 2.592（jdk25）升级与弃用插件清理；JCasC 改 `oic` / `gitSource` / `entries+group`；新增 K8s Cloud，控制器 0 执行器，构建改跑 `maven` 标签 Pod agent（镜像 `library/jenkins-agent:jdk21-maven-kubectl`）；镜像构建从 Jib 改为仓库内 Dockerfile + Kaniko（`library/kaniko-executor:v1.23.2-shell`），构建 #39 SUCCESS 55s |
 | 2026-12-01 | Jenkins 生产审批 + push 触发 + JCasC 目录化 | ⑦ 生产审批改共享库 `productionApproval`（HTML 邮件 + `${BUILD_URL}input/` + `submitter: platform-admins` + 240 min，结果邮件）；装 `gitlab-plugin` 打通 push 即构建（`tag_push_events` 需显式打开），dev/test 直发、main/tag 走审批（实测 #50/#51/#52/#55）；JCasC 由单文件 `jenkins-casc-full.yaml` 拆为 `manifests/jenkins/casc/` 目录模式 + `apply-casc.sh` reload 零重启（两次实证 `RESTARTS=0`） |
 | 2026-12-01 | 新增《JFrog制品库使用手册》 | 傻瓜式全流程（登录/找/下/传/读 build-info/建仓库/权限天花板/命令小抄/故障表/备份清理）；补 Artifactory 用途盘账（92 个二进制 48.55 MB）与界面中文化方案（官方无中文包，交付 `scripts/jfrog/artifactory-zh.user.js`） |
+| 2026-12-02 | Nexus Maven 仓库落地 + 节点磁盘扩容 | 新增 100G `/dev/sdb` 整盘挂 `/var/lib/containerd`，`/` 85%→55%、DiskPressure 消失；Nexus 部署并经网关 `nexus.corp.local` 暴露（16 个域名）；Jenkins 共享库新增 `publishToNexus`，业务流水线加第 ⑦ 阶段（原 ⑦⑧⑨ 顺延为 ⑧⑨⑩），`maven-demo-pipeline #61` SUCCESS 发布 `com/corp/maven-demo/1.0.61-1649d6bd59f0`；LDAP 权限改用「角色 id = LDAP 组名」映射（dev01 201 / qa01 403 实测），删除 3 条本地影子账号；新增《Nexus制品仓库》《节点磁盘扩容与容器存储迁移》 |
 
 ---
 

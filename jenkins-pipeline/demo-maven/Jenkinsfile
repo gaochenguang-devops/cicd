@@ -3,7 +3,7 @@
  * demo-maven 标准流水线（Jenkins 主导 CI/CD）
  *
  * 拉码(GitLab) → 打包(Maven) → Sonar 扫描+质量门禁 → 按 Dockerfile 构建镜像(Kaniko，无 docker daemon) →
- * 推 Harbor → 发布 Artifactory →【生产审批】→ 部署到所选环境(kubectl) → 冒烟
+ * 推 Harbor → 发布 Artifactory → 发布 Nexus（Maven 依赖）→【生产审批】→ 部署到所选环境(kubectl) → 冒烟
  *
  * 构建参数：
  *   ENVIRONMENT  dev / test / prod   —— 决定部署到 dev-app / test-app / prod-app
@@ -182,7 +182,22 @@ pipeline {
             }
         }
 
-        stage('⑦ 生产审批') {
+        stage('⑦ 发布到 Nexus（Maven 依赖源）') {
+            steps {
+                script {
+                    // Artifactory 记「这次交付了什么」，Nexus 记「依赖怎么被消费」：
+                    // 同一个 jar 按 Maven 坐标推一份到 maven-releases，能被 mvn/gradle 直接依赖。
+                    // 版本号带构建号，天然满足 maven-releases 的 ALLOW_ONCE 策略（同版本重发会 409）。
+                    env.NEXUS_COORD = publishToNexus(
+                        appName : env.APP_NAME,
+                        version : env.APP_VERSION,
+                        jar     : env.JAR_PATH
+                    )
+                }
+            }
+        }
+
+        stage('⑧ 生产审批') {
             when { expression { env.EFF_DEPLOY == 'true' && env.EFF_ENV == 'prod' } }
             steps {
                 script {
@@ -203,7 +218,7 @@ pipeline {
             }
         }
 
-        stage('⑧ 部署') {
+        stage('⑨ 部署') {
             when { expression { env.EFF_DEPLOY == 'true' } }
             steps {
                 script {
@@ -216,7 +231,7 @@ pipeline {
                 }
             }
         }
-        stage('⑨ 工单回写') {
+        stage('⑩ 工单回写') {
             when { expression { env.OPENPROJECT_ENABLED != 'false' } }
             steps {
                 notifyOpenProject(status: currentBuild.currentResult)
@@ -231,6 +246,7 @@ pipeline {
             提交     : ${env.GIT_SHORT}
             镜像     : ${env.IMAGE_REF}
             制品     : ${env.ARTIFACT_PATH}
+            Nexus    : ${env.NEXUS_COORD}
             环境     : ${env.EFF_ENV}${env.EFF_DEPLOY == 'true' ? '' : '（仅构建，未部署）'}
             =========================================
             """

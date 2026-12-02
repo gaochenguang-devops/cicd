@@ -60,9 +60,23 @@ publishToNexus(appName: 'nexus-demo', version: "1.0.${env.BUILD_NUMBER}", jar: '
 共享库做的事：写一个最小 `pom.xml` → curl PUT jar 与 pom 到 `maven-releases`（或 `maven-snapshots`，看版本号是否含 SNAPSHOT）→ 从 `maven-public` 回读 pom 校验 200。
 
 - Agent 内用 Service DNS `http://nexus.nexus.svc.cluster.local:8081` + 显式 `Host: nexus.corp.local`（agent 不解析 `*.corp.local`，走域名会失败）。
-- 自测任务 `nexus-publish-test`（Pipeline）已能跑通，最近一次 `#5 SUCCESS`。
+- 自测任务 `nexus-publish-test` 已跑通；**业务流水线 `maven-demo-pipeline` 也已接入**：`Jenkinsfile` 第 ⑦ 阶段（原 ⑦/⑧/⑨ 顺延为 ⑧/⑨/⑩）调用 `publishToNexus`，实测构建 **#61 SUCCESS**，产物 `com/corp/maven-demo/1.0.61-1649d6bd59f0` 已进 `maven-releases`。
 
 **不要再试**：`mvn deploy` 需要 agent 上有 settings.xml + pom 里 distributionManagement，本环境用 curl 直传 Maven 布局更省事，效果等价。
+
+### 4.1 LDAP 用户怎么拿到推送权限（实测结论）
+
+Nexus 把 **LDAP 组名直接当角色 id 匹配**，所以要让某个组能推送，就建一个**同名的角色**：
+
+| 角色 id（= LDAP 组名） | 组里的人 | 实测上传 `maven-releases` |
+| --- | --- | --- |
+| `developers` | dev01 | **201**（可推送） |
+| `devops` | ops01/02 | 201 |
+| `platform-admins` | lead01 | 201 |
+| （qa 组不建同名角色） | qa01 | **403**（认证通过但无权限，符合预期） |
+
+- 不要用 `POST /security/users` 给 LDAP 用户建号：即使 body 里写 `source=LDAP`，Nexus 也会落一条 `source=default` 的**本地影子账号**（带随机口令），接口随后再改角色会 400，且多出一个绕开 LDAP 的口令入口。已把 dev01/lead01/qa01 三条影子账号删掉。
+- 角色的 `externalRoles` 字段**写不进去**（PUT 返回 204，GET 里查不到），别指望这条路。
 
 ## 5. 踩坑对照表（都实测过）
 
@@ -95,8 +109,9 @@ curl -X DELETE -u "$NEXUS_ADMIN_USER:$NEXUS_ADMIN_PASS" -H 'Host: nexus.corp.loc
 - 登录被限流（429）时等几分钟再试，不要连点；本地用户与 LDAP 用户共用同一限流。
 - Nexus 自身不要挡在 `maven-public` 前面做认证，CI 用 `svc-jenkins` 直接读 group 仓库。
 
-## 7. 已知未完成
+## 7. 已知边界
 
-- `jenkins-pipeline/demo-maven/Jenkinsfile` 还没加 Nexus 发布阶段（目前只在自测任务里验证）。
-- 给 LDAP 用户（如 `lead01`）追加 `nx-maven-deployer` 角色：`PUT /security/users/lead01` 返回 400，未定位；LDAP 用户实际推送制品尚未验证。
+- ~~业务流水线接入~~ 已完成：`maven-demo-pipeline` 第 ⑦ 阶段发布到 Nexus，构建 #61 实测通过。
+- ~~LDAP 用户角色授予~~ 已解决：靠「角色 id = LDAP 组名」映射，见 4.1。
 - Nexus 实例是单副本 + hostPath，节点故障不可用；上生产需换 PVC/对象存储并考虑 HA。
+- 客户端要访问 `https://nexus.corp.local` 仍需在本机 hosts 加 `192.168.200.210 nexus.corp.local`（服务器侧已加）。

@@ -53,25 +53,17 @@ def api(method, path, payload=None, ok=(200, 201, 204)):
 
 
 def main(uids):
-    existing = {u["userId"]: u for u in api("GET", "/service/rest/v1/security/users")[1]}
+    # 重要：不要用 POST /security/users 给 LDAP 用户建号。
+    # 实测即使 body 写 source=LDAP，Nexus 也会落一条 source=default 的**本地影子账号**
+    # （带随机口令），它和 LDAP 里同名用户并存：接口返回 400（LDAP 那条是 readOnly），
+    # 而且多了一条不受 LDAP 管控的口令入口。
+    # 正确做法（实测）：Nexus 把 LDAP 组名当作「角色 id」匹配，所以**角色 id 必须等于组名**。
+    #   角色 id = developers / devops / platform-admins → 组里的人自动拿到该角色的权限；
+    #   qa、test 这类组不建同名角色 → 组员没有推送权限（实测 403）。
+    # 注意：角色的 externalRoles 字段用 API 写不进去（PUT 返回 204 但 GET 里没有），别指望它。
+    print("跳过建号：LDAP 用户由目录服务提供，权限通过角色外部组映射下发")
     for uid in uids:
-        if uid in existing:
-            print(f"= {uid} 已存在（source={existing[uid].get('source')}）")
-            continue
-        api("POST", "/service/rest/v1/security/users", {
-            "userId": uid,
-            "firstName": uid,
-            "lastName": "corp",
-            "emailAddress": f"{uid}@corp.local",
-            # 关键：source=LDAP 表示口令交给 LDAP 校验。
-            # 注意：接口仍要求 password 非空（实测 400 must not be empty），
-            # 这里塞一次性随机串，Nexus 对 LDAP 用户不会拿它做校验。
-            "source": "LDAP",
-            "status": "active",
-            "password": secrets.token_urlsafe(24),
-            "roles": [ROLE],
-        })
-        print(f"+ {uid}（LDAP 用户，角色 {ROLE}）")
+        print(f"  - {uid}（应存在于 ou=people，组归属决定权限）")
 
     print("\n验证登录（口令就是 LDAP 里的口令；401=认证失败，403=认证通过但没有该接口权限）")
     for uid in uids:

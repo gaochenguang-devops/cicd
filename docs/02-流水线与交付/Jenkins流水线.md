@@ -10,7 +10,7 @@
 
 ## 1. 一句话结论
 
-`git push` → Jenkins 自动（GitLab webhook 触发，2026-12-01 起）执行 5 个 stage：**代码拉取 → Sonar 扫描 + 质量门禁 → Maven 打包 → Kaniko 按 Dockerfile 构建镜像并推 Harbor → jar/sha256/build-info 推 Artifactory**，任一环节失败即中断，不产出半成品。dev/test 分支随后直接部署对应环境；main 与 tag 需过 ⑦ 生产审批才部署（见 §11）。
+`git push` → Jenkins 自动（GitLab webhook 触发，2026-12-01 起）执行 6 个 stage：**代码拉取 → Sonar 扫描 + 质量门禁 → Maven 打包 → Kaniko 按 Dockerfile 构建镜像并推 Harbor → jar/sha256/build-info 推 Artifactory → jar+pom 按 Maven 坐标推 Nexus**，任一环节失败即中断，不产出半成品。dev/test 分支随后直接部署对应环境；main 与 tag 需过 ⑧ 生产审批才部署（见 §11）。
 
 一次成功构建的实际产出（build #6）：
 
@@ -389,14 +389,14 @@ kubectl -n default create secret docker-registry harbor-pull \
 
 ## 11. 触发与发布策略：GitLab push 即构建（2026-12-01）
 
-链路：`git push` → GitLab webhook（`/project/maven-demo-pipeline`，token 校验）→ `gitlab-plugin` 触发 job → Jenkinsfile ① 段按事件判定环境 → 按环境部署，prod 必经 ⑦ 生产审批。
+链路：`git push` → GitLab webhook（`/project/maven-demo-pipeline`，token 校验）→ `gitlab-plugin` 触发 job → Jenkinsfile ① 段按事件判定环境 → 按环境部署，prod 必经 ⑧ 生产审批。
 
 | 事件 | 判定依据 | 环境 | 部署 | 卡点 |
 |---|---|---|---|---|
 | push `dev` | `gitlabActionType=PUSH`、`gitlabBranch=dev` | dev | 自动部署 `dev-app` | 无 |
 | push `test` | 同上，`=test` | test | 自动部署 `test-app` | 无 |
-| push `main` | 同上，`=main` | prod | 部署 `prod-app` | ⑦ 邮件 + 原生审批页（`platform-admins`） |
-| push tag | `gitlabActionType=TAG_PUSH`、`gitlabBranch=refs/tags/vX` | prod | 部署 `prod-app` | ⑦ 同上 |
+| push `main` | 同上，`=main` | prod | 部署 `prod-app` | ⑧ 邮件 + 原生审批页（`platform-admins`） |
+| push tag | `gitlabActionType=TAG_PUSH`、`gitlabBranch=refs/tags/vX` | prod | 部署 `prod-app` | ⑧ 同上 |
 | 其他分支 | 默认分支 | dev | **不部署**（只编译） | — |
 
 几个实测结论，改动前务必看一眼：
