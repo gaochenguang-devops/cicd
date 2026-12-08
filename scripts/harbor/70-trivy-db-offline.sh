@@ -212,7 +212,8 @@ m=json.load(open('$BASE/$d/metadata.json'))
 nu=m.get('NextUpdate','')
 try:
     exp = datetime.datetime.strptime(nu[:19],'%Y-%m-%dT%H:%M:%S')
-    stale = '已过期（扫描时会尝试联网）' if exp < datetime.datetime.utcnow() else '有效'
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    stale = '已过期（若不 skipUpdate 会尝试联网）' if exp < now else '有效'
 except Exception:
     stale = '时间格式异常'
 print('UpdatedAt=%s  NextUpdate=%s  %s' % (m.get('UpdatedAt'), nu, stale))
