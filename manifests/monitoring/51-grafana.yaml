@@ -45,27 +45,58 @@ data:
         editable: false
         jsonData:
           maxLines: 1000
-          # 日志 → trace：日志正文里的 trace_id 变成可点击链接，点开在新标签直达 Jaeger 里那条链路。
-          # 两个正则是因为两套日志格式不同（实测）：
-          #   Go   api-gateway    JSON      "trace_id":"<32位hex>"
-          #   Java order-service  logback   [trace_id=<32位hex> span_id=...]
+          # 日志 → trace：日志正文里的 trace_id 变成可点击链接。
+          # 正则要两条，因为三套日志格式不同（实测）：
+          #   Go   api-gateway       JSON      "trace_id":"<32位hex>"
+          #   Java order-service     logback   [trace_id=<32位hex> span_id=...]
+          #   Python payment-service 自定义 Formatter，写法与 Java 相同
           #
-          # 为什么用 url 直链、不用 datasourceUid：
-          #   Grafana 11.3 内置的 Jaeger 数据源只会请求 Jaeger v1 的 /api/services、/api/traces?service=，
-          #   而 Jaeger v2.23 只提供 /api/v3/*，实测这两个 v1 路径都是 404，挂上去数据源必然不可用。
-          #   直接链 Jaeger UI 的 /trace/<id> 页面（v3 后端，UI 自己能查），不经过 Grafana 数据源层。
+          # datasourceUid: tempo-main —— 让 Grafana 用自己的 trace 视图打开（有瀑布图，能从 span 再跳回日志）。
+          # 为什么不填 jaeger：Grafana 11.3 的 Jaeger 插件按 v1 协议查询，而 Jaeger v2.23 只剩 /api/v3/*，
+          #   实测数据源 health 直接 Plugin unavailable，见本文件末尾那段说明。
+          # url 保留成 Jaeger UI 直链：配了 datasourceUid 后 Grafana 走内部视图、会忽略 url，
+          #   留着是手改配置时的现成地址，不影响实际行为。
           # $$ 是 provisioning 的转义，运行时还原成 ${__value.raw}；写单个 $ 会被当环境变量替换掉、留下空链接
           derivedFields:
             - name: trace_id
               matcherType: regex
               matcherRegex: '"trace_id":"([0-9a-f]{32})"'
+              datasourceUid: tempo-main
               url: 'https://jaeger.corp.local/trace/$${__value.raw}'
-              urlDisplayLabel: 'Jaeger 中打开'
+              urlDisplayLabel: '查看链路'
             - name: trace_id_java
               matcherType: regex
               matcherRegex: 'trace_id=([0-9a-f]{32})'
+              datasourceUid: tempo-main
               url: 'https://jaeger.corp.local/trace/$${__value.raw}'
-              urlDisplayLabel: 'Jaeger 中打开'
+              urlDisplayLabel: '查看链路'
+  # ── Tempo：给 Grafana 提供 trace 视图，是 trace → log 反向跳转的前提 ──
+  # 数据由 Collector 双写进来（otlp/jaeger 与 otlp/tempo 同时推），Jaeger 那份保留历史数据
+  tempo.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Tempo
+        uid: tempo-main
+        type: tempo
+        access: proxy
+        url: http://tempo.monitoring.svc.cluster.local:3200
+        editable: false
+        jsonData:
+          # trace → 日志：在 trace 详情页点 span，直接跳到 Loki 查这条链路的相关日志。
+          # filterByTraceID=true 表示按 traceID 精确过滤（Loki 里 trace_id 在日志正文中，走 |= 文本匹配）
+          tracesToLogsV2:
+            datasourceUid: loki-main
+            filterByTraceID: true
+            filterBySpanID: false
+            spanStartTimeShift: '-5m'
+            spanEndTimeShift: '5m'
+            # OTel 的 service.name 对应 Loki 的 service_name，这样点服务名就能筛
+            tags:
+              - key: 'service.name'
+                value: 'service_name'
+          # 没有启用 Tempo 的 metrics_generator，服务拓扑图会是空的，先关掉免得误导
+          nodeGraph:
+            enabled: false
   # ── 关于 Jaeger 数据源：这里故意不放 jaeger.yaml ──
   # 试过，不通，别再重复踩：
   #   Grafana 11.3 的 Jaeger 插件按 Jaeger v1 协议查询（/api/services 拿服务列表、/api/traces?service= 搜链路），
@@ -73,7 +104,9 @@ data:
   #   实测：Jaeger 直连 /api/services -> 404，/api/v3/services -> 200；
   #         Grafana 的 /api/datasources/proxy/uid/jaeger-main/api/services -> 404，数据源列表里显示但一点就报错。
   #   想做 Grafana 内 trace↔log 双向跳转，正解是部署 Tempo 让 Collector 双写（Grafana 原生支持 Tempo 的 tracesToLogsV2），
-  #   而不是硬接 Jaeger。当前只做了日志→trace 单向跳转（见上面 loki.yaml 的 derivedFields）。
+  #   而不是硬接 Jaeger。
+  # 现状：已按上述方案落地 —— Tempo 见 62-tempo.yaml，Collector 双写见 60-otel-collector.yaml，
+  #   trace 视图走上面的 tempo.yaml，日志→trace 走 loki.yaml 的 derivedFields（datasourceUid 指向 tempo-main）。
 ---
 apiVersion: v1
 kind: ConfigMap

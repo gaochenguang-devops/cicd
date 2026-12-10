@@ -179,6 +179,17 @@ data:
         send_batch_max_size: 2000
 
     exporters:
+      # trace 的第二个出口：Tempo 专门给 Grafana 用（反向跳日志要有它）。
+      # Jaeger 那条不动，历史 trace 和日志里已有的跳转链接都靠它。
+      # tls.insecure=true：集群内明文 gRPC，走 Service 名，不出节点。
+      otlp/tempo:
+        endpoint: tempo.monitoring.svc.cluster.local:4317
+        tls:
+          insecure: true
+        retry_on_failure:
+          enabled: true
+          initial_interval: 5s
+          max_interval: 30s
       # 暴露成 /metrics 给 Prometheus 抓。resource_to_telemetry_conversion 必须有，
       # 否则 pod/namespace 等维度会丢，所有序列挤成一条
       prometheus:
@@ -200,6 +211,22 @@ data:
           initial_interval: 5s
           max_interval: 30s
 
+      # ── 追踪出口：把 traces 推给 tracing/jaeger（Jaeger v2 的 OTLP gRPC 4317）──
+      # tls.insecure 必须写：Jaeger 的 OTLP 接收口没开 TLS，不写会 x509 校验失败。
+      # sending_queue 必须开：Jaeger 重启的几十秒里，span 先排进队列而不是直接丢。
+      otlp/jaeger:
+        endpoint: jaeger.tracing.svc.cluster.local:4317
+        tls:
+          insecure: true
+        timeout: 10s
+        retry_on_failure:
+          enabled: true
+          initial_interval: 5s
+          max_interval: 30s
+        sending_queue:
+          enabled: true
+          queue_size: 5000
+
     service:
       telemetry:
         logs:
@@ -216,9 +243,15 @@ data:
           receivers: [filelog, otlp]
           processors: [memory_limiter, k8sattributes, batch]
           exporters: [otlphttp/loki]
-        # traces 暂不建管道：当前没有应用埋点，也没有 Tempo/Jaeger 后端。
-        # 接入时新增：
-        #   receivers: [otlp] → processors: [memory_limiter, k8sattributes, batch] → exporters: [otlp/tempo]
+        # traces：应用把 span 发到本 Collector 的 4317/4318，这里再统一转发给 Jaeger。
+        # otlp receiver 被三条管道复用是安全的——OTel 按信号类型分流，
+        # metrics/logs 的数据不会误进 traces 管道。
+        # k8sattributes 放在 traces 里，是为了让每个 span 都带上 k8s.pod.name / namespace，
+        # 这样在 Jaeger UI 里能直接看出这条链路是哪个 Pod 发的。
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, k8sattributes, batch]
+          exporters: [otlp/jaeger, otlp/tempo]
 ---
 apiVersion: apps/v1
 kind: DaemonSet

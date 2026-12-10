@@ -218,6 +218,16 @@ data:
         relabel_configs:
           - target_label: cluster
             replacement: corp-single-node
+
+      # Tempo 自身指标：查询耗时、ingester 队列、block 落盘情况
+      # 抓 3200（HTTP 口）上的 /metrics；9095 是内部 gRPC，抓了没东西
+      - job_name: tempo
+        static_configs:
+          - targets:
+              - tempo.monitoring.svc.cluster.local:3200
+            labels:
+              cluster: corp-single-node
+
 ---
 apiVersion: v1
 kind: ServiceAccount
