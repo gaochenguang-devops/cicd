@@ -31,7 +31,10 @@ jenkins:
               - name: "harbor-regcred"
             containers:
               - name: "jnlp"
-                image: "harbor.corp.local/library/jenkins-agent:jdk21-maven-kubectl"
+                # -helm 后缀：在 jdk21-maven-kubectl 之上多装了一个静态编译的 helm 3.16
+                # （构建上下文见 manifests/jenkins/agent/Containerfile）
+                # 换 tag 后必须删掉复用的空闲 pod，否则下次构建还在用旧镜像
+                image: "harbor.corp.local/library/jenkins-agent:jdk21-maven-kubectl-helm"
                 alwaysPullImage: true
                 workingDir: "/home/jenkins/agent"
                 ttyEnabled: true

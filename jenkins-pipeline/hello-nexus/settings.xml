@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+
+  <!--
+    内网 Nexus 私服配置。
+    地址用 NodePort（30881），本地直连，不走 https://nexus.corp.local 网关，
+    避免内部 CA 证书问题（Maven 不认自签证书会报 PKIX path building failed）。
+
+    凭据不落盘：从环境变量读，运行前设置 NEXUS_USER / NEXUS_PASS。
+  -->
+
+  <mirrors>
+    <mirror>
+      <id>nexus</id>
+      <name>内部 Nexus</name>
+      <!-- * 表示所有外部仓库请求都走 Nexus；Nexus 自己再去回源 Maven Central -->
+      <mirrorOf>*</mirrorOf>
+      <url>http://192.168.200.12:30881/repository/maven-public/</url>
+    </mirror>
+  </mirrors>
+
+  <servers>
+    <!-- 这个 id 必须和上面 mirror 的 id 一致：Nexus 关了匿名访问，
+         连下载依赖都要认证，不配就会 401 -->
+    <server>
+      <id>nexus</id>
+      <username>${env.NEXUS_USER}</username>
+      <password>${env.NEXUS_PASS}</password>
+    </server>
+    <server>
+      <id>nexus-releases</id>
+      <username>${env.NEXUS_USER}</username>
+      <password>${env.NEXUS_PASS}</password>
+    </server>
+    <server>
+      <id>nexus-snapshots</id>
+      <username>${env.NEXUS_USER}</username>
+      <password>${env.NEXUS_PASS}</password>
+    </server>
+  </servers>
+
+  <profiles>
+    <profile>
+      <id>nexus-profile</id>
+      <repositories>
+        <repository>
+          <id>central</id>
+          <url>http://192.168.200.12:30881/repository/maven-public/</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>true</enabled></snapshots>
+        </repository>
+      </repositories>
+      <pluginRepositories>
+        <pluginRepository>
+          <id>central</id>
+          <url>http://192.168.200.12:30881/repository/maven-public/</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>true</enabled></snapshots>
+        </pluginRepository>
+      </pluginRepositories>
+    </profile>
+  </profiles>
+
+  <activeProfiles>
+    <activeProfile>nexus-profile</activeProfile>
+  </activeProfiles>
+</settings>

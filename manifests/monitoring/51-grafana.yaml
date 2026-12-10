@@ -32,6 +32,25 @@ data:
         jsonData:
           timeInterval: 30s
           httpMethod: POST
+  # Loki 数据源：日志看板用它查询。provisioning 目录挂的是整个 CM，
+  # 所以这里新增一个 key 就等于多一个数据源文件，不需要改 Deployment 的 volumeMounts。
+  loki.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Loki
+        uid: loki-main
+        type: loki
+        access: proxy
+        url: http://loki.monitoring.svc.cluster.local:3100
+        editable: false
+        jsonData:
+          maxLines: 1000
+          # 预留：等部署 Tempo 后再打开 derivedFields，把日志里的 trace_id 变成可点击跳转
+          # derivedFields:
+          #   - name: trace_id
+          #     matcherRegex: '"trace_id":"(\w+)"'
+          #     datasourceUid: tempo-main
+          #     url: '$${__value.raw}'
 ---
 apiVersion: v1
 kind: ConfigMap

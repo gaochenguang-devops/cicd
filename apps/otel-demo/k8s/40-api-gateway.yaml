@@ -1,0 +1,84 @@
+---
+# 链路入口：Go + 标准库，otelhttp 中间件负责 server span 与 traceparent 注入
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  namespace: otel-demo
+  labels:
+    app: api-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: api-gateway
+  template:
+    metadata:
+      labels:
+        app: api-gateway
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+      containers:
+        - name: api-gateway
+          image: 192.168.200.12:30090/library/otel-demo-api-gateway:1.0.0
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            # 注意：Go 的 otlptracegrpc.WithEndpoint 要的是 host:port，
+            # 带 http:// 会被当成非法地址报 "too many colons in address"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "otel-collector.monitoring.svc.cluster.local:4317"
+            - name: OTEL_EXPORTER_OTLP_INSECURE
+              value: "true"
+            - name: ORDER_SERVICE_URL
+              value: "http://order-service:8080"
+            - name: DEPLOYMENT_ENV
+              value: "prod"
+          resources:
+            # Go 静态二进制启动只要几十毫秒，给最小的配额就够
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+  namespace: otel-demo
+spec:
+  type: NodePort
+  selector:
+    app: api-gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      # 固定 NodePort，方便压测和手工 curl。
+      # 注意：30080 已被 argocd-server 占用（本集群 30079~30089 段基本被占满），
+      # 这里选 30081 —— 装之前务必用下面这条命令确认空闲：
+      #   kubectl get svc -A | grep -w 30081
+      nodePort: 30081

@@ -1,0 +1,59 @@
+# 灰度用的第二版本：与 v1 同镜像仓库不同 tag，打 version=v2 供 DestinationRule 切分
+#
+# 三个关键点（都是本环境踩出来的）：
+# 1. selector 用 app=maven-demo-v2 而不是 app=maven-demo。
+#    如果 v2 也带 app=maven-demo，v1 的 ReplicaSet 会把 v2 的 Pod 当成自己的副本删掉。
+# 2. 用 canary-group=maven-demo 作为两版本共同的标签，给灰度入口 Service 选；
+#    这样原 Service（selector: app=maven-demo）仍然只指向 v1，线上不受影响。
+# 3. dev-app 有 ResourceQuota env-quota（limits.cpu 4 核），sidecar 默认 limits 是 1C，
+#    两个版本 + 客户端就顶穿配额。用 Pod annotation 把 sidecar 压到 300m。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: maven-demo-v2
+  namespace: dev-app
+  labels:
+    app: maven-demo-v2
+    version: v2
+    canary-group: maven-demo
+spec:
+  replicas: 1
+  # Recreate：配额紧张时 RollingUpdate 会因为 maxSurge 起不来新 Pod 而卡住
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: maven-demo-v2
+  template:
+    metadata:
+      labels:
+        app: maven-demo-v2
+        version: v2
+        canary-group: maven-demo
+      annotations:
+        sidecar.istio.io/proxyCPULimit: "300m"
+        sidecar.istio.io/proxyMemoryLimit: "256Mi"
+    spec:
+      imagePullSecrets:
+        - name: harbor-regcred
+      containers:
+        - name: maven-demo
+          image: 192.168.200.12:30090/apps/maven-demo:1.0.65-1125220f4d83
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - {name: HTTP_PORT, value: "8080"}
+            - {name: DEPLOY_ENV, value: dev}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            initialDelaySeconds: 8
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            initialDelaySeconds: 20
+            periodSeconds: 10

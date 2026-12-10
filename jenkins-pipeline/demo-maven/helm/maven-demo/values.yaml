@@ -1,0 +1,56 @@
+# maven-demo 默认值
+#
+# 名字固定为 maven-demo：Deployment 的 spec.selector 不可变，
+# 历史 Deployment 的 selector 就是 app=maven-demo，这里必须保持一致，
+# 否则 helm upgrade 会报 "field is immutable"。
+fullnameOverride: maven-demo
+nameOverride: ""
+
+# 保留历史 label，方便 `kubectl get deploy -l managed-by=jenkins` 继续可用
+managedBy: jenkins
+
+replicaCount: 1
+revisionHistoryLimit: 5
+
+image:
+  repository: 192.168.200.12:30090/apps/maven-demo
+  # 留空时用 .Chart.AppVersion；流水线用 --set image.tag=1.0.xx-abcdef 覆盖
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: harbor-regcred
+
+# 应用读取的环境变量（容器内 HTTP_PORT / DEPLOY_ENV）
+env:
+  HTTP_PORT: "8080"
+  DEPLOY_ENV: dev
+
+service:
+  type: ClusterIP
+  port: 8080
+  targetPort: 8080
+
+probes:
+  path: /healthz
+  readiness:
+    initialDelaySeconds: 8
+    periodSeconds: 5
+    failureThreshold: 6
+  liveness:
+    initialDelaySeconds: 20
+    periodSeconds: 10
+    failureThreshold: 3
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

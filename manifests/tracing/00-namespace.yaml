@@ -1,0 +1,12 @@
+---
+# Jaeger 独立命名空间
+# 为什么不放进 monitoring：traces 的读写压力、存储（Badger PVC）和生命周期与
+# metrics/logs 不同，独立命名空间便于单独限流、单独清理、单独给权限。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tracing
+  labels:
+    name: tracing
+    # 标记为基础设施组件，方便统一用 -l 批量查询
+    tier: observability

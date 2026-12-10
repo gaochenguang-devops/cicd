@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  自定义日志格式的核心目的：把 trace_id / span_id 打进每一行日志。
+
+  opentelemetry-javaagent 会自动把这两个值写进 SLF4J 的 MDC
+  （key 固定为 trace_id 和 span_id，由 logback-mdc instrumentation 提供，默认开启）。
+
+  有了它，日志和 trace 才算真正打通：在 Loki 里 grep 一个 trace_id，
+  能捞到三门语言各自打的那几行；反过来在 Jaeger 里看到一条慢链路，
+  复制 trace_id 就能跳到日志。
+-->
+<configuration>
+    <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [trace_id=%X{trace_id:-} span_id=%X{span_id:-}] %logger{36} - %msg%n</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="STDOUT"/>
+    </root>
+
+    <!-- 压低 Lettuce / Netty 的噪音，它们每建一次连接都会刷一堆 DEBUG -->
+    <logger name="io.lettuce" level="WARN"/>
+    <logger name="io.netty" level="WARN"/>
+</configuration>

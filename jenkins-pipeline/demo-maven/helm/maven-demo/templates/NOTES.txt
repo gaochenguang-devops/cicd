@@ -1,0 +1,20 @@
+{{- $full := include "maven-demo.fullname" . -}}
+maven-demo 已部署
+
+  命名空间 : {{ .Release.Namespace }}
+  Release  : {{ .Release.Name }} (revision {{ .Release.Revision }})
+  镜像     : {{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+  副本     : {{ .Values.replicaCount }}
+  环境     : {{ .Values.env.DEPLOY_ENV }}
+
+查看状态：
+  kubectl -n {{ .Release.Namespace }} get deploy,po -l app={{ $full }}
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ $full }}
+
+集群内冒烟：
+  kubectl -n {{ .Release.Namespace }} run curl-check --rm -it --restart=Never \
+    --image=curlimages/curl -- \
+    curl -sS http://{{ $full }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.service.port }}/healthz
+
+回滚到上一版：
+  helm rollback {{ .Release.Name }} -n {{ .Release.Namespace }}

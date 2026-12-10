@@ -1,0 +1,36 @@
+# 灰度路由：当前停在 v1 100%（业务未切），改权重即刻生效、不需要重启任何 Pod
+#
+# 本环境实测的三个权重：
+#   80 / 20 → 实测 82 / 18
+#   50 / 50 → 实测 47 / 53
+#    v2 100 → 20 次全部 1.0.65
+#
+# 注意 retries 与权重的关系（实测结论，容易踩）：
+#   Istio 重试会回到同一个 subset，不会因为权重而"换桶"。
+#   所以 50% 打到坏后端时，加 retries 也救不回来（实测 57% vs 54%）；
+#   重试真正的价值在瞬态抖动：20% 概率 500 的后端，加 attempts=4
+#   成功率从 81%（162/200）提到 100%（200/200）。
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: maven-demo-canary
+  namespace: dev-app
+spec:
+  hosts:
+    - maven-demo-canary.dev-app.svc.cluster.local
+  http:
+    - name: canary
+      route:
+        - destination:
+            host: maven-demo-canary.dev-app.svc.cluster.local
+            subset: v1
+            port:
+              number: 8080
+          weight: 100
+        # 要放量时把上面权重调低、这里调高即可，例如 80/20
+        # - destination:
+        #     host: maven-demo-canary.dev-app.svc.cluster.local
+        #     subset: v2
+        #     port:
+        #       number: 8080
+        #   weight: 0

@@ -1,0 +1,15 @@
+apiVersion: v2
+name: maven-demo
+description: maven-demo —— Java HTTP 服务（运行时镜像由流水线从 Artifactory 取 jar 构建）
+type: application
+
+# chart 版本：chart 结构变化时递增（+1）
+version: 1.0.0
+# 应用版本：仅作为 image.tag 的默认值，流水线部署时用 --set image.tag=<构建版本> 覆盖
+appVersion: "1.0.0"
+
+keywords:
+  - java
+  - maven-demo
+maintainers:
+  - name: platform-team

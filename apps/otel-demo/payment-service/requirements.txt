@@ -1,0 +1,11 @@
+# 版本必须对齐：SDK 1.28.x 对应 instrumentation 0.49bX
+# 版本错配是 Python OTel 最常见的坑，症状是 instrumentation 装上了但完全不出 span
+fastapi==0.115.5
+uvicorn==0.32.0
+
+opentelemetry-api==1.28.2
+opentelemetry-sdk==1.28.2
+opentelemetry-exporter-otlp-proto-grpc==1.28.2
+opentelemetry-instrumentation-fastapi==0.49b2
+opentelemetry-instrumentation-asgi==0.49b2
+opentelemetry-semantic-conventions==0.49b2

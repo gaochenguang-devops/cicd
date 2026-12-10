@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  demo-maven 专用 Maven 设置：依赖全部走内网 Nexus，不走公网 Maven Central
+
+  用法：mvn -s settings.xml ...（流水线 stage ③ 已经带上，本地调试要手动加）
+
+  凭据不落盘：${env.NEXUS_USER} / ${env.NEXUS_PASS} 由 Jenkins 的
+  withCredentials(nexus-deployer) 注入环境变量；本地跑时先
+    $env:NEXUS_USER=...; $env:NEXUS_PASS=...   （PowerShell）
+    export NEXUS_USER=... NEXUS_PASS=...      （bash）
+
+  mirrorOf 用 * ：所有仓库请求（包括插件下载）都打到 maven-public 这个 group，
+  group 里已经聚合了 maven-central 代理与内部 releases/snapshots，所以只需要一条镜像规则。
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+
+  <mirrors>
+    <mirror>
+      <id>nexus</id>
+      <name>内网 Nexus maven-public（central 代理 + 内部仓库聚合）</name>
+      <url>http://192.168.200.12:30881/repository/maven-public</url>
+      <mirrorOf>*</mirrorOf>
+    </mirror>
+  </mirrors>
+
+  <servers>
+    <!-- id 必须与上面 mirror 的 id 一致，否则凭据不会作用在镜像上 -->
+    <server>
+      <id>nexus</id>
+      <username>${env.NEXUS_USER}</username>
+      <password>${env.NEXUS_PASS}</password>
+    </server>
+  </servers>
+
+  <profiles>
+    <profile>
+      <id>corp</id>
+      <activation>
+        <activeByDefault>true</activeByDefault>
+      </activation>
+      <repositories>
+        <repository>
+          <id>nexus</id>
+          <url>http://192.168.200.12:30881/repository/maven-public</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>true</enabled></snapshots>
+        </repository>
+      </repositories>
+      <pluginRepositories>
+        <pluginRepository>
+          <id>nexus</id>
+          <url>http://192.168.200.12:30881/repository/maven-public</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>true</enabled></snapshots>
+        </pluginRepository>
+      </pluginRepositories>
+    </profile>
+  </profiles>
+</settings>

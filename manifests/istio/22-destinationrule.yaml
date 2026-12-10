@@ -1,0 +1,28 @@
+# subset 定义：按 Pod 的 version 标签切两桶
+#
+# 前提：v1 的 Pod 必须带 version=v1。
+# 给 Deployment 的 template 补标签即可（selector 不可变，但 template.metadata.labels 可以加）：
+#   kubectl -n dev-app patch deploy maven-demo --type=merge \
+#     -p '{"spec":{"template":{"metadata":{"labels":{"version":"v1","canary-group":"maven-demo"}}}}}'
+# 补完会把 Pod 重建一次（约 10s），不影响 ArgoCD —— 该 Deployment 由 Helm 管理，
+# 且 ArgoCD 的 demo-dev 只声明了 Rollout + 2 个 Service。
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: maven-demo-canary
+  namespace: dev-app
+spec:
+  host: maven-demo-canary.dev-app.svc.cluster.local
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        maxConnections: 100
+      http:
+        http2MaxRequests: 1000
+  subsets:
+    - name: v1
+      labels:
+        version: v1
+    - name: v2
+      labels:
+        version: v2

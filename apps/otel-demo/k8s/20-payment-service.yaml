@@ -1,0 +1,91 @@
+---
+# 链路最下游：Python + FastAPI
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-service
+  namespace: otel-demo
+  labels:
+    app: payment-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: payment-service
+  template:
+    metadata:
+      labels:
+        app: payment-service
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        # 镜像里 adduser --system 生成的 app 用户，UID 通常落在 100 附近
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+      containers:
+        - name: payment-service
+          image: 192.168.200.12:30090/library/otel-demo-payment-service:1.0.0
+          # Harbor 在内网，拉取只要几秒；用 Always 可以杜绝
+          # 「改了代码重新推了同 tag，但 Pod 还在用旧镜像」这类最浪费时间的坑
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            # 注意这个 endpoint 要带 http:// 前缀。
+            # Python 的 OTLPSpanExporter 接受 scheme，而 Go 的 WithEndpoint 不接受
+            # —— 这是三语言混用时最容易搞错的一个细节
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-collector.monitoring.svc.cluster.local:4317"
+            - name: DEPLOYMENT_ENV
+              value: "prod"
+            - name: DECLINE_RATE
+              value: "0.10"
+            # 把 Pod 元信息作为资源属性补上。
+            # Collector 侧虽然配了 k8sattributes，但那是按 IP 反查的，
+            # 直接注入更可靠，也让 Jaeger 里能直接按 pod 名过滤
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment-service
+  namespace: otel-demo
+spec:
+  selector:
+    app: payment-service
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

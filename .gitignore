@@ -11,6 +11,10 @@
 .tmp/
 rendered/
 
+# Java / Maven 构建产物（.class、打包 jar、20MB 的 otel javaagent 都不入库）
+target/
+*.class
+
 # 证书私钥（只提交 ca.crt 供校验）
 *.key
 *.pem

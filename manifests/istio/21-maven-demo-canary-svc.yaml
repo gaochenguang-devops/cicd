@@ -1,0 +1,20 @@
+# 灰度入口 Service：同时选中 v1 与 v2，由 VirtualService 决定权重
+#
+# 为什么不复用原 Service：原 svc/maven-demo 的 selector 是 app=maven-demo，
+# 只匹配 v1；要在一个 Service 后面挂两个版本，就得有一个两版本共有的标签，
+# 所以给 v1 的 Pod template 补了 canary-group=maven-demo（只加 label，不动 selector）。
+apiVersion: v1
+kind: Service
+metadata:
+  name: maven-demo-canary
+  namespace: dev-app
+  labels:
+    app: maven-demo
+    role: canary-entry
+spec:
+  selector:
+    canary-group: maven-demo
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

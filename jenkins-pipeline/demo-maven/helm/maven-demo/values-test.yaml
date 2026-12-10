@@ -1,0 +1,5 @@
+# test 环境覆盖：命名空间 test-app，1 副本
+replicaCount: 1
+
+env:
+  DEPLOY_ENV: test

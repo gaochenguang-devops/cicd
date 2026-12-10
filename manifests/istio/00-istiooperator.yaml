@@ -1,0 +1,48 @@
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+metadata:
+  name: corp-istio
+  namespace: istio-system
+spec:
+  # 版本必须与 istioctl 二进制一致：本集群 K8s v1.32.13，只能用 1.31.x
+  # 1.32.1 的 x precheck 会直接报 IST0142（要求 K8s >= 1.33）
+  profile: default
+  meshConfig:
+    # 访问日志写 stdout，被节点上的 filelog 采进 Loki；
+    # 每行都带 outbound|port|subset|host 与 response_flags，是排路由/mTLS 的一手证据
+    accessLogFile: /dev/stdout
+    accessLogEncoding: TEXT
+    # 应用自身 /metrics 与 Envoy 指标在 15020 合并输出，注入后原有抓取不失效
+    enablePrometheusMerge: true
+    defaultConfig:
+      # 应用容器等 sidecar 就绪后再启动，避免启动瞬间出网被拦
+      holdApplicationUntilProxyStarts: true
+  components:
+    pilot:
+      k8s:
+        # 单节点 8C31.5G，控制面不做多副本；Requests 已占 CPU 66%，按最小可用给
+        replicaCount: 1
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}
+          limits: {cpu: 500m, memory: 1Gi}
+    ingressGateways:
+      - name: istio-ingressgateway
+        enabled: true
+        k8s:
+          replicaCount: 1
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+    # 不需要 egressGateway：出口统一走宿主机网关，装了反而多一跳
+  values:
+    pilot:
+      autoscaleEnabled: false
+    gateways:
+      istio-ingressgateway:
+        autoscaleEnabled: false
+    global:
+      # 比默认的 100m/128Mi 更省；单 Pod 若仍超配额，用 Pod annotation 单独压（见 20-maven-demo-v2.yaml）
+      proxy:
+        resources:
+          requests: {cpu: 50m, memory: 96Mi}
+          limits: {cpu: "1", memory: 512Mi}

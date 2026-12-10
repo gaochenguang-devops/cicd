@@ -1,0 +1,78 @@
+# ArgoCD 直接用 GitLab 仓库里的 Helm chart 部署应用。
+#
+# 和 20-applicationset.yaml 的区别：
+#   那一套管的是 cicd-demo 仓库 deploy/overlays/<env> 里的**纯 YAML 清单**（Kustomize 风格目录）；
+#   这一份管的是 demo-maven 仓库 helm/maven-demo 里的 **Helm chart**，由 ArgoCD 自己跑 helm template。
+#
+# 为什么 destination 是 maven-gitops 而不是 dev-app：
+#   1) chart 的 values.yaml 里 fullnameOverride 写死成 maven-demo，资源名固定，
+#      部署到 dev-app 会直接接管 maven-demo 现有的 Deployment/Service（它们由 Jenkins 的
+#      helm release 管理），两套 owner 会互相删对方的 Pod；
+#   2) chart 的 pod template 只有 app 一个标签，没有 version/canary-group，也没有
+#      sidecar.istio.io/proxyCPULimit —— 接管会冲掉 Istio 灰度演练的全部标签；
+#   3) dev-app 的 ResourceQuota env-quota 已经用到 limits.cpu 3900m/4000m，
+#      再加一个 Pod（哪怕不含 sidecar）也放不下。
+#   想真正接管 dev-app，先看《ArgoCD Helm部署》文档的"接管现有应用"一节，那是另一条路径。
+#
+# 为什么 project 用 default：
+#   plat-dev / plat-test / plat-staging / plat-prod 四个 AppProject 的 sourceRepos 都只允许
+#   cicd-demo.git，指向 demo-maven.git 会被直接拒绝（"application repo ... is not permitted in project"）。
+#   default 项目的 destinations 是 * 、sourceRepos 是 *，不需要改这四套隔离规则。
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: maven-helm-dev
+  namespace: argocd
+  labels:
+    app: maven-demo
+    env: dev
+    source-type: helm
+  finalizers:
+    # 删 Application 时连带删掉它创建的资源，避免残留 Deployment 占着配额
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: http://192.168.200.12/root/demo-maven.git
+    targetRevision: main
+    # 注意是 helm/ 下的 chart 目录，不是仓库根目录 —— ArgoCD 要求 path 下直接有 Chart.yaml
+    path: helm/maven-demo
+    helm:
+      # releaseName 决定 .Release.Name，进而影响 _helpers.tpl 里的
+      # app.kubernetes.io/instance 标签和 helm.sh/chart 注解
+      releaseName: maven-demo
+      # values.yaml 是基底，values-dev.yaml 在它之上覆盖（后者只需写差异项）
+      valueFiles:
+        - values-dev.yaml
+      # 命令行级覆盖，优先级高于 valueFiles。
+      # 为什么不直接改 values-dev.yaml：那个文件 dev-app 的 Jenkins 部署也在用，
+      # 改了会影响另一条链路；版本号这种"每次构建都变"的东西也不适合写进 Git。
+      parameters:
+        - name: image.tag
+          value: 1.0.66-1125220f4d83
+        # chart 默认 managedBy: jenkins，这里改成 argocd，
+        # 让 `kubectl get deploy -l managed-by=argocd` 能一眼分出是谁部署的
+        - name: managedBy
+          value: argocd
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: maven-gitops
+  syncPolicy:
+    automated:
+      # prune: Git 里删掉的资源，集群里也跟着删
+      prune: true
+      # selfHeal: 有人手动改集群（scale、改镜像、删 Service），自动拉回 Git 状态
+      selfHeal: true
+    syncOptions:
+      # 命名空间不存在时自建（chart 不产出 Namespace 对象）
+      - CreateNamespace=true
+      # 只 apply 有差异的资源，减少对无关资源的干扰
+      - ApplyOutOfSyncOnly=true
+      - PrunePropagationPolicy=foreground
+    retry:
+      # chart 渲染成功但 Pod 起不来时，不要疯狂重试
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

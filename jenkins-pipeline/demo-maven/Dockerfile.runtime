@@ -1,0 +1,29 @@
+# maven-demo 运行时镜像（流水线专用）
+#
+# 和仓库根目录的 Dockerfile 的区别：
+#   Dockerfile         —— 从源码构建，COPY target/maven-demo.jar，适合本地 docker build
+#   Dockerfile.runtime —— 从制品构建，COPY app.jar（流水线从 Artifactory 下载后放在构建上下文里）
+#
+# 流水线走的是这一份：镜像内容只由「Artifactory 里那个 jar」决定，
+# 与源码工作区是否干净、是否重新 clone 都无关，可以随时用历史制品重建。
+#
+# 构建上下文（stage ⑥ 准备的 runtime/ 目录）：
+#   runtime/Dockerfile   ← 本文件
+#   runtime/app.jar      ← fetchArtifact 从 Artifactory 下载并校验过 sha256 的 jar
+FROM 192.168.200.12:30090/library/eclipse-temurin:21-jre-alpine-patched
+
+ARG APP_VERSION=dev
+LABEL org.opencontainers.image.title="maven-demo" \
+      org.opencontainers.image.version="${APP_VERSION}" \
+      org.opencontainers.image.source="http://192.168.200.12/root/demo-maven"
+
+ENV APP_VERSION=${APP_VERSION} \
+    JAVA_OPTS="-Xms128m -Xmx512m"
+
+RUN addgroup -S app && adduser -S -G app app
+WORKDIR /app
+COPY --chown=app:app app.jar /app/app.jar
+USER app
+
+EXPOSE 8080
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

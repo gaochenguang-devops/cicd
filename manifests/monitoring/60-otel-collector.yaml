@@ -1,0 +1,328 @@
+# OpenTelemetry Collector：统一采集层（DaemonSet，每节点一个）
+#
+# 为什么用 DaemonSet 而不是 Deployment：
+#   hostmetrics（节点指标）和 filelog（节点上的容器日志）都是"本节点数据"，必须每节点跑一份。
+#   单集群目前只有 1 个节点，但它天然支持扩容，不需要改配置。
+#
+# 数据流：
+#   hostmetrics ──┐
+#   kubeletstats ─┼─► prometheus exporter :8889 ──► Prometheus（pull，job=otel-collector）
+#   otlp(应用)  ──┘
+#   filelog ──► k8sattributes ──► loki exporter ──► Loki:3100 ──► Grafana
+#
+# 刻意不用 prometheus remote_write：那需要给 Prometheus 加 --web.enable-remote-write-receiver 并重启。
+# 改成"Collector 暴露 /metrics，Prometheus 主动抓"，零重启、出问题只影响一个新 job。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-collector
+  namespace: monitoring
+  labels: {app: otel-collector}
+---
+# 只读权限：读 pod/ns/replicaset 用于给日志打标签；读 nodes/stats 用于 kubeletstats 抓容器指标
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: otel-collector
+  labels: {app: otel-collector}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "nodes/stats", "nodes/metrics", "nodes/proxy"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "namespaces", "endpoints"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets", "deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: otel-collector
+  labels: {app: otel-collector}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: otel-collector
+subjects:
+  - kind: ServiceAccount
+    name: otel-collector
+    namespace: monitoring
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-config
+  namespace: monitoring
+  labels: {app: otel-collector}
+data:
+  config.yaml: |
+    receivers:
+      # ── 应用侧接入口：应用只要按 OTLP 发到 otel-collector.monitoring:4317 即可 ──
+      # 现在没有应用接入，但先把口子留好，接入时不用改 DaemonSet
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+
+      # ── 节点指标：读宿主 /proc /sys（/hostfs 挂的是宿主机根）──
+      hostmetrics:
+        root_path: /hostfs
+        collection_interval: 30s
+        scrapers:
+          cpu:
+          disk:
+          load:
+          memory:
+          network:
+            # match_type 必填（0.160 起不填直接报 unrecognized match_type）
+            exclude:
+              match_type: regexp
+              interfaces:
+                - ^lo$
+                - ^docker.*
+                - ^cni.*
+                - ^veth.*
+                - ^cali.*
+                - ^tunl0$
+                - ^flannel.*
+          paging:
+          processes:
+          filesystem:
+            # 排除容器层和临时挂载，否则一条挂载点会变成十几条无用序列
+            exclude_mount_points:
+              match_type: regexp
+              mount_points:
+                - /var/lib/docker/.*
+                - /var/lib/containerd/.*
+                - /run/containerd/.*
+                - /var/lib/kubelet/pods/.*
+                - /var/lib/kubelet/plugins/.*
+                - /var/lib/kubelet/plugins_registry/.*
+                - /run/netns/.*
+                - /snap/.*
+
+      # ── 容器/Pod 指标：走 kubelet 的 10250，用 SA token 认证 ──
+      # 用 127.0.0.1 而不是节点 IP：实测从 Pod 网络访问 <nodeIP>:10250 会在 TLS 握手阶段被拒
+      # （TCP 可达，但 kubelet 直接 reset，Go 侧报 EOF、busybox 报 alert 47）。
+      # 配合下面 DaemonSet 的 hostNetwork，127.0.0.1 就是宿主机回环，握手正常。
+      kubeletstats:
+        collection_interval: 30s
+        auth_type: serviceAccount
+        endpoint: "https://127.0.0.1:10250"
+        insecure_skip_verify: true
+        metric_groups: [node, pod, container, volume]
+
+      # ── 容器日志：CRI 格式，container operator 会从路径解析出 ns/pod/container ──
+      filelog:
+        include:
+          - /var/log/pods/*/*/*.log
+        exclude:
+          # 不采自己，否则日志自激
+          - /var/log/pods/monitoring_otel-collector-*/*/*.log
+        start_at: end
+        include_file_path: true
+        include_file_name: false
+        operators:
+          - id: container-parser
+            type: container
+
+    processors:
+      memory_limiter:
+        check_interval: 5s
+        limit_mib: 400
+        spike_limit_mib: 100
+
+      # 补齐节点身份与集群名：容器 hostname 是 pod 名，拿不到宿主机名
+      resource/add_node:
+        attributes:
+          - key: host.name
+            value: ${env:K8S_NODE_NAME}
+            action: upsert
+          - key: k8s.node.name
+            value: ${env:K8S_NODE_NAME}
+            action: upsert
+          - key: cluster
+            value: corp-single-node
+            action: upsert
+
+      # 给日志补充 deployment 等元数据，便于在 Grafana 里按服务筛选
+      k8sattributes:
+        auth_type: serviceAccount
+        extract:
+          metadata:
+            - k8s.namespace.name
+            - k8s.pod.name
+            - k8s.pod.uid
+            - k8s.container.name
+            - k8s.node.name
+            - k8s.deployment.name
+        pod_association:
+          - sources:
+              - from: resource_attribute
+                name: k8s.pod.uid
+          - sources:
+              - from: resource_attribute
+                name: k8s.pod.ip
+          - sources:
+              - from: resource_attribute
+                name: k8s.pod.name
+              - from: resource_attribute
+                name: k8s.namespace.name
+
+      batch:
+        timeout: 10s
+        send_batch_size: 1000
+        send_batch_max_size: 2000
+
+    exporters:
+      # 暴露成 /metrics 给 Prometheus 抓。resource_to_telemetry_conversion 必须有，
+      # 否则 pod/namespace 等维度会丢，所有序列挤成一条
+      prometheus:
+        endpoint: 0.0.0.0:8889
+        resource_to_telemetry_conversion:
+          enabled: true
+        send_timestamps: true
+        metric_expiration: 5m
+
+      # 日志出口：走 OTLP 推给 Loki 的 /otlp 端点。
+      # 注意：原生的 loki exporter 在 0.160 已被官方移除（换成 OTLP 接入），不要再写 loki:。
+      # label 由 Loki 侧 limits_config.otlp_config 决定，Collector 这边不控制。
+      otlphttp/loki:
+        endpoint: http://loki.monitoring.svc.cluster.local:3100/otlp
+        compression: gzip
+        timeout: 10s
+        retry_on_failure:
+          enabled: true
+          initial_interval: 5s
+          max_interval: 30s
+
+    service:
+      telemetry:
+        logs:
+          level: info
+          encoding: json
+        # 不配置 metrics：0.123 之后 service.telemetry.metrics.level 已移除，
+        # 自监控指标默认走 :8888，不影响业务抓取口 :8889
+      pipelines:
+        metrics:
+          receivers: [hostmetrics, kubeletstats, otlp]
+          processors: [memory_limiter, resource/add_node, k8sattributes, batch]
+          exporters: [prometheus]
+        logs:
+          receivers: [filelog, otlp]
+          processors: [memory_limiter, k8sattributes, batch]
+          exporters: [otlphttp/loki]
+        # traces 暂不建管道：当前没有应用埋点，也没有 Tempo/Jaeger 后端。
+        # 接入时新增：
+        #   receivers: [otlp] → processors: [memory_limiter, k8sattributes, batch] → exporters: [otlp/tempo]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-collector
+  namespace: monitoring
+  labels: {app: otel-collector}
+spec:
+  selector:
+    matchLabels: {app: otel-collector}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels: {app: otel-collector}
+      annotations:
+        # 改 ConfigMap 后需要 rollout restart 才会生效（配置是启动时读的）
+        config-note: "改 otel-collector-config 后执行 kubectl -n monitoring rollout restart ds/otel-collector"
+    spec:
+      serviceAccountName: otel-collector
+      # 与宿主机共享网络：kubeletstats 走 127.0.0.1:10250（见上方注释），
+      # 同时 hostmetrics 读到的网络接口也就是真实的物理网卡。
+      # 代价：4317/4318/8888/8889 会绑在节点 192.168.200.12 上（内网可见）。
+      hostNetwork: true
+      # hostNetwork 下必须显式声明，否则 DNS 走宿主 resolv.conf，解析不了集群内 Service
+      dnsPolicy: ClusterFirstWithHostNet
+      # 读宿主机 /proc 和 /var/log/pods 需要 root
+      securityContext:
+        runAsUser: 0
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: otel-collector
+          image: docker.io/otel/opentelemetry-collector-contrib:0.160.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config=/etc/otel/config.yaml
+          env:
+            - name: K8S_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - {name: otlp-grpc, containerPort: 4317, protocol: TCP}
+            - {name: otlp-http, containerPort: 4318, protocol: TCP}
+            - {name: metrics, containerPort: 8889, protocol: TCP}
+          readinessProbe:
+            httpGet: {path: /metrics, port: 8889}
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: {path: /metrics, port: 8889}
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/otel, readOnly: true}
+            # hostmetrics 的 root_path，挂宿主机根
+            - {name: hostfs, mountPath: /hostfs, readOnly: true}
+            # 容器日志本体
+            - {name: varlogpods, mountPath: /var/log/pods, readOnly: true}
+            # /var/log/pods/*/*/*.log 是指向这里的符号链接，不挂就是断链，filelog 什么都读不到
+            - {name: varlibkubeletpods, mountPath: /var/lib/kubelet/pods, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: otel-collector-config
+            items:
+              - key: config.yaml
+                path: config.yaml
+        - name: hostfs
+          hostPath: {path: /, type: Directory}
+        - name: varlogpods
+          hostPath: {path: /var/log/pods, type: Directory}
+        - name: varlibkubeletpods
+          hostPath: {path: /var/lib/kubelet/pods, type: Directory}
+---
+# 应用接入用：OTLP 端点 otel-collector.monitoring.svc.cluster.local:4317 / :4318
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  namespace: monitoring
+  labels: {app: otel-collector}
+spec:
+  selector: {app: otel-collector}
+  ports:
+    - {name: otlp-grpc, port: 4317, targetPort: 4317}
+    - {name: otlp-http, port: 4318, targetPort: 4318}
+    - {name: metrics, port: 8889, targetPort: 8889}
+---
+# headless：Prometheus 用 dns_sd 拿全部 pod IP，多节点时不会只抓到其中一个
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector-headless
+  namespace: monitoring
+  labels: {app: otel-collector}
+spec:
+  clusterIP: None
+  selector: {app: otel-collector}
+  ports:
+    - {name: metrics, port: 8889, targetPort: 8889}

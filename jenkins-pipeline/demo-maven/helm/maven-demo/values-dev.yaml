@@ -1,0 +1,7 @@
+# dev 环境覆盖：命名空间 dev-app，1 副本
+#
+# 用法：helm upgrade --install maven-demo ./helm/maven-demo -n dev-app -f values-dev.yaml
+replicaCount: 1
+
+env:
+  DEPLOY_ENV: dev

@@ -1,0 +1,73 @@
+---
+# Redis 在这个 demo 里扮演两个角色：
+#   1. order-service 的订单存储（替代 MySQL，省一个重型 Pod）
+#   2. 幂等键存储
+# 它在 trace 里的价值：让 Java 服务的 span 下面多出一层真实的 DB 类调用
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: otel-demo
+  labels:
+    app: redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+        - name: redis
+          image: docker.io/redis:7-alpine
+          imagePullPolicy: IfNotPresent
+          # 关掉 RDB/AOF 持久化：这个 demo 的数据不需要跨重启存活，
+          # 关掉能省掉 fork 带来的 CPU 抖动（压测时 fork 会污染耗时数据）
+          command:
+            - redis-server
+            - --maxmemory
+            - "96mb"
+            - --maxmemory-policy
+            - allkeys-lru
+            - --save
+            - ""
+            - --appendonly
+            - "no"
+          ports:
+            - name: redis
+              containerPort: 6379
+          resources:
+            # 这是全链路里最省的一个组件，但也必须写 requests，
+            # 否则节点上 CPU 已经 92% 的情况下会被判为 BestEffort 优先级最低
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 10
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: otel-demo
+spec:
+  selector:
+    app: redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379
