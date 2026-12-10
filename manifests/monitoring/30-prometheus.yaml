@@ -267,6 +267,9 @@ spec:
             - --storage.tsdb.min-block-duration=2h
             - --storage.tsdb.max-block-duration=2h
             - --web.enable-lifecycle
+            # Tempo 的 metrics_generator 把 span 算出的指标推到这里（/api/v1/write）
+            # 不开这个开关，Tempo 那边会一直 remote write failed 404，拓扑图上一条线都没有
+            - --web.enable-remote-write-receiver
             - --web.external-url=https://prometheus.corp.local
             - --web.route-prefix=/
           ports:

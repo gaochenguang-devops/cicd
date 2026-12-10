@@ -343,9 +343,14 @@ metadata:
 spec:
   selector: {app: otel-collector}
   ports:
-    - {name: otlp-grpc, port: 4317, targetPort: 4317}
-    - {name: otlp-http, port: 4318, targetPort: 4318}
-    - {name: metrics, port: 8889, targetPort: 8889}
+    # appProtocol 是给 Istio 看的，不是给 K8s 看的：
+    # 端口名 otlp-grpc 不以 grpc 开头，Istio 不会自动识别成 HTTP/2，
+    # 生成的 cluster 会按 HTTP/1.1 处理，导致 Envoy 自己的 OTel tracer
+    # 用 gRPC 上报时被 reset（protocol_error），sidecar span 全部丢失。
+    # 加上 appProtocol: grpc 后 cluster 变成 explicitHttpConfig.http2ProtocolOptions，上报即恢复。
+    - {name: otlp-grpc, port: 4317, targetPort: 4317, appProtocol: grpc}
+    - {name: otlp-http, port: 4318, targetPort: 4318, appProtocol: http}
+    - {name: metrics, port: 8889, targetPort: 8889, appProtocol: http}
 ---
 # headless：Prometheus 用 dns_sd 拿全部 pod IP，多节点时不会只抓到其中一个
 apiVersion: v1

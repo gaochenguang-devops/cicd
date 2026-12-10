@@ -1,0 +1,18 @@
+# 网格级链路采样策略：没有 selector 且位于 root namespace（istio-system），
+# 表示对整个网格生效——所有注入 sidecar 的工作负载都按 100% 采样、用 otel-tracing 上报。
+#
+# 注意两点：
+# 1. 只写 Telemetry 不够，MeshConfig 里必须有 enableTracing: true（见 00-istiooperator.yaml），
+#    否则 sidecar 仍不生成 span。
+# 2. provider 的名字必须和 MeshConfig.extensionProviders[].name 完全一致（这里都是 otel-tracing）。
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: mesh-default
+  namespace: istio-system
+spec:
+  tracing:
+    - providers:
+        - name: otel-tracing
+      # 100% 采样：练习环境不丢样本，方便在 Grafana/Jaeger 里随手点开一条就能看到 sidecar span
+      randomSamplingPercentage: 100.0

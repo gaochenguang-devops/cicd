@@ -14,6 +14,19 @@ spec:
     accessLogEncoding: TEXT
     # 应用自身 /metrics 与 Envoy 指标在 15020 合并输出，注入后原有抓取不失效
     enablePrometheusMerge: true
+    # ★ 必须显式打开：Istio 1.22 之后这个开关默认 false，
+    #   不写它的话即使 Telemetry 里采样率配了 100%，sidecar 也不会生成 span，
+    #   表现为「Pod 已经 2/2、HCM 里也有 tracing 配置，但 Jaeger/Tempo 里一条 sidecar span 都没有」
+    enableTracing: true
+    # 把 collector 注册成一个具名 tracing provider，供 Telemetry 资源按名字引用
+    extensionProviders:
+      - name: otel-tracing
+        opentelemetry:
+          service: otel-collector.monitoring.svc.cluster.local
+          port: 4317
+          # 允许从 OTEL_RESOURCE_ATTRIBUTES 补充资源属性；不配也能跑
+          resource_detectors:
+            environment: {}
     defaultConfig:
       # 应用容器等 sidecar 就绪后再启动，避免启动瞬间出网被拦
       holdApplicationUntilProxyStarts: true
