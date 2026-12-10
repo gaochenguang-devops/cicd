@@ -6,27 +6,31 @@
 _archive\scripts-full-backup-20261126.zip     # 480 个文件的完整快照（含已精简掉的 345 个）
 ```
 
-现有 17 个目录、220 个脚本（+ 本索引）：
+现有 21 个目录、237 个脚本（+ 本索引）：
 
 | 目录 | 组件 | 文件数 | 内容 |
 |---|---|---|---|
 | `tools\` | 工具 / 入口 | 3 | `ssh_exec.py` 远程执行器、`bootstrap.sh` / `bootstrap.ps1` 一键分步重跑 |
 | `k8s\` | Kubernetes 节点 | 11 | 系统准备、kubeadm、CNI、重启验收、metrics-server 四连修 |
-| `argocd\` | ArgoCD | 15 | 安装、接 GitLab、webhook、中文层、SSO 终态核查、切 deploy 分支、Dex 桥接 |
+| `argocd\` | ArgoCD | 18 | 安装、接 GitLab、webhook、中文层、SSO 终态核查、切 deploy 分支、Dex 桥接、用 demo-maven 的 Helm chart 部署、版本升级、ApplicationSet 管理 |
+| `rancher\` | Rancher | 2 | `250` 安装（check/deps/install/verify/uninstall，NodePort 模式 + 前置版本矩阵校验）、`251` Dashboard 本地化与汉化（check/localize/i18n/verify/rollback，自动解析 webpack 155 个分包） |
 | `gitlab\` | GitLab CE | 10 | 安装、初始化、演示仓库、OIDC 切换与验证、端到端登录 |
 | `harbor\` | Harbor | 9 | Helm 安装、Redis/PVC、权限修复、冒烟、OIDC 切换与验证 |
 | `runner\` | GitLab Runner | 11 | 注册、拉源码、推 CI、触发与等待、部署、镜像拉取修复、自检 |
 | `pipeline\` | CI/CD 链路回归 | 23 | 公共断言库、TC 分组用例、一键回归、现场复位、日常体检、webhook/清单维护 |
 | `app\` | 业务应用 | 4 | webapp 三层源码、推送、部署、验收 |
 | `ldap\` | LDAP 统一账号 | 14 | 建号/建组/建 OU、组同步实现、部署与模板、回归与对账 |
-| `jenkins\` | Jenkins | 50 | 镜像、部署、授权矩阵、OIDC 切换、JCasC reload、登录验证；`350~391` 为 Pipeline + 共享库落地（Maven 装 PVC、Harbor robot、建库建 Job、六轮构建排障、凭据迁 Secret、端到端验证） |
+| `jenkins\` | Jenkins | 55 | 镜像、部署、授权矩阵、OIDC 切换、JCasC reload、登录验证；`350~391` 为 Pipeline + 共享库落地（Maven 装 PVC、Harbor robot、建库建 Job、六轮构建排障、凭据迁 Secret、端到端验证）；`393~398` 为 Helm 部署改造（RBAC 补 secrets、存量资源 adopt、agent 镜像塞 helm、切镜像并清复用 pod、触发构建、部署验证） |
 | `keycloak\` | Keycloak | 10 | 部署、realm、client 批量创建、parentId 修复、组映射、Dex client、硬化 |
 | `sonar-jfrog\` | Sonar + Artifactory | 23 | 镜像转存、部署、OIDC、质量门、CI 推送、端到端验收、全量盘点 |
 | `verify\` | 对接验证 | 6 | 三服务登录对比、Dex 端到端、groups、RBAC 终验、配置导出、client 清单 |
 | `probe\` | 探针 | 1 | `probe.sh` 通用环境探测（只留这一个） |
-| `gateway\` | 统一入口（MetalLB + nginx 网关） | 23 | `400~404` 集群/镜像/SVC 盘点、`410~413` MetalLB 安装与 IP 池 + LB 探针、`420` 内部 CA 与证书、`421` 网关部署、`422/423` 路由回归与诊断、`424~427` fd 限制 / ldapadmin 502 / 直连宿主修法、`428` 全域名复测、`429~433` 网关重启溯源、resolver 方案试探、ClusterIP 切换与 IP 漂移检查、`verify\960` 整体验收 |
-| `monitoring\` | 可观测 | 11 | `500~503` 抓取目标与镜像源探测（含 ksm 镜像可用源结论）、`510` 镜像转存、`520` 部署、`521~523` 验证（目标/规则/控制台/桥接）、`524/525` TSDB 锁修复与告警链路自测 |
+| `gateway\` | 统一入口（MetalLB + nginx 网关） | 23 | `400~404` 集群/镜像/SVC 盘点、`410~413` MetalLB 安装与 IP 池 + LB 探针、`420` 内部 CA 与证书、`421` 网关部署、`422/423` 路由回归与诊断、`424~427` fd 限制 / ldapadmin 502 / 直连宿主修法、`428` 全域名复测、`429~433` 网关重启溯源、resolver 方案试探、ClusterIP 切换与 IP 漂移检查、`verify\960` 整体验收；`544` 插 rancher.corp.local（HTTPS 后端 + SNI）、`545` 网关重建 + Rancher server-url/ui-dashboard-index 切域名（apply/verify/rollback）、`632` 插 jaeger.corp.local（HTTP 后端，`proxy_read_timeout 120s`；自检 Pod 必须挂齐 conf/tls/auth 三卷） |
+| `monitoring\` | 可观测 | 60 | `500~503` 抓取目标与镜像源探测（含 ksm 镜像可用源结论）、`510` 镜像转存、`520` 部署、`521~525` 验证（目标/规则/控制台/桥接）与 TSDB 锁修复；`530~544` Grafana（镜像转存、看板拉取、CM 修复、数据源接线、凭据核对）；`600~619` 告警（规则同步、钉钉加签、链路自测、静默清理）；**`620~622` OTel + Loki（部署 / 全量验收 / 改配置重载）、`623` 看板无数据六层排查**；`700~706` 文档事实校验与 Thanos 收尾 |
 | `ci\` | CI 收敛与凭据 | 2 | `600` GitLab 变量 vs K8s Secret vs Jenkins 凭据审计、`601` 给 Job 打「独立任务」标注 + 凭据清单核对 |
+| `istio\` | 服务网格 | 6 | `800` 装 Istio（含版本门禁 precheck、降级覆盖）、`801` 开注入并验证（删 Pod 重建、证书、xDS、访问日志）、`802` 下发 STRICT 并做三方对照、`803` 灰度全家桶（up / weight / fault abort·delay / retry / down）、`804` 12 项全量验收、`805` 接 Prometheus 与 Grafana |
+| `tracing\` | 链路追踪（Jaeger v2） | 3 | `631` 装 Jaeger v2.23.0（check/install/verify 8 项/status/uninstall，含 `KEEP_DATA=0`）、`633` 域名接入 gateway（apply/verify/rollback，备份 → 幂等插入 → nginx -t 自检 → rollout restart → verify）、`634` 给现有 otel-collector 补 traces 管道（check/apply/verify/rollback，apply 内含临时 Pod `otelcol validate`，必须挂 `/hostfs`、`/var/log/pods` 与 `K8S_NODE_NAME`） |
+| `otel-demo\` | 微服务链路截图（CDP） | 2 | `shot_final.py` 生成搜索列表/正常瀑布/span 详情，`shot_err.py` 生成 402 错误瀑布/错误 span 详情；前置是 headless Chrome `--remote-debugging-port=9333`，点 span 必须对 `a.span-name` 派发 `mousedown`+`mouseup`+`click`（纯 `click()` 打不开 antd 面板）。业务源码与压测在 `apps/otel-demo/` |
 
 执行方式（远端脚本经 `ssh_exec.py` 直接流式执行，无需先上传）：
 
@@ -62,7 +66,7 @@ python scripts\tools\ssh_exec.py --put "scripts\pipeline\lib-test.sh=>/root/cicd
 
 **k8s\**：`01-prepare`（swap/内核/containerd）→ `02-precheck-images` → `03-kubeadm-init` → `04-cni`（Calico）。`18-enable-and-reboot` 会重启机器，不纳入自动流程；`19-post-reboot` 重启后核对。`96/98/100` 是 metrics-server 的补丁（`--kubelet-insecure-tls`、ClusterRole、端口参数），`97/99` 是配套日志与二次诊断。
 
-**argocd\**：`05` 安装（`server.insecure=true`）、`12` 接 GitLab 建 Application、`15/16` webhook 诊断与验证、`17` 收尾、`20` 端到端复测、`21/22` 中文代理层、`91/101` 健康检查、`210` SSO 终态读回、`228` 切 `deploy` 分支、`230/237/238` 是 OIDC 与 Dex 桥接的切换脚本（当前生效的是 Dex 桥接）。
+**argocd\**：`05` 安装（`server.insecure=true`）、`12` 接 GitLab 建 Application、`15/16` webhook 诊断与验证、`17` 收尾、`20` 端到端复测、`21/22` 中文代理层、`91/101` 健康检查、`210` SSO 终态读回、`228` 切 `deploy` 分支、`230/237/238` 是 OIDC 与 Dex 桥接的切换脚本（当前生效的是 Dex 桥接）、`240` 用 `demo-maven` 的 Helm chart 部署（`all` / `status` / `tag <tag>` / `down` 四个子命令，全流程幂等）、`241` 版本升级（`check` / `plan <ver>` / `apply <ver>` / `verify` / `rollback`，apply 时**自动剥离三个 ConfigMap** 防止官方 install.yaml 的空默认值覆盖 `policy.csv`，并做字节数兜底校验）、`242` ApplicationSet 管理（`list` / `show` / `children` / `impact` / `preserve` / `delete [--yes]` / `disable`，删除前强制影响预演；找子 Application 读 `ownerReferences` 而非 label，因为本环境没有那个 label）。
 
 **gitlab\**：`08/09/10/11` 装机链路；`041/042` 切 OIDC 与验证；`055/080` 端到端登录复测；`040` 改 RBAC 前备份 `gitlab.rb`；`30` 前置盘点。GitLab 已关 LDAP 直连，直连时代的 30 多个诊断脚本已归档。
 

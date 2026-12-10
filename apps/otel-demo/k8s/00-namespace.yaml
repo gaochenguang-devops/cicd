@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: otel-demo
+  labels:
+    name: otel-demo
+    tier: application
+    # 这个标签是给 Istio 预留的：以后想演示「网格内链路」时，
+    # 在这里打开注入即可，应用代码完全不用改
+    istio-injection: disabled

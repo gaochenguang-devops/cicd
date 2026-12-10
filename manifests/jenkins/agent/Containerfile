@@ -1,0 +1,32 @@
+# Jenkins agent 镜像：在原有的 jdk21 + maven + kubectl 基础上加一个 helm
+#
+# 为什么要把 helm 打进镜像，而不是挂 hostPath：
+#   hostPath 把 agent 绑死在单节点上（/usr/local/bin/helm 只在那台机器有），
+#   一旦加节点或换节点，流水线就报 helm: not found。打进镜像则跟 pod 生命周期走。
+#
+# 为什么直接用二进制而不是包管理器：
+#   官方 helm 是静态链接的 Go 二进制（ldd 无任何依赖，57 MB），
+#   目标镜像基于 Debian 13，apt 装的 helm 版本旧且要额外配源，不如直接 COPY。
+#
+# 准备构建上下文（在能上网的机器上执行一次）：
+#   curl -fsSL https://get.helm.sh/helm-v3.16.4-linux-amd64.tar.gz | tar xz
+#   cp linux-amd64/helm .
+#   # 或直接从集群宿主复制：scp root@192.168.200.12:/usr/local/bin/helm .
+#
+# 构建与推送：
+#   podman login 192.168.200.12:30090 -u <user> --password-stdin --tls-verify=false
+#   podman build -t 192.168.200.12:30090/library/jenkins-agent:jdk21-maven-kubectl-helm .
+#   podman push --tls-verify=false 192.168.200.12:30090/library/jenkins-agent:jdk21-maven-kubectl-helm
+#
+# 推送后两件事：
+#   1. 改 casc/10-core.yaml 里 jnlp 容器的 image tag 为 -helm 版
+#   2. POST /configuration-as-code/reload，然后删掉复用的空闲 agent pod
+#      （kubectl -n jenkins delete pod <maven-xxxxx>），否则下次构建还在用旧镜像
+
+FROM harbor.corp.local/library/jenkins-agent:jdk21-maven-kubectl
+
+# 静态二进制，无需装依赖；--chmod 保证可执行位
+COPY --chmod=755 helm /usr/local/bin/helm
+
+# 构建自检：镜像里能跑出版本号才算成功
+RUN helm version --short && kubectl version --client --short 2>/dev/null || kubectl version --client

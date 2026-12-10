@@ -1,0 +1,118 @@
+---
+# ============================================================================
+# Jaeger v2 的配置文件（走 OTel Collector 的 yaml 格式，不是 v1 那套命令行参数）
+#
+# 这份文件同时承担三个角色：
+#   1) Collector —— 收 OTLP，写进 Badger
+#   2) Query     —— 对外提供 16686 UI / API
+#   3) Storage   —— Badger 本地库，落在 PVC 上
+#
+# 换句话说 Jaeger v2 就是一个"预装了 jaeger_storage / jaeger_query 扩展的
+# OpenTelemetry Collector"，所以下面的每一段都是 OTel 的标准组件写法。
+# ============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jaeger-config
+  namespace: tracing
+  labels:
+    app: jaeger
+data:
+  config.yaml: |
+    # ------------------------------------------------------------------
+    # service 段：声明"启用哪些扩展、跑哪些管道"
+    # 这是整个文件的入口，OTel 只认这里登记过的东西，上面定义了不登记也不生效
+    # ------------------------------------------------------------------
+    service:
+      extensions:
+        - jaeger_storage        # 存储后端（Badger）
+        - jaeger_query          # 查询服务 + Web UI
+        - healthcheckv2         # 13133 健康检查，k8s 探针靠它
+      pipelines:
+        traces:
+          # 两个 receiver 并存：
+          #   otlp   —— 现代应用/OTel SDK/Collector 走这个（4317 gRPC / 4318 HTTP）
+          #   jaeger —— 老 SDK（jaeger-client）走这个（14250 gRPC / 14268 HTTP）
+          # 两个都留，是为了老应用不用改代码也能接入
+          receivers: [otlp, jaeger]
+          processors: [batch]
+          exporters: [jaeger_storage_exporter]
+      telemetry:
+        resource:
+          attributes:
+            - name: service.name
+              value: jaeger
+        metrics:
+          level: detailed
+          # 自监控指标，暴露在 8888/metrics，给 Prometheus 抓
+          readers:
+            - pull:
+                exporter:
+                  prometheus:
+                    host: 0.0.0.0
+                    port: 8888
+
+    # ------------------------------------------------------------------
+    # extensions 段：三个扩展的具体配置
+    # ------------------------------------------------------------------
+    extensions:
+      healthcheckv2:
+        use_v2: true
+        http:
+          endpoint: 0.0.0.0:13133
+
+      jaeger_query:
+        storage:
+          # traces 存在哪、metrics（SPM 面板）从哪读
+          traces: badger_store
+          metrics: prometheus_store
+
+      jaeger_storage:
+        backends:
+          badger_store:
+            badger:
+              # 关键：默认 ephemeral=true，会写到 /tmp/badger<随机数> 里，
+              # 容器一重启数据全丢。必须显式关掉，才会用下面的 directories。
+              ephemeral: false
+              directories:
+                keys: /badger/keys       # 索引
+                values: /badger/values   # 原始 span
+        metric_backends:
+          # 让 UI 的 "System Architecture" / span 速率图能从 Prometheus 取数
+          # 连不上只影响这些图，不影响 trace 查询本身
+          prometheus_store:
+            prometheus:
+              endpoint: http://prometheus.monitoring.svc.cluster.local:9090
+              normalize_duration: true
+
+    # ------------------------------------------------------------------
+    # receivers：数据入口
+    # ------------------------------------------------------------------
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+      jaeger:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:14250
+          thrift_http:
+            endpoint: 0.0.0.0:14268
+
+    # ------------------------------------------------------------------
+    # processors：批量化，减少写 Badger 的次数
+    # ------------------------------------------------------------------
+    processors:
+      batch:
+        timeout: 5s
+        send_batch_size: 512
+
+    # ------------------------------------------------------------------
+    # exporters：落到 Badger
+    # ------------------------------------------------------------------
+    exporters:
+      jaeger_storage_exporter:
+        trace_storage: badger_store

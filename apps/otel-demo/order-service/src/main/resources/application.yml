@@ -1,0 +1,46 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: order-service
+
+  # 统一 JSON 风格为 snake_case，与 Go 网关、Python 支付服务对齐。
+  # 不配的话默认 camelCase，跨语言联调时 orderId != order_id 会静默变成 null
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: non_null
+
+  data:
+    redis:
+      host: ${REDIS_HOST:redis}
+      port: ${REDIS_PORT:6379}
+      timeout: 2s
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 4
+          min-idle: 0
+
+  lifecycle:
+    timeout-per-shutdown-phase: 15s
+
+payment:
+  # 支付服务地址，K8s 里通过环境变量覆盖
+  url: ${PAYMENT_URL:http://payment-service:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  level:
+    root: INFO
+    com.corp.order: INFO

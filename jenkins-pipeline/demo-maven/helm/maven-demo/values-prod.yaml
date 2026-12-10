@@ -1,0 +1,7 @@
+# prod 环境覆盖：命名空间 prod-app，2 副本
+#
+# 生产部署前必须过 Jenkins 的审批节点，这里是"批准之后"的落地参数。
+replicaCount: 2
+
+env:
+  DEPLOY_ENV: prod

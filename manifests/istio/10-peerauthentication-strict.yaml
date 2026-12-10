@@ -1,0 +1,14 @@
+# 命名空间级 STRICT：dev-app 内只接受 mTLS 流量
+#
+# 生效顺序：PeerAuthentication 按 workload > namespace > mesh 逐级覆盖，
+# 这里不给 selector，等于覆盖整个 dev-app。
+# 注意：不下发任何 PeerAuthentication 时默认是 PERMISSIVE —— 明文和 mTLS 都放行，
+# 只会"能加密就加密"，不会真正拒绝明文。要让节点/其他命名空间打不进来，必须显式 STRICT。
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: dev-app
+spec:
+  mtls:
+    mode: STRICT

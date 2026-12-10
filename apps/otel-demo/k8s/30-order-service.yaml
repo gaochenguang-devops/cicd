@@ -1,0 +1,118 @@
+---
+# 链路中间层：Java + Spring Boot，靠 -javaagent 零代码埋点
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-service
+  namespace: otel-demo
+  labels:
+    app: order-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: order-service
+  template:
+    metadata:
+      labels:
+        app: order-service
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: order-service
+          image: 192.168.200.12:30090/library/otel-demo-order-service:1.0.0
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            # ---- JVM ----
+            # MaxRAMPercentage=70 让 JVM 按 limit(512Mi) 自己算堆大小（约 350Mi），
+            # 比写死 -Xmx 更适应后续调规格
+            - name: JAVA_OPTS
+              value: "-XX:MaxRAMPercentage=70 -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError"
+
+            # ---- OTel javaagent ----
+            # javaagent 的配置全靠环境变量，不需要改一行代码。
+            # 这四行是「零代码埋点」的全部成本
+            - name: OTEL_SERVICE_NAME
+              value: "order-service"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-collector.monitoring.svc.cluster.local:4317"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            - name: OTEL_TRACES_EXPORTER
+              value: "otlp"
+            # 指标和日志不走 OTLP：这套环境已经有 Prometheus 和 Loki 了，
+            # 再让 javaagent 上报一份会造成重复数据。这也是接入时的必改项，
+            # 不改的话 Collector 里会多出一堆没人看的 JVM 指标
+            - name: OTEL_METRICS_EXPORTER
+              value: "none"
+            - name: OTEL_LOGS_EXPORTER
+              value: "none"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "deployment.environment=prod,service.namespace=otel-demo,telemetry.sdk.language=java"
+            # 采样：demo 全采。生产建议 parentbased_traceidratio + 0.1
+            - name: OTEL_TRACES_SAMPLER
+              value: "parentbased_always_on"
+            # 把 logback 的 trace_id 打开（javaagent 默认已开，写出来是为了显式化）
+            - name: OTEL_INSTRUMENTATION_LOGBACK_MDC_ENABLED
+              value: "true"
+
+            # ---- 业务依赖 ----
+            - name: REDIS_HOST
+              value: "redis"
+            - name: REDIS_PORT
+              value: "6379"
+            - name: PAYMENT_URL
+              value: "http://payment-service:8080"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          resources:
+            requests:
+              cpu: 150m
+              memory: 512Mi
+            limits:
+              cpu: 800m
+              memory: 768Mi
+          # Java 冷启动要 15~25 秒，startupProbe 必须给足，
+          # 否则 liveness 会在启动完成前就把容器杀掉，形成无限重启
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            failureThreshold: 30
+            periodSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-service
+  namespace: otel-demo
+spec:
+  selector:
+    app: order-service
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

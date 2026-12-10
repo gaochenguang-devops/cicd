@@ -1,0 +1,27 @@
+# Prometheus 的 Pod 发现权限
+#
+# 本环境原来的 12 个抓取 job 全是 static_configs（服务 DNS + 固定端口），
+# 没有任何 kubernetes_sd，所以 ServiceAccount 也没有 pods 的 list/watch 权限。
+# 想按 Pod 自动发现 sidecar（15020）就必须补这一段，否则 targets 页面会直接报
+# "unable to list pods"。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus-pod-discovery
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "endpoints", "nodes"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus-pod-discovery
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: prometheus-pod-discovery
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: monitoring

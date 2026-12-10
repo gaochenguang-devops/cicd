@@ -1,0 +1,162 @@
+# Loki（单体模式）：补齐"日志"这条支柱
+#
+# 为什么自己部署单机版而不用 Grafana Loki Helm chart：
+#   本集群所有存储都是 hostPath + Retain 的手工 PV，没有 StorageClass；
+#   chart 默认要 SC + 多个微服务（distributor/ingester/querier），单节点纯属浪费。
+#   单体模式一个进程搞定，tsdb 索引 + filesystem 存储，运维成本最低。
+#
+# 数据流：otel-collector（loki exporter）→ 本服务 :3100 → Grafana 数据源查询
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: loki-data-pv
+  labels: {app: loki}
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /data/loki
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: loki-data
+  namespace: monitoring
+  labels: {app: loki}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: loki-data-pv
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-config
+  namespace: monitoring
+  labels: {app: loki}
+data:
+  loki.yaml: |
+    auth_enabled: false
+
+    server:
+      http_listen_port: 3100
+      grpc_listen_port: 9096
+      log_level: warn
+
+    common:
+      instance_addr: 127.0.0.1
+      path_prefix: /loki
+      storage:
+        filesystem:
+          chunks_directory: /loki/chunks
+          rules_directory: /loki/rules
+      replication_factor: 1
+      ring:
+        kvstore:
+          store: inmemory
+
+    schema_config:
+      configs:
+        - from: 2024-04-01
+          store: tsdb
+          object_store: filesystem
+          schema: v13
+          index:
+            prefix: index_
+            period: 24h
+
+    limits_config:
+      # 本地盘只有 23G 空闲，日志留 3 天；要看更久就改这里 + 扩 PV
+      retention_period: 72h
+      reject_old_samples: true
+      reject_old_samples_max_age: 168h
+      max_query_series: 10000
+      max_entries_limit_per_query: 5000
+      # Loki 3.x 用 structured metadata 存 trace_id 等，必须开
+      allow_structured_metadata: true
+      volume_enabled: true
+
+    compactor:
+      working_directory: /loki/compactor
+      compaction_interval: 10m
+      retention_enabled: true
+      retention_delete_delay: 2h
+      retention_delete_worker_count: 150
+      delete_request_store: filesystem
+
+    analytics:
+      reporting_enabled: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loki
+  namespace: monitoring
+  labels: {app: loki}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: loki}
+  template:
+    metadata:
+      labels: {app: loki}
+      annotations:
+        config-note: "改 loki-config 后需要 rollout restart deploy/loki（配置是启动时读的）"
+    spec:
+      # hostPath 由 root 创建，Loki 镜像默认 uid 10001 写不进去
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+      containers:
+        - name: loki
+          image: docker.io/grafana/loki:3.2.1
+          imagePullPolicy: IfNotPresent
+          args:
+            - -config.file=/etc/loki/loki.yaml
+          ports:
+            - {name: http, containerPort: 3100}
+            - {name: grpc, containerPort: 9096}
+          readinessProbe:
+            httpGet: {path: /ready, port: 3100}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /ready, port: 3100}
+            initialDelaySeconds: 45
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/loki, readOnly: true}
+            - {name: data, mountPath: /loki}
+      volumes:
+        - name: config
+          configMap:
+            name: loki-config
+            items:
+              - key: loki.yaml
+                path: loki.yaml
+        - name: data
+          persistentVolumeClaim:
+            claimName: loki-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki
+  namespace: monitoring
+  labels: {app: loki}
+spec:
+  selector: {app: loki}
+  ports:
+    - {name: http, port: 3100, targetPort: 3100}
+    - {name: grpc, port: 9096, targetPort: 9096}

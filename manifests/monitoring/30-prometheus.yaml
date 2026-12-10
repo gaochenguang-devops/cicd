@@ -28,34 +28,81 @@ data:
       - job_name: prometheus
         static_configs:
           - targets: ['localhost:9090']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
 
       - job_name: kube-state-metrics
         static_configs:
           - targets: ['kube-state-metrics.monitoring.svc.cluster.local:8080']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
 
       - job_name: node-exporter
         static_configs:
           - targets: ['node-exporter.monitoring.svc.cluster.local:9100']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
+
+      # ── OpenTelemetry Collector：hostmetrics + kubeletstats 转成 Prometheus 格式自曝 ──
+      # 走 dns_sd 而不是 static：headless Service 的 A 记录会返回每个 collector pod 的 IP，
+      # 以后多节点扩容时每个节点自动被单独抓取，不用改配置。
+      # 注意：collector 是 hostNetwork，pod IP 就是节点 IP，所以这里解析到的是 192.168.200.12。
+      - job_name: otel-collector
+        scrape_interval: 30s
+        # Collector 的指标本身已带 cluster 标签（resource_to_telemetry_conversion 转出来的），
+        # honor_labels: true 让样本标签优先，否则会被重命名成 exported_cluster，
+        # 同一条指标出现两份序列（面板出双线、stat 显示两个值）。
+        honor_labels: true
+        dns_sd_configs:
+          - names: ['otel-collector-headless.monitoring.svc.cluster.local']
+            type: A
+            port: 8889
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
 
       # ArgoCD 自带 metrics 端点（8082 controller / 8083 server / 9001 notifications）
       - job_name: argocd-metrics
         static_configs:
           - targets: ['argocd-metrics.argocd.svc.cluster.local:8082']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
       - job_name: argocd-server-metrics
         static_configs:
           - targets: ['argocd-server-metrics.argocd.svc.cluster.local:8083']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
       - job_name: argocd-notifications-metrics
         static_configs:
           - targets: ['argocd-notifications-controller-metrics.argocd.svc.cluster.local:9001']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
 
       - job_name: grafana
         static_configs:
           - targets: ['grafana.monitoring.svc.cluster.local:3000']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
 
       - job_name: keycloak
         metrics_path: /metrics
         static_configs:
           - targets: ['keycloak-metrics.keycloak.svc.cluster.local:9000']
+        metric_relabel_configs:
+          # Keycloak 的 vendor_jgroups_* 指标自带 cluster="ISPN"（Infinispan 集群名），
+          # 与运维语义上的 k8s 集群重名，抓取时被重命名为 exported_cluster，这里丢弃
+          - regex: exported_cluster
+            action: labeldrop
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
 
       # MySQL 双节点 HA：每个 Agent 的 /metrics（复制错误面、GTID 积压、切主计数）
       - job_name: mysql-ha-agent
@@ -65,6 +112,9 @@ data:
             labels: {node: 'mysql-a'}
           - targets: ['mysql-b.mysql-ha.svc.cluster.local:8080']
             labels: {node: 'mysql-b'}
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
 
       # 黑盒探测：每个对外入口一条 up 指标，覆盖所有服务的可达性
       # ── Jenkins 构建指标（prometheus 插件暴露 /prometheus，匿名可读，无需 basic_auth）──
@@ -77,6 +127,9 @@ data:
         scrape_interval: 60s
         static_configs:
           - targets: ['jenkins-metrics.jenkins.svc.cluster.local:8080']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
 
       - job_name: blackbox-http
         metrics_path: /probe
@@ -105,6 +158,8 @@ data:
             target_label: instance
           - target_label: __address__
             replacement: blackbox-exporter.monitoring.svc.cluster.local:9115
+          - target_label: cluster
+            replacement: corp-single-node
 
       # 说明（已实测，不要再试）：
       #   harbor-core /metrics -> 404（Harbor 未开 metrics，需要 harbor-exporter 或开 METRICS 端口）

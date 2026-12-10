@@ -1,23 +1,26 @@
 #!/usr/bin/env groovy
 /**
- * demo-maven 标准流水线（Jenkins 主导 CI/CD）
+ * demo-maven 标准流水线（Jenkins 主导 CI/CD，Helm 部署）
  *
- * 拉码(GitLab) → 打包(Maven) → Sonar 扫描+质量门禁 → 按 Dockerfile 构建镜像(Kaniko，无 docker daemon) →
- * 推 Harbor → 发布 Artifactory → 发布 Nexus（Maven 依赖）→【生产审批】→ 部署到所选环境(kubectl) → 冒烟
+ * 八个阶段，顺序固定：
+ *   ① 参数校验      —— 判定分支/tag 该发哪个环境，非法组合直接失败
+ *   ② 代码拉取      —— 按 ref 拉码，取 commit 生成版本号
+ *   ③ Maven 打包    —— 依赖全部走内网 Nexus（settings.xml 的 mirrorOf=*）
+ *   ④ Sonar + 门禁  —— 扫描后主动查质量门禁，ERROR 即中断
+ *   ⑤ 发布 jar      —— 推 Artifactory（伴生 sha256 + build-info）
+ *   ⑥ 构建镜像      —— 从 Artifactory 拉 jar → Kaniko 按 Dockerfile.runtime 构建 → 推 Harbor
+ *   ⑦ 生产审批      —— 仅 prod：邮件审批，4 小时未处理即失败
+ *   ⑧ Helm 部署     —— helm upgrade --install --wait --atomic，失败自动回滚
+ *
+ * 设计要点：
+ *   - 阶段 ⑥ 的输入是「Artifactory 里的 jar」，不是工作区里的 target/：镜像内容只由制品决定；
+ *   - 阶段 ⑤ 在 ⑥ 之前，所以 build-info.json 里 image 字段为空，镜像地址看构建页或 ⑥ 的日志；
+ *   - 部署用 Helm release 管理，helm history / helm rollback 直接可用，不再手工存渲染后的 yaml。
  *
  * 构建参数：
- *   ENVIRONMENT  dev / test / prod   —— 决定部署到 dev-app / test-app / prod-app
- *   DEPLOY       true / false        —— 只构建不发布时的开关（灰度、复现构建用）
- *   SKIP_SONAR   true / false        —— 紧急回滚重发老 tag 时跳过门禁，默认 false（不跳）
- *
- * 镜像 tag 不再人工输入：拉码后自动取 commit，版本号 = 1.0.<BUILD_NUMBER>-<commit前12位>，
- * 既单调递增又能直接对上 GitLab 里的提交（回滚/追溯不用问人）。
- *
- * 约束：
- *   - prod 只能从 main 部署；从分支发 prod 会直接失败，而不是"看起来成功了"；
- *   - prod 必然停在审批节点：先给 platform-admins 发审批邮件，管理员从邮件直达 Jenkins 审批页，
- *     批准才继续部署，驳回或 4 小时未处理则构建失败；
- *   - dev/test 无卡点，但同样是"打包→推镜像→部署"完整链路，不是只 build。
+ *   ENVIRONMENT  dev / test / prod
+ *   DEPLOY       true / false    —— 只构建不部署
+ *   SKIP_SONAR   true / false    —— 紧急回滚重发旧 tag 时跳过门禁
  */
 @Library('platform-lib') _
 
@@ -26,15 +29,12 @@ pipeline {
 
     options {
         buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '5'))
-        // 生产审批最长等 4 小时，整体给 8 小时；dev/test 仍会在各自阶段很快结束
         timeout(time: 8, unit: 'HOURS')
         disableConcurrentBuilds()
     }
 
-    // GitLab push 自动触发：触发器属于「任务配置」，不写进 Jenkinsfile —— 因为 secretToken 是共享密钥，
-    // 放进代码仓等于把密钥提交上去（pre-commit 的 scan.py 会直接拦）。触发器的唯一来源是
-    //   scripts/jenkins/368-create-job.sh（token 从 .env / Secret 读，落库时由 Jenkins 加密）
-    // 分支策略不在这里配置（branchFilterType=All），而是在 stage ① 按事件判定，见下方 switch。
+    // GitLab push 自动触发；触发器配置在任务里（scripts/jenkins/368-create-job.sh），不写进 Jenkinsfile
+    // 分支策略不在这里配，而是在 stage ① 按事件判定
 
     parameters {
         choice(name: 'ENVIRONMENT', choices: ['dev', 'test', 'prod'],
@@ -53,17 +53,17 @@ pipeline {
         GIT_REPO    = 'http://192.168.200.12/root/demo-maven.git'
         HARBOR_HOST = '192.168.200.12:30090'
         SONAR_HOST  = 'http://192.168.200.12:30091'
+        NEXUS_REPO  = 'http://192.168.200.12:30881/repository/maven-public'
 
-        // 生产审批收件人/发件人（邮箱不是口令，直接写在这里；换管理员改这一行）
         PROD_APPROVER_EMAILS = '1021968831@qq.com'
         SMTP_FROM            = '1021968831@qq.com'
     }
 
     stages {
+
         stage('① 参数校验') {
             steps {
                 script {
-                    // GitLab 注入的触发信息（排查触发问题只看这几行就够）
                     ['gitlabBranch','gitlabSourceBranch','gitlabActionType','gitlabTargetBranch'].each { k ->
                         if (env."${k}") { echo "[trigger] ${k}=${env."${k}"}" }
                     }
@@ -71,7 +71,6 @@ pipeline {
                     String rawRef   = (env.gitlabBranch ?: '').trim()
                     String  actType = (env.gitlabActionType ?: '').toUpperCase()
                     boolean pushEvt = (actType == 'PUSH' || actType == 'TAG_PUSH')
-                    // tag 推送：插件给的是 refs/tags/x 或裸 tag 名（v1.0.48 这类形态）
                     boolean isTag   = rawRef.startsWith('refs/tags/') ||
                                       (pushEvt && rawRef != '' && !rawRef.startsWith('refs/heads/') && rawRef ==~ /^v?\d+\.\d+.*/) ||
                                       (pushEvt && rawRef == '')
@@ -85,16 +84,14 @@ pipeline {
                     String effEnv
                     boolean effDeploy
                     if (pushEvt || rawRef) {
-                        // 分支/tag 策略：dev、test 直接发；main 与 tag 发生产但必须过邮件审批
                         switch (isTag ? 'TAG' : branch) {
-                            case 'dev':  effEnv = 'dev';  effDeploy = true; break    // dev  → dev-app，无卡点
-                            case 'test': effEnv = 'test'; effDeploy = true; break    // test → test-app，无卡点
-                            case 'main': effEnv = 'prod'; effDeploy = true; break    // main → prod-app，走 ⑦ 审批
-                            case 'TAG':  effEnv = 'prod'; effDeploy = true; break    // tag  → prod-app，走 ⑦ 审批
-                            default:     effEnv = 'dev';  effDeploy = false           // 其他分支只构建，不碰任何环境
+                            case 'dev':  effEnv = 'dev';  effDeploy = true; break
+                            case 'test': effEnv = 'test'; effDeploy = true; break
+                            case 'main': effEnv = 'prod'; effDeploy = true; break
+                            case 'TAG':  effEnv = 'prod'; effDeploy = true; break
+                            default:     effEnv = 'dev';  effDeploy = false
                         }
                     } else {
-                        // 手动/API 触发：完全按参数走
                         effEnv = params.ENVIRONMENT.trim()
                         effDeploy = params.DEPLOY
                     }
@@ -102,10 +99,16 @@ pipeline {
                     if (effEnv == 'prod' && branch != 'main' && !isTag) {
                         error("生产部署只允许 main 分支或 tag，当前=${branch}")
                     }
-                    env.APP_BRANCH    = branch
-                    env.APP_IS_TAG    = isTag ? 'true' : 'false'
-                    env.EFF_ENV       = effEnv
-                    env.EFF_DEPLOY    = effDeploy ? 'true' : 'false'
+
+                    // 分支名带 / 会污染 Artifactory 路径与镜像 tag，提前挡住
+                    if (branch.contains('/') && !isTag) {
+                        echo "[参数校验] 分支名含 '/'，制品路径会自动转成 '_'（见 publishArtifact）"
+                    }
+
+                    env.APP_BRANCH = branch
+                    env.APP_IS_TAG = isTag ? 'true' : 'false'
+                    env.EFF_ENV    = effEnv
+                    env.EFF_DEPLOY = effDeploy ? 'true' : 'false'
                     echo "触发=${actType == 'TAG_PUSH' ? 'GitLab tag push（自动）' : (pushEvt ? 'GitLab push（自动）' : '手动/API')} 分支=${branch} tag=${env.APP_IS_TAG} 环境=${effEnv} 部署=${env.EFF_DEPLOY}"
                 }
             }
@@ -114,23 +117,31 @@ pipeline {
         stage('② 代码拉取') {
             steps {
                 script {
-                    // tag 触发时要按 refs/tags/<name> 拉，否则会被当成同名远程分支
                     if (env.APP_IS_TAG == 'true') {
                         env.GIT_SHORT = gitCheckout(repo: env.GIT_REPO, ref: "refs/tags/${env.APP_BRANCH}")
                     } else {
                         env.GIT_SHORT = gitCheckout(repo: env.GIT_REPO, branch: env.APP_BRANCH)
                     }
-                    // tag 直接从 git 取，不让人填：1.0.<构建号>-<commit 前 12 位>
                     env.APP_VERSION = "1.0.${env.BUILD_NUMBER}-${env.GIT_SHORT}"
                     echo "提交 ${env.GIT_SHORT}，版本 ${env.APP_VERSION}"
                 }
             }
         }
 
-        stage('③ Maven 打包') {
+        stage('③ Maven 打包（依赖走 Nexus）') {
             steps {
                 script {
-                    env.JAR_PATH = mavenPackage(appName: env.APP_NAME, version: env.APP_VERSION)
+                    withCredentials([usernamePassword(
+                        credentialsId: 'nexus-deployer',
+                        usernameVariable: 'NEXUS_USER',
+                        passwordVariable: 'NEXUS_PASS'
+                    )]) {
+                        env.JAR_PATH = mavenPackage(
+                            appName     : env.APP_NAME,
+                            version     : env.APP_VERSION,
+                            settingsFile: 'settings.xml'
+                        )
+                    }
                 }
             }
         }
@@ -139,8 +150,6 @@ pipeline {
             when { expression { !params.SKIP_SONAR } }
             steps {
                 script {
-                    // sonarScan 内部：mvn compile + sonar:sonar，再主动查 /api/qualitygates/project_status
-                    // scanner 退出码永远是 0，真正的拦截在门禁查询那一步，ERROR 直接让构建失败
                     sonarScan(
                         appName    : env.APP_NAME,
                         version    : env.APP_VERSION,
@@ -153,55 +162,64 @@ pipeline {
             }
         }
 
-        stage('⑤ 构建并推镜像') {
+        stage('⑤ 发布 jar 到 Artifactory') {
             steps {
+                script {
+                    // 镜像在下一步才产生，这里 image 留空；build-info.json 里会记录 branch/commit/sha256
+                    env.ARTIFACT_PATH = publishArtifact(
+                        appName: env.APP_NAME,
+                        version: env.APP_VERSION,
+                        branch : env.APP_BRANCH,
+                        jar    : env.JAR_PATH
+                    )
+                    // 同一个 jar 顺带按 Maven 坐标推一份到 Nexus，别的工程可以 mvn 直接依赖；
+                    // 版本号带构建号，天然满足 maven-releases 的 ALLOW_ONCE（重发同版本会 409）
+                    env.NEXUS_COORD = publishToNexus(
+                        appName: env.APP_NAME,
+                        version: env.APP_VERSION,
+                        jar    : env.JAR_PATH
+                    )
+                }
+            }
+        }
+
+        stage('⑥ 从 Artifactory 取 jar 构建镜像') {
+            steps {
+                script {
+                    // 6.1 下载 + 校验（jnlp 容器有 curl）
+                    env.RUNTIME_JAR = fetchArtifact(
+                        appName  : env.APP_NAME,
+                        version  : env.APP_VERSION,
+                        branch   : env.APP_BRANCH,
+                        targetDir: 'runtime'
+                    )
+                    // 6.2 把 runtime Dockerfile 放进构建上下文
+                    sh """
+                        set -e
+                        cp Dockerfile.runtime runtime/Dockerfile
+                        ls -l runtime/
+                    """
+                }
+                // 6.3 在 kaniko 容器里构建并推 Harbor
                 container('kaniko') {
                     script {
                         env.IMAGE_REF = buildAndPushImage(
                             appName      : env.APP_NAME,
                             version      : env.APP_VERSION,
                             harborHost   : env.HARBOR_HOST,
-                            harborProject: 'apps'
+                            harborProject: 'apps',
+                            context      : "${env.WORKSPACE}/runtime",
+                            dockerfile   : "${env.WORKSPACE}/runtime/Dockerfile"
                         )
                     }
                 }
             }
         }
 
-        stage('⑥ 发布制品') {
-            steps {
-                script {
-                    env.ARTIFACT_PATH = publishArtifact(
-                        appName : env.APP_NAME,
-                        version : env.APP_VERSION,
-                        branch  : env.APP_BRANCH,
-                        jar     : env.JAR_PATH,
-                        image   : env.IMAGE_REF
-                    )
-                }
-            }
-        }
-
-        stage('⑦ 发布到 Nexus（Maven 依赖源）') {
-            steps {
-                script {
-                    // Artifactory 记「这次交付了什么」，Nexus 记「依赖怎么被消费」：
-                    // 同一个 jar 按 Maven 坐标推一份到 maven-releases，能被 mvn/gradle 直接依赖。
-                    // 版本号带构建号，天然满足 maven-releases 的 ALLOW_ONCE 策略（同版本重发会 409）。
-                    env.NEXUS_COORD = publishToNexus(
-                        appName : env.APP_NAME,
-                        version : env.APP_VERSION,
-                        jar     : env.JAR_PATH
-                    )
-                }
-            }
-        }
-
-        stage('⑧ 生产审批') {
+        stage('⑦ 生产审批') {
             when { expression { env.EFF_DEPLOY == 'true' && env.EFF_ENV == 'prod' } }
             steps {
                 script {
-                    // 收件人/发件人由 environment 常量提供；邮箱不是密钥，不需要 withCredentials
                     env.PROD_APPROVER = productionApproval(
                         appName       : env.APP_NAME,
                         version       : env.APP_VERSION,
@@ -218,25 +236,21 @@ pipeline {
             }
         }
 
-        stage('⑨ 部署') {
+        stage('⑧ Helm 部署到 K8s') {
             when { expression { env.EFF_DEPLOY == 'true' } }
             steps {
                 script {
-                    env.DEPLOY_RESULT = deployService(
+                    env.DEPLOY_RESULT = helmDeploy(
                         environment: env.EFF_ENV,
-                        image      : env.IMAGE_REF,
                         appName    : env.APP_NAME,
-                        manifestDir: 'deploy'
+                        version    : env.APP_VERSION,
+                        image      : env.IMAGE_REF,
+                        chartPath  : "${env.WORKSPACE}/helm/${env.APP_NAME}"
                     )
                 }
             }
         }
-        stage('⑩ 工单回写') {
-            when { expression { env.OPENPROJECT_ENABLED != 'false' } }
-            steps {
-                notifyOpenProject(status: currentBuild.currentResult)
-            }
-        }    }
+        }
 
     post {
         success {
@@ -248,6 +262,7 @@ pipeline {
             制品     : ${env.ARTIFACT_PATH}
             Nexus    : ${env.NEXUS_COORD}
             环境     : ${env.EFF_ENV}${env.EFF_DEPLOY == 'true' ? '' : '（仅构建，未部署）'}
+            部署     : ${env.DEPLOY_RESULT}
             =========================================
             """
         }
@@ -255,10 +270,11 @@ pipeline {
             echo "失败：${currentBuild.fullDisplayName}，先看日志里第一个 ERROR 段。"
         }
         always {
-            deleteDir()
+            script {
+                if (env.OPENPROJECT_ENABLED != 'false') {
+                    notifyOpenProject(status: currentBuild.currentResult)
+                }
+            }
         }
     }
 }
-
-
-

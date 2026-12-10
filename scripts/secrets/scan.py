@@ -61,6 +61,32 @@ WEAK = re.compile(
 BENIGN_WORDS = {"password", "passwd", "secret", "token", "changeme", "admin", "root",
                 "redacted", "masked", "hidden", "密码", "口令", "verification", "failed", "error", "required"}
 
+# 纯 shell 变量引用充当口令：$PW / ${PW} / $(kubectl ... | base64 -d)
+# 这类值在运行时才展开，仓库里没有明文，不能算泄露
+SHELL_VAR = re.compile(
+    r"^\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)$"
+)
+
+
+def cred_is_var(hit):
+    """URL 内嵌口令、或 -u 'user:pass' 里的口令段若只是 shell 变量引用，就不是明文。"""
+    m = re.match(r"^(?:[a-z]+://)?[^\s:/@\"']+:([^\s:/@\"']+)@", hit, re.I)
+    if not m:
+        m = re.match(r"^-u\s+\"?[A-Za-z0-9._-]+:([^\s\"']+)\"?$", hit)
+    return bool(m and SHELL_VAR.match(m.group(1)))
+
+
+# 文档/手册里通用的演示账号（curl 官方示例就是 -u user:pass）
+DEMO_USERS = {"user", "username", "user1", "admin", "demo", "u", "your-user", "youruser"}
+DEMO_PASSES = {"pass", "password", "passwd", "pwd", "secret", "xxx", "xxx123", "***", "admin"}
+
+
+def basic_auth_is_demo(hit):
+    """-u user:pass 这类通用占位示例，不是某个环境的真凭据。
+    命中串可能带 markdown 反引号或全角括号，先剥掉包裹再判断。"""
+    m = re.match(r"^-u\s+[\"`]?([A-Za-z0-9._-]+):([^\s\"'`:）)】]+)", hit)
+    return bool(m and m.group(1).lower() in DEMO_USERS and m.group(2).lower() in DEMO_PASSES)
+
 # 名字里带吃口令样关键字、但语义上不是凭据的取值：集群令牌名、URL 模板、中文说明……
 BENIGN_HIT_WORDS = ("initial-cluster-token", "cluster-token", "csrf-token", "token_type",
                     "tokenize", "tokenizer", "tokens_limit")
@@ -320,6 +346,12 @@ def anonymize(args):
 
 def is_weak(hit, label, ctx=""):
     if "<" in hit or "{" in hit or "%23" in hit:
+        return True
+    # URL / 基本认证里的口令段是 $PW、${PW}、$(...) 这类变量 → 运行时展开，不是明文
+    if label in ("URL 带口令", "Basic Auth 明文") and cred_is_var(hit):
+        return True
+    # -u user:pass 这类手册通用示例
+    if label == "Basic Auth 明文" and basic_auth_is_demo(hit):
         return True
     if any(h in hit for h in MASK_HINTS):
         return True

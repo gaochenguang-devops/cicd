@@ -9,6 +9,12 @@
 #   kubectl 会自动读 /var/run/secrets/kubernetes.io/serviceaccount/{token,ca.crt}。
 #
 # 生效：kubectl apply -f 本文件 → 再 rollout restart deploy/jenkins（换 SA 必须重建 Pod）
+#
+# 为什么给 secrets 和 delete（改 Helm 部署后新增）：
+#   Helm 3 不把 release 状态放在 CRD 或 ConfigMap，而是放在同命名空间的 Secret 里
+#   （sh.helm.release.v1.<release>.v<rev>），所以 flux 的读写都要求 secrets 权限；
+#   --atomic 回滚时 Helm 会 delete 掉这次升级新建的资源，所以 deployments/services
+#   的 verbs 里必须有 delete。这两项缺一个，helm upgrade 都会半途报 forbidden。
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -25,10 +31,10 @@ metadata:
 rules:
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets"]
-    verbs: ["get", "list", "watch", "create", "update", "patch"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
-    resources: ["services", "configmaps"]
-    verbs: ["get", "list", "watch", "create", "update", "patch"]
+    resources: ["services", "configmaps", "secrets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
     resources: ["pods", "pods/log", "events"]
     verbs: ["get", "list", "watch"]
@@ -56,10 +62,10 @@ metadata:
 rules:
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets"]
-    verbs: ["get", "list", "watch", "create", "update", "patch"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
-    resources: ["services", "configmaps"]
-    verbs: ["get", "list", "watch", "create", "update", "patch"]
+    resources: ["services", "configmaps", "secrets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
     resources: ["pods", "pods/log", "events"]
     verbs: ["get", "list", "watch"]
@@ -88,10 +94,10 @@ metadata:
 rules:
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets"]
-    verbs: ["get", "list", "watch", "create", "update", "patch"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
-    resources: ["services", "configmaps"]
-    verbs: ["get", "list", "watch", "create", "update", "patch"]
+    resources: ["services", "configmaps", "secrets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
     resources: ["pods", "pods/log", "events"]
     verbs: ["get", "list", "watch"]

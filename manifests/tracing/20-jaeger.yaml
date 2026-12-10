@@ -1,0 +1,234 @@
+---
+# ============================================================================
+# Badger 数据目录
+# 5Gi 够存几十万条 span（单 span 平均 1~3KB）。教学/预发环境足够。
+# 用 longhorn 这个 default StorageClass，Pod 漂移时数据跟着卷走。
+# ============================================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jaeger-badger
+  namespace: tracing
+  labels:
+    app: jaeger
+spec:
+  accessModes:
+    - ReadWriteOnce          # Badger 是单进程独占的嵌入式库，只可能是 RWO
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+# ============================================================================
+# Jaeger 本体：单副本 all-in-one（collector + query + UI 一体）
+#
+# 为什么不拆成三个 Deployment：
+#   1) Badger 是嵌入式库，只能被一个进程挂载写入，拆了也没法共享
+#   2) 单节点 8 核已经用了 90% CPU requests，拆开要多付一份基础开销
+#   3) 教学/预发规模（每天几万条 span）单副本完全扛得住
+# 生产规模再考虑 Badger 换 Cassandra/ES + 多副本 collector，那是另一套方案。
+# ============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jaeger
+  namespace: tracing
+  labels:
+    app: jaeger
+spec:
+  replicas: 1
+  # 关键：必须 Recreate，不能 RollingUpdate。
+  # Badger 用 LOCK 文件做独占锁，滚动更新时会先起新 Pod 再停旧 Pod，
+  # 新 Pod 抢不到锁直接 CrashLoop：
+  #   "Cannot acquire directory lock on /badger/keys. Another process is using this Badger database"
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: jaeger
+  template:
+    metadata:
+      labels:
+        app: jaeger
+      annotations:
+        # 改了 ConfigMap 后 kubectl apply 会自动滚一次，省得手动 restart
+        configmap-revision: "1"
+    spec:
+      # fsGroup 让 kubelet 给挂载卷做 chown，配合下面 initContainer 双保险
+      securityContext:
+        fsGroup: 10001
+      initContainers:
+        # Jaeger 官方镜像以 uid 10001 运行（非 root），而 Longhorn 新建的卷属主是 root:root。
+        # 不先 chown 就会报：Cannot write pid file "/badger/keys/LOCK" err: permission denied
+        # 这里复用 Harbor 里已有的 nginx 镜像当"工具箱"，避免再引一个 busybox 镜像。
+        - name: fix-perms
+          image: 192.168.200.12:30090/library/nginx:1.27-alpine
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              mkdir -p /data/keys /data/values
+              chown -R 10001:10001 /data
+              echo "已把 /data 属主改为 10001:10001"
+              ls -ld /data /data/keys /data/values
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - name: badger-data
+              mountPath: /data
+      containers:
+        - name: jaeger
+          image: 192.168.200.12:30090/library/jaeger:2.23.0
+          imagePullPolicy: IfNotPresent
+          # 镜像入口是 /cmd/jaeger/jaeger-linux，不带 --config 时会退化成
+          # "默认 All-in-One + 内存存储"，重启即丢。必须显式指定配置。
+          args:
+            - --config
+            - /etc/jaeger/config.yaml
+          securityContext:
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+            - name: ui
+              containerPort: 16686
+            - name: query-grpc
+              containerPort: 16685
+            - name: jaeger-grpc
+              containerPort: 14250
+            - name: jaeger-http
+              containerPort: 14268
+            - name: metrics
+              containerPort: 8888
+            - name: health
+              containerPort: 13133
+          # 资源按 90% CPU 已占用的现状压到最低一档。
+          # requests 200m 是"保证能拿到"，limits 500m 是"突发放开"。
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+          # 启动探针：Badger 首次打开要回放 WAL，慢一点正常，给 60s 宽限
+          startupProbe:
+            httpGet:
+              path: /status
+              port: 13133
+            failureThreshold: 12
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /status
+              port: 13133
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /status
+              port: 13133
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: jaeger-config
+              mountPath: /etc/jaeger
+              readOnly: true
+            - name: badger-data
+              mountPath: /badger
+      volumes:
+        - name: jaeger-config
+          configMap:
+            name: jaeger-config
+        - name: badger-data
+          persistentVolumeClaim:
+            claimName: jaeger-badger
+
+---
+# ============================================================================
+# Service 1：内网上报口（ClusterIP）
+# 集群里的应用、OTel Collector 都走这个地址，不需要对外暴露。
+# 用 ClusterIP 而不是 NodePort，是为了不在宿主机上多开 5 个端口。
+# ============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger
+  namespace: tracing
+  labels:
+    app: jaeger
+spec:
+  type: ClusterIP
+  selector:
+    app: jaeger
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+      protocol: TCP
+    - name: ui
+      port: 16686
+      targetPort: 16686
+      protocol: TCP
+    - name: query-grpc
+      port: 16685
+      targetPort: 16685
+      protocol: TCP
+    - name: jaeger-grpc
+      port: 14250
+      targetPort: 14250
+      protocol: TCP
+    - name: jaeger-http
+      port: 14268
+      targetPort: 14268
+      protocol: TCP
+    - name: metrics
+      port: 8888
+      targetPort: 8888
+      protocol: TCP
+
+---
+# ============================================================================
+# Service 2：只给 UI 开一个 NodePort（30686）
+# 浏览器直连 http://192.168.200.12:30686
+# 单独拆一个 Service 而不是把上面那个改成 NodePort，是因为 NodePort 类型下
+# 每个 port 都会被额外分配一个宿主端口——等于白白把 4317/4318 也捅到宿主机。
+# ============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger-ui
+  namespace: tracing
+  labels:
+    app: jaeger
+    component: ui
+spec:
+  type: NodePort
+  selector:
+    app: jaeger
+  ports:
+    - name: ui
+      port: 16686
+      targetPort: 16686
+      nodePort: 30686
+      protocol: TCP
