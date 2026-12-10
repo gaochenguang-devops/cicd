@@ -92,16 +92,16 @@
                         │  monitoring/otel-collector (DaemonSet)  │
                         │  receivers: otlp                        │
                         │  processors: memory_limiter,k8sattributes,batch
-                        │  exporters: otlp/jaeger                 │
-                        └───────────────┬─────────────────────────┘
-                                        ▼
-                        ┌─────────────────────────────────────────┐
-                        │  tracing/jaeger v2.23.0 (Badger)        │
-                        │  UI :30686 / https://jaeger.corp.local  │
-                        └─────────────────────────────────────────┘
+                        │  exporters: otlp/jaeger + otlp/tempo    │
+                        └──────┬──────────────────────────┬───────┘
+                               ▼                          ▼
+        ┌──────────────────────────────┐  ┌────────────────────────────────┐
+        │ tracing/jaeger v2.23 (Badger)│  │ monitoring/tempo 2.6 (local)   │
+        │ UI :30686 / jaeger.corp.local│  │ :3200，Grafana 的 trace 视图    │
+        └──────────────────────────────┘  └────────────────────────────────┘
 ```
 
-一条下单请求，在 Jaeger 里是 **14 个 span、3 个服务、7 层深度**。
+一条下单请求，在 Jaeger 里是 **14 个 span、3 个服务、7 层深度**。Tempo 里是同一份数据——Collector 双写，两边各存一份，互不依赖。
 
 ### 1.2 为什么选三个语言，而不是一个
 
@@ -1086,7 +1086,7 @@ $ curl -u admin:$GPW http://<grafana>:3000/api/datasources/proxy/uid/jaeger-main
 
 正确的排查顺序是：先 `curl 数据源地址/api/services`，看到 404 就说明是协议不兼容，不是 Grafana 的问题。
 
-> v2.24 起连 `/api/traces/{id}` 和 `POST /api/transform` 也删了，届时 Grafana 这条路会彻底断。所以别指望等 Grafana 修，**要双向互跳就得换 Tempo**。
+> v2.24 起连 `/api/traces/{id}` 和 `POST /api/transform` 也删了，届时 Grafana 这条路会彻底断。所以别指望等 Grafana 修，**要双向互跳就得换 Tempo**（已经这么做了，见 10.3.4）。
 
 ### 8.5 按 tags 查到的 trace 可能不是你要的那条
 
@@ -1307,23 +1307,26 @@ processors:
 
 **一句话：直连适合 "验一下"，Collector 适合 "上生产"。**
 
-### 10.3 trace ↔ log 联动：做了哪一半、另一半为什么做不了
+### 10.3 trace ↔ log 双向跳转：从"做不了"到打通
 
 先给结论：
 
-| 能力                             | 状态       | 说明                                                    |
-| ------------------------------ | -------- | ----------------------------------------------------- |
-| 日志里点 trace\_id 跳到 Jaeger        | **可用**   | Loki `derivedFields` 直链 Jaeger UI，三个服务都实测通过            |
-| Prometheus 抓 Jaeger 自身指标        | **可用**   | `job=jaeger`，`up=1`，`otelcol_receiver_accepted_spans` 正常增长 |
-| Grafana 里查 trace / 点 trace 跳日志 | **做不了**  | Grafana 11.3 的 Jaeger 数据源不认 v2 的 API，原因见 8.4 ④         |
-| 服务拓扑图                          | **不可用**  | Badger 后端不出依赖图，需换 ES/Cassandra                         |
-| Istio 网格内链路                     | **未做**   | `mesh.defaultProviders` 为空，打开后 sidecar 自动产生 span        |
+| 能力                                | 状态    | 说明                                              |
+| --------------------------------- | ----- | ----------------------------------------------- |
+| 日志里点 trace\_id → Grafana 的 trace 视图 | **可用** | Loki `derivedFields` 指向 `tempo-main`，三个服务实测通过     |
+| trace 详情页点 span → 跳到该链路日志          | **可用** | Tempo 数据源的 `tracesToLogsV2`                    |
+| Grafana 里查 trace                   | **可用** | Tempo 数据源（Jaeger v2 接不上，原因见 8.4 ④）              |
+| Prometheus 抓 Jaeger / Tempo 自身指标  | **可用** | `job=jaeger`、`job=tempo`，两个 `up` 都是 1          |
+| 服务拓扑图                             | **部分** | Tempo 的 nodeGraph 依赖 metrics\_generator，当前没开       |
+| Istio 网格内链路                        | **未做** | `mesh.defaultProviders` 为空，打开后 sidecar 自动产生 span |
 
-下面三个小节是"日志→trace"和"抓 Jaeger 指标"的完整做法，第四小节讲为什么反向跳必须换 Tempo。
+有一个因果关系要先讲清楚：**Grafana 里能看 trace，前提是有一个它能读的 trace 数据源**。Jaeger v2 不行，所以这一整套是靠后加的 Tempo 撑起来的；没有 Tempo，日志里的跳转只能落到 Jaeger UI 那个外部页面上。
 
-#### 10.3.1 日志 → trace：用 derivedFields 直链 Jaeger UI
+下面四小节：日志→trace、让 Python 服务也带 trace\_id、抓 Jaeger 指标、部署 Tempo 打通反向。
 
-思路很简单：不挂数据源，直接在日志行里按正则抓出 trace\_id，拼成 Jaeger 的 URL 做成超链接。
+#### 10.3.1 日志 → trace：让 trace\_id 变成可点的链接
+
+在 Loki 数据源上配 `derivedFields`：正则从日志行里抠出 trace\_id，点一下就在 Grafana 里打开那条链路。
 
 改 `monitoring/grafana-datasource` 这个 ConfigMap 的 `loki.yaml`：
 
@@ -1336,16 +1339,18 @@ datasources:
     url: http://loki.monitoring.svc.cluster.local:3100
     jsonData:
       derivedFields:
-        - name: TraceID
+        - name: trace_id
           matcherType: regex
-          matcherRegex: '"trace_id"\s*:\s*"([0-9a-f]{32})"'
+          matcherRegex: '"trace_id":"([0-9a-f]{32})"'
+          datasourceUid: tempo-main
           url: 'https://jaeger.corp.local/trace/$${__value.raw}'
-          urlDisplayLabel: 'Jaeger 中打开'
-        - name: TraceID
+          urlDisplayLabel: '查看链路'
+        - name: trace_id_java
           matcherType: regex
           matcherRegex: 'trace_id=([0-9a-f]{32})'
+          datasourceUid: tempo-main
           url: 'https://jaeger.corp.local/trace/$${__value.raw}'
-          urlDisplayLabel: 'Jaeger 中打开'
+          urlDisplayLabel: '查看链路'
 ```
 
 三个要点：
@@ -1376,9 +1381,13 @@ https://jaeger.corp.local/trace/${__value.raw}
 
 看到的是单 `$` 才对。
 
-**③ 不要写 `datasourceUid`**
+**③ `datasourceUid` 决定"在哪儿打开"，不是可有可无的**
 
-写了 `datasourceUid` 意味着"在 Grafana 内部用某个数据源打开 trace"——那就是那个用不了的 Jaeger 数据源。留空 + 绝对 URL，语义才是"跳出去到 Jaeger UI"。
+- 写了 `datasourceUid: tempo-main`：在 Grafana 内部打开 trace 视图，有瀑布图，还能从 span 再跳回日志
+- 只写 `url` 不写 `datasourceUid`：新标签跳到 Jaeger UI 的外部页面，出了 Grafana，功能就断了
+- 两个都写：Grafana 优先 `datasourceUid`，`url` 被忽略——留着只是方便手改配置时有个现成地址
+
+这也解释了为什么在 Tempo 就位之前，这一项只能写成 url：当时没有一个 Grafana 能读的 trace 数据源，只能往外跳。
 
 改完必须重启，provisioning 只在启动时读一次：
 
@@ -1494,24 +1503,155 @@ $ curl -s 'http://<prometheus-clusterip>:9090/api/v1/query?query=up{job="jaeger"
 
 顺带一句：这个 job 抓到的是 **Collector 自身**的指标，不是 Jaeger 查询端的。因为本项目的 OTel Collector 是独立 DaemonSet，Jaeger 只做存储和查询；`8888` 是 Jaeger 的 admin 端口，暴露的是它自己进程内的指标（存储读写、查询延迟等）。
 
-#### 10.3.4 要真正的双向互跳，只有换 Tempo 一条路
+Tempo 也照这个套路加了一条 `job=tempo`（抓 `tempo.monitoring.svc.cluster.local:3200`，HTTP 口上就有 `/metrics`；9095 是内部 gRPC，抓了没东西）。实测两个 `up` 都是 1，`tempo_ingester_bytes_received_total` 随链路量增长。
 
-Grafana 里"从 trace 详情页点日志"（`tracesToLogsV2`）的前提是 **Grafana 自己能把 trace 渲染出来**，而这需要能用的 trace 数据源。Jaeger v2 这条路已经堵死，剩下的答案就是 Tempo：
+#### 10.3.4 trace → log：部署 Tempo 并让 Collector 双写
+
+到这里瓶颈很清楚了：Grafana 里"点 span 看日志"（`tracesToLogsV2`）的前提是 **Grafana 自己能把 trace 渲染出来**。Jaeger v2 这条路堵死，唯一的选择是 Tempo。
+
+架构变成双写：
 
 ```
-应用 --OTLP--> Collector --+--> Jaeger（保留现有 UI 和 Badger 里的历史数据）
-                          +--> Tempo（给 Grafana 用）
+应用 --OTLP--> Collector --+--> Jaeger（历史数据 + 现有 UI + 日志里的旧链接）
+                           +--> Tempo（Grafana 的 trace 视图）
 ```
 
-Collector 里加一个 exporter 就行，应用侧一行代码都不用改——这就是前面反复强调"走 Collector 而不是应用直连"的实际回报。Tempo 单体大约 `100m CPU / 256Mi 内存`。
+应用侧一行代码都没改——这是当初"走 Collector 而不是应用直连"的实际回报：换后端、加后端只动一个配置文件。
 
-之后 Grafana 里要动三处：
+**第一步：部署 Tempo 单体**
 
-1. 加 Tempo 数据源（`uid: tempo-main`）
-2. Loki 的 derivedField 补上 `datasourceUid: tempo-main`（这时候才需要它）
-3. Tempo 数据源配 `tracesToLogsV2`，把 `service.name` 映射到 Loki 的 `service_name`
+清单是 `manifests/monitoring/62-tempo.yaml`，核心三块：
 
-代价是 CPU。当前节点 requests 已经 `7830m / 8000m`，只剩约 170m，Tempo 塞是塞得进，但余量会非常薄。
+```yaml
+# 单体模式：distributor/ingester/querier/compactor 同进程，几百 MB 内存就能跑
+target: all
+
+# 入口：Collector 通过 OTLP gRPC 推进来
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+
+# 本地盘存储
+storage:
+  trace:
+    backend: local
+    local:
+      path: /var/tempo/traces
+    wal:
+      path: /var/tempo/wal
+
+compactor:
+  compaction:
+    block_retention: 24h      # 只留一天，别把盘写满
+```
+
+三个容易踩的点：
+
+- **镜像默认以 uid 10001 运行，而 hostPath 不会改属主**。不设 `runAsUser: 0` 会直接 permission denied，Pod 起不来。
+- **部署策略必须是 `Recreate`**。local 存储 + 单副本，不能让两个进程同时写同一个 WAL。
+- **`block_retention` 一定要显式写**。默认 14 天，演示环境几小时就能把盘写满。
+
+验证：
+
+```
+$ kubectl -n monitoring get pod -l app=tempo
+tempo-84f7889bb4-bdc2h   1/1   Running   0   34s
+
+$ curl -s http://<tempo-clusterip>:3200/status | head -2
+tempo, version 2.6.1 (branch: HEAD, revision: 24c5b553d)
+```
+
+**第二步：Collector 加第二个出口**
+
+```yaml
+exporters:
+  # 原有出口，一个字段都不动
+  otlp/jaeger:
+    endpoint: jaeger.tracing.svc.cluster.local:4317
+    tls:
+      insecure: true
+
+  # 新增
+  otlp/tempo:
+    endpoint: tempo.monitoring.svc.cluster.local:4317
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, k8sattributes, batch]
+      exporters: [otlp/jaeger, otlp/tempo]      # 关键：两个出口都写
+```
+
+改完要 `kubectl -n monitoring rollout restart ds/otel-collector`，Collector 的配置也是启动时读的。
+
+**第三步：Grafana 换成能读 trace 的数据源**
+
+新增 `tempo.yaml`（和 `loki.yaml` 放同一个 ConfigMap）：
+
+```yaml
+apiVersion: 1
+datasources:
+  - name: Tempo
+    uid: tempo-main
+    type: tempo
+    url: http://tempo.monitoring.svc.cluster.local:3200
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki-main
+        filterByTraceID: true
+        filterBySpanID: false
+        spanStartTimeShift: '-5m'
+        spanEndTimeShift: '5m'
+        tags:
+          - key: 'service.name'
+            value: 'service_name'
+```
+
+`tags` 这段是重点：把 OTel 的 `service.name` 映射到 Loki 的 `service_name`，不写的话 Grafana 不知道拿哪个 label 去筛日志。
+
+同时**把 10.3.1 里 derivedField 的 `datasourceUid` 改成 `tempo-main`**，日志里的链接就从"跳出去到 Jaeger UI"变成"在 Grafana 里打开"。
+
+**验证：同一条 trace 两个后端都有**
+
+下单拿到 `3ad4b512ad72a79d6dea3fb1b3b8910e`：
+
+```
+$ curl http://<tempo-clusterip>:3200/api/traces/3ad4b512...     -> HTTP 200，14 个 span
+$ curl http://10.97.226.212:16686/api/traces/3ad4b512...        -> HTTP 200（双写成功）
+
+# 再经 Grafana 的 Tempo 数据源查一次，确认数据源真的可用
+$ curl -u admin:$GPW http://<grafana>:3000/api/datasources/proxy/uid/tempo-main/api/traces/3ad4b512...
+HTTP 200  20385 bytes  ->  14 个 span
+```
+
+trace → log 那一跳，Grafana 生成的 Loki 查询是 `{service_name="<服务>"} |= "<traceID>"`。模拟跑一遍：
+
+```
+api-gateway      命中 1 行
+order-service    命中 2 行
+payment-service  命中 1 行
+```
+
+三个服务全中，说明从这个点进去确实能看到日志。
+
+**一个迷惑性很强的"报错"**
+
+```
+$ curl -u admin:$GPW http://<grafana>:3000/api/datasources/uid/tempo-main/health
+{"message":"Method not implemented","statusCode":404,"plugin.notImplemented"}
+```
+
+这不是故障。Tempo 数据源插件没实现 health 端点，Grafana 就回 `notImplemented`。别去查 Service、查网络——直接发一条真实查询（上面那条 proxy 请求）比什么都准。
+
+**资源**
+
+Tempo 单体 requests `100m / 256Mi`，实测空跑约 60Mi。这次是把节点从 8 核扩到 16 核（requests 占用从 97% 降到 48%）之后才加的，8 核时确实塞得很勉强。
 
 > 另外提醒：
 >
@@ -1565,9 +1705,13 @@ Collector 里加一个 exporter 就行，应用侧一行代码都不用改——
 
 * [ ] `payment-service` 的业务日志带 `trace_id=`（`payment approved order_id=...`）
 
-* [ ] 在 Grafana Explore 里点日志的 `Jaeger 中打开`，能跳到对应 trace 页并返回 200
+* [ ] 在 Grafana Explore 里点日志的 `查看链路`，能直接打开这条 trace 的瀑布图
+
+* [ ] 瀑布图里选中某个 span，`Logs for this span` 能跳到 Loki 并搜到日志（三个服务都命中）
 
 * [ ] `up{job="jaeger"} == 1`，`otelcol_receiver_accepted_spans` 随流量增长
+
+* [ ] `up{job="tempo"} == 1`，同一条 trace 在 Tempo 和 Jaeger 里都能查到（双写生效）
 
 * [ ] Collector 的 `metrics` 管道没被打断（`system_/kube_` 指标仍在）
 
@@ -1591,6 +1735,12 @@ scripts/otel-demo/
 ├── shot_final.py   生成 搜索列表 / 正常瀑布 / span 详情 三张图
 └── shot_err.py     生成 402 错误瀑布 / 错误 span 详情 两张图
                     （依赖 scripts/tools/cdp.py + headless Chrome，见下）
+
+manifests/monitoring/
+├── 30-prometheus.yaml            scrape job 含 jaeger:8888 与 tempo:3200
+├── 51-grafana.yaml               数据源 loki.yaml / tempo.yaml / prometheus.yaml
+├── 60-otel-collector.yaml        traces 双写：otlp/jaeger + otlp/tempo
+└── 62-tempo.yaml                 Tempo 单体，Grafana 的 trace 视图
 
 docs/04-可观测与告警/
 ├── OpenTelemetry微服务实战.md      ← 本文
