@@ -37,32 +37,46 @@ data:
       # 只留 BlackboxExporterDown 一条，避免"探测器一挂、13 个域名全红"。
       - source_matchers: ['alertname="BlackboxExporterDown"']
         target_matchers: ['alertname=~"TargetDown|EntryProbeFailed|TLSCertExpiringSoon|TLSCertExpiringCritical"']
-      # node-exporter 断流（根因）：节点指标全假，容量类与它自己的 TargetDown 一起压，只留 NodeExporterDown
+
+      # node-exporter 断流（根因）：节点指标全假，容量/负载/时钟/u 类告警一起压，只留 NodeExporterDown。
+      # 新规则组里节点类告警的名字变了（NodeMemoryUsageCritical / NodeInodeUsageHigh / NodePressure / NodeClockSkew），
+      # 正则必须跟着改，否则抑制失效、一个 exporter 挂掉就炸出 10 条。
       - source_matchers: ['alertname="NodeExporterDown"']
-        target_matchers: ['alertname=~"TargetDown|NodeDisk.*|NodeMemoryUsageHigh|NodeLoadHigh"']
-      # kube-state-metrics 断流（根因）：集群状态类告警已失去数据源，统一压掉避免残留/抖动条目
+        target_matchers: ['alertname=~"TargetDown|NodeDisk.*|NodeInodeUsageHigh|NodeMemoryUsage.*|NodeLoadHigh|NodePressure|NodeClockSkew"']
+
+      # kube-state-metrics 断流（根因）：集群状态类告警已失去数据源，统一压掉避免残留/抖动条目。
+      # 这一条比旧版覆盖更全：新增的 StatefulSet / Pending / Job / PVC 告警同样依赖 kube_* 指标。
       - source_matchers: ['alertname="KubeStateMetricsDown"']
-        target_matchers: ['alertname=~"PodNotReady|PodCrashLooping|DeploymentReplicasMismatch|PodOOMKilled"']
-      # TargetDown 已覆盖「同一目标抓不到」，组件级告警（NodeExporterDown 等）只是它的换了名字，压掉重复
+        target_matchers: ['alertname=~"PodNotReady|PodCrashLooping|PodPendingTooLong|PodOOMKilled|DeploymentReplicasMismatch|StatefulSetReplicasMismatch|JobFailed|PVCPending"']
+
+      # TargetDown 已覆盖「同一目标抓不到」，组件级的 *Down 只是它的换名重复，压掉避免同一次故障报两条。
+      # 注意 equal: ['instance'] —— 旧版那条没有 equal 的写法会跨实例误伤，是本次重建重点修掉的问题。
       - source_matchers: ['alertname="TargetDown"']
-        target_matchers: ['alertname=~"NodeExporterDown|KeycloakDown|GrafanaDown"']
+        target_matchers: ['alertname=~"NodeExporterDown|KeycloakDown|GrafanaDown|CoreDNSDown|IngressNginxDown|LokiDown|TempoDown|JaegerDown|AlertmanagerDown|APIServerDown|IstiodDown|JenkinsDown"']
         equal: ['instance']
-      # 抓取目标掉线是根因：抑制同实例的派生态（避免"一个 node-exporter 挂了炸出 6 条"）
-      - source_matchers: ['alertname="TargetDown"']
-        target_matchers: ['severity=~"warning|critical"']
-        equal: ['instance']
-      # 节点指标断流时，容量类告警必然失真，一并抑制
-      - source_matchers: ['alertname=~"NodeExporterDown|TargetDown"']
-        target_matchers: ['alertname=~"NodeDisk.*|NodeMemoryUsageHigh|NodeLoadHigh"']
-        equal: ['instance']
+
+      # 【2026-12-10 删除】旧版这里有一条：
+      #   source_matchers: ['alertname="TargetDown"']
+      #   target_matchers: ['severity=~"warning|critical"']
+      #   equal: ['instance']
+      # 它等于「只要有一个 target 掉线，同实例的所有告警全部静默」。
+      # 配合当时 mysql-ha 残留的两条永久 down，实际后果是全局告警静默 —— 告警系统表面在工作，其实什么都不报。
+      # 抑制只能压「同根因的派生告警」，绝不能用 severity 做通配。
+
       # 入口探测失败时，证书告警通常是同一次握手失败的伴生现象
       - source_matchers: ['alertname="EntryProbeFailed"']
         target_matchers: ['alertname=~"TLSCert.*"']
         equal: ['instance']
+
       # 同一个 Pod 的重启/未就绪不重复轰炸：NotReady 抑制 CrashLooping 的重复条目
       - source_matchers: ['alertname="PodNotReady"']
         target_matchers: ['alertname="PodCrashLooping"']
         equal: ['namespace', 'pod']
+
+      # 节点 NotReady 时 kubelet 停止上报，节点层指标会在窗口内失真，容量类告警先压住看根因。
+      # 单节点集群不存在"跨节点误伤"的问题，所以这里不设 equal（两边标签不同：node vs instance）。
+      - source_matchers: ['alertname="NodeNotReady"']
+        target_matchers: ['alertname=~"NodeDisk.*|NodeInodeUsageHigh|NodeMemoryUsage.*|NodeLoadHigh|NodePressure|NodeClockSkew"']
 
     receivers:
       # 现已不参与路由：保留作「网关整体挂掉」时的一键回切目标
