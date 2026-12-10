@@ -228,12 +228,142 @@ data:
             labels:
               cluster: corp-single-node
 
+      # ────────────────────────────────────────────────────────────────
+      # 以下四组是"生产值班真正会看"的指标源，早期版本漏掉了，
+      # 结果 dashboard 里凡是涉及容器 CPU、入口 QPS、控制面延迟的面板全是 No data。
+      # ────────────────────────────────────────────────────────────────
+
+      # ===== kubelet：容器级资源（cAdvisor）
+      # 10250 是 kubelet 的 https 端口，证书是自签的，必须 insecure_skip_verify；
+      # 鉴权走 Pod 里挂的 SA token，SA 需要在 ClusterRole 里拿到 nodes/metrics。
+      # 这两个 job 是 kube-state-metrics 补不了的：ksm 只知道"声明了多少"，
+      # 实际用了多少 CPU / 内存 / 网络只有 cAdvisor 有。
+      - job_name: kubelet
+        scheme: https
+        metrics_path: /metrics
+        scrape_interval: 30s
+        tls_config:
+          insecure_skip_verify: true
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        static_configs:
+          - targets: ['192.168.200.12:10250']
+            labels:
+              cluster: corp-single-node
+        metric_relabel_configs:
+          # 只留节点级资源指标，容器级的给下面的 cadvisor job
+          - source_labels: [__name__]
+            regex: 'kubelet_(runtime|pleg)_.*'
+            action: keep
+
+      - job_name: kubelet-cadvisor
+        scheme: https
+        metrics_path: /metrics/cadvisor
+        scrape_interval: 30s
+        scrape_timeout: 25s          # cAdvisor 指标多，10s 超时容易截断
+        tls_config:
+          insecure_skip_verify: true
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        static_configs:
+          - targets: ['192.168.200.12:10250']
+            labels:
+              cluster: corp-single-node
+        metric_relabel_configs:
+          # cAdvisor 单节点就有几万条序列，不裁剪迟早把 Prometheus 撑爆。
+          # 只 drop 确定没人看的：spec 描述、blkio 细节、已废弃的 memory 别名。
+          - source_labels: [__name__]
+            regex: 'container_(spec|tasks_state|memory_failcnt|memory_max_usage_bytes|memory_swap|memory_hierarchy|memory_userfault|last_seen|start_time_seconds|blkio|perf|hugetlb|health|start_time).*'
+            action: drop
+          - source_labels: [__name__]
+            regex: 'container_cpu_(user_seconds_total|system_seconds_total)'
+            action: drop
+
+      # ===== kube-apiserver
+      # 走集群内部的 kubernetes Service（443 → 6443），不用碰静态 Pod 的 bind-address。
+      # 单节点 kubeadm 里 etcd / scheduler / controller-manager 都只监听 127.0.0.1，
+      # 从 Pod 内抓不到，所以这三个暂缺（要抓得改 /etc/kubernetes/manifests 的 --bind-address）。
+      - job_name: kube-apiserver
+        scheme: https
+        metrics_path: /metrics
+        scrape_interval: 30s
+        tls_config:
+          insecure_skip_verify: true
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        static_configs:
+          - targets: ['kubernetes.default.svc.cluster.local:443']
+            labels:
+              cluster: corp-single-node
+        metric_relabel_configs:
+          # apiserver 指标里 apiserver_request_duration_seconds_bucket 基数极高
+          # （verb × resource × scope × le），只留读请求的，写请求看 total 就够
+          - source_labels: [__name__]
+            regex: 'apiserver_(storage_data_key_generation|registry_.*_depth|longrunning_.*_count)'
+            action: drop
+
+      # ===== CoreDNS：DNS 成功率与延迟，集群里最容易"看起来正常其实挂了"的一环
+      - job_name: coredns
+        metrics_path: /metrics
+        static_configs:
+          - targets: ['kube-dns.kube-system.svc.cluster.local:9153']
+            labels:
+              cluster: corp-single-node
+
+      # ===== Alertmanager：告警通道自身健康状况
+      # 这条看不出来，告警天天"发不出去"也不会有人发现
+      - job_name: alertmanager
+        metrics_path: /metrics
+        static_configs:
+          - targets: ['alertmanager.monitoring.svc.cluster.local:9093']
+            labels:
+              cluster: corp-single-node
+
+      # ===== ingress-nginx
+      # 坑：这个 controller 默认 metrics 端口只暴露 go_*/process_*，
+      # 业务指标要加 --enable-metrics=true 重启 controller 才会出现（已 patch 并记录在案）。
+      # 另外这个变体没有 nginx_ingress_controller_requests（按 host/status 的请求计数，
+      # 依赖 Lua 打点），所以入口错误率改从 blackbox + istio 侧拿。
+      - job_name: ingress-nginx
+        metrics_path: /metrics
+        static_configs:
+          - targets: ['ingress-nginx-controller.ingress-nginx.svc.cluster.local:10254']
+            labels:
+              cluster: corp-single-node
+
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: prometheus
   namespace: monitoring
+---
+# 抓 kubelet / apiserver 必需的权限。
+# 只给 get/list/watch + nodes/metrics + nodes/proxy + nonResourceURLs /metrics，
+# 不给 secrets（给了就等于把集群所有凭据交给一个能被人查的组件）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus-scrape
+rules:
+  - apiGroups: ['']
+    resources: [nodes, nodes/metrics, nodes/proxy, services, endpoints, pods, namespaces, configmaps]
+    verbs: [get, list, watch]
+  - nonResourceURLs: [/metrics, /metrics/cadvisor, /metrics/resource, /healthz]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus-scrape
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: prometheus-scrape
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: monitoring
 ---
 apiVersion: apps/v1
 kind: Deployment
