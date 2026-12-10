@@ -48,6 +48,29 @@ data:
         # 只保留一天。本地盘有限，演示环境不需要长期归档
         block_retention: 24h
 
+    # ── 指标生成器：从 span 里算出 RED 指标和调用拓扑 ──
+    # 不开它，Grafana 的 Tempo 数据源里"服务图 / node graph"永远是空面板。
+    # 生成的指标走 remote_write 推回 Prometheus，Grafana 再当普通指标查，
+    # 所以两边要配对：这边推 /api/v1/write，那边必须开 remote-write receiver。
+    metrics_generator:
+      registry:
+        external_labels:
+          source: tempo
+          cluster: corp-single-node
+      storage:
+        path: /var/tempo/generator/wal
+        remote_write:
+          # Prometheus 没开 --web.enable-remote-write-receiver 时这里会 404，
+          # 表现是指标一条都不过去，日志里刷 remote write failed
+          - url: http://prometheus.monitoring.svc.cluster.local:9090/api/v1/write
+            send_exemplars: true
+      processor:
+        # 只留两个真用得上的维度，多了会以 label 基数爆炸换一点细粒度，不划算
+        service_graphs:
+          dimensions: [http.method, http.status_code]
+        span_metrics:
+          dimensions: [http.method, http.status_code]
+
     storage:
       trace:
         backend: local
@@ -59,6 +82,13 @@ data:
     # 集群没有外网出口，关掉匿名用量上报，免得日志里一直刷重试
     usage_report:
       reporting_enabled: false
+
+    # 关键：不给 metric_generator 显式列出 processors，它什么都不生成
+    # （配置里 processors 为空 = 不跑任何 processor，界面上看就是"配了但没数据"）
+    overrides:
+      defaults:
+        metrics_generator:
+          processors: [service-graphs, span-metrics]
 ---
 apiVersion: apps/v1
 kind: Deployment

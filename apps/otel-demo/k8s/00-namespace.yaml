@@ -5,6 +5,7 @@ metadata:
   labels:
     name: otel-demo
     tier: application
-    # 这个标签是给 Istio 预留的：以后想演示「网格内链路」时，
-    # 在这里打开注入即可，应用代码完全不用改
-    istio-injection: disabled
+    # 打开 sidecar 注入，让 Envoy 参与链路：
+    # 每个 Pod 变成 2/2，服务名形如 api-gateway.otel-demo，与环境变量型的应用插桩共存
+    # 应用代码零改动，span 会自动挂到同一个 trace_id 下（靠 W3C traceparent 传播）
+    istio-injection: enabled

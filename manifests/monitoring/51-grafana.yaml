@@ -94,9 +94,12 @@ data:
             tags:
               - key: 'service.name'
                 value: 'service_name'
-          # 没有启用 Tempo 的 metrics_generator，服务拓扑图会是空的，先关掉免得误导
+          # 服务拓扑图：数据来自 Tempo 的 metrics_generator 推回 Prometheus 的
+          # traces_service_graph_request_total 系列，所以这里指向 Prometheus
+          serviceMap:
+            datasourceUid: prom-main
           nodeGraph:
-            enabled: false
+            enabled: true
   # ── 关于 Jaeger 数据源：这里故意不放 jaeger.yaml ──
   # 试过，不通，别再重复踩：
   #   Grafana 11.3 的 Jaeger 插件按 Jaeger v1 协议查询（/api/services 拿服务列表、/api/traces?service= 搜链路），
