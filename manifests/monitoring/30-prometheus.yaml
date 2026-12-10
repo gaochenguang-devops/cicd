@@ -165,6 +165,59 @@ data:
       #   harbor-core /metrics -> 404（Harbor 未开 metrics，需要 harbor-exporter 或开 METRICS 端口）
       #   Jenkins：已装 prometheus 插件，端点 /prometheus（不是 /metrics）；走 jenkins-metrics:8080 抓
       #   SonarQube 社区版无 /metrics，需 sonar-monitoring 插件
+
+      # ===== Istio 数据面：抓所有注入 sidecar 的 Pod（15020 是 merge 端口，同时含应用指标与 istio_* 指标）
+      - job_name: istio-mesh
+        metrics_path: /stats/prometheus
+        kubernetes_sd_configs:
+          - role: pod
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: "true"
+          # 只保留真正注入了 sidecar 的 Pod，避免把 otel-collector / istiod 自身的抓取点也吸进来
+          - source_labels: [__meta_kubernetes_pod_annotation_sidecar_istio_io_status]
+            action: keep
+            regex: ".+"
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            target_label: app
+          - target_label: cluster
+            replacement: corp-single-node
+
+      # ===== Istio 控制面：istiod 的 pilot_* 指标
+      - job_name: istio-istiod
+        metrics_path: /metrics
+        static_configs:
+          - targets: ['istiod.istio-system.svc:15014']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
+
+      # Jaeger v2 自身指标。8888 是它作为 OTel Collector 发行版的 telemetry 端口。
+      # 排查"链路数据丢了"先看这三条：
+      #   otelcol_receiver_accepted_spans      接收到的 span 数
+      #   otelcol_exporter_sent_spans          发出去的 span 数（两者差值 = 管道里丢的）
+      #   otelcol_exporter_send_failed_spans   > 0 说明发不到 Jaeger（后端挂了或地址写错）
+      # Jaeger 里查不到 trace 时，先确认 up{job="jaeger"} == 1，再看上面三条。
+      - job_name: jaeger
+        static_configs:
+          - targets: ['jaeger.tracing.svc.cluster.local:8888']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
 ---
 apiVersion: v1
 kind: ServiceAccount

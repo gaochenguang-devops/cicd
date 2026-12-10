@@ -45,12 +45,35 @@ data:
         editable: false
         jsonData:
           maxLines: 1000
-          # 预留：等部署 Tempo 后再打开 derivedFields，把日志里的 trace_id 变成可点击跳转
-          # derivedFields:
-          #   - name: trace_id
-          #     matcherRegex: '"trace_id":"(\w+)"'
-          #     datasourceUid: tempo-main
-          #     url: '$${__value.raw}'
+          # 日志 → trace：日志正文里的 trace_id 变成可点击链接，点开在新标签直达 Jaeger 里那条链路。
+          # 两个正则是因为两套日志格式不同（实测）：
+          #   Go   api-gateway    JSON      "trace_id":"<32位hex>"
+          #   Java order-service  logback   [trace_id=<32位hex> span_id=...]
+          #
+          # 为什么用 url 直链、不用 datasourceUid：
+          #   Grafana 11.3 内置的 Jaeger 数据源只会请求 Jaeger v1 的 /api/services、/api/traces?service=，
+          #   而 Jaeger v2.23 只提供 /api/v3/*，实测这两个 v1 路径都是 404，挂上去数据源必然不可用。
+          #   直接链 Jaeger UI 的 /trace/<id> 页面（v3 后端，UI 自己能查），不经过 Grafana 数据源层。
+          # $$ 是 provisioning 的转义，运行时还原成 ${__value.raw}；写单个 $ 会被当环境变量替换掉、留下空链接
+          derivedFields:
+            - name: trace_id
+              matcherType: regex
+              matcherRegex: '"trace_id":"([0-9a-f]{32})"'
+              url: 'https://jaeger.corp.local/trace/$${__value.raw}'
+              urlDisplayLabel: 'Jaeger 中打开'
+            - name: trace_id_java
+              matcherType: regex
+              matcherRegex: 'trace_id=([0-9a-f]{32})'
+              url: 'https://jaeger.corp.local/trace/$${__value.raw}'
+              urlDisplayLabel: 'Jaeger 中打开'
+  # ── 关于 Jaeger 数据源：这里故意不放 jaeger.yaml ──
+  # 试过，不通，别再重复踩：
+  #   Grafana 11.3 的 Jaeger 插件按 Jaeger v1 协议查询（/api/services 拿服务列表、/api/traces?service= 搜链路），
+  #   Jaeger v2.23 已经把这些 v1 路径删了，只剩 /api/v3/services、/api/v3/traces（返回 OTLP JSON）。
+  #   实测：Jaeger 直连 /api/services -> 404，/api/v3/services -> 200；
+  #         Grafana 的 /api/datasources/proxy/uid/jaeger-main/api/services -> 404，数据源列表里显示但一点就报错。
+  #   想做 Grafana 内 trace↔log 双向跳转，正解是部署 Tempo 让 Collector 双写（Grafana 原生支持 Tempo 的 tracesToLogsV2），
+  #   而不是硬接 Jaeger。当前只做了日志→trace 单向跳转（见上面 loki.yaml 的 derivedFields）。
 ---
 apiVersion: v1
 kind: ConfigMap
