@@ -1,22 +1,50 @@
 # 告警规则唯一来源：ConfigMap `monitoring/prometheus-rules`（key `corp-rules.yml`）
 # 挂载到 Prometheus 容器的 /etc/prometheus/rules，prometheus.yml 里 rule_files 指向该路径。
 # 改完执行：kubectl apply -f 31-corp-rules.yaml && kubectl -n monitoring rollout restart deploy/prometheus
+# 语法自检：promtool check rules corp-rules.yml
 #
-# 分组原则：
-#   availability  入口/抓取可用性（最先要知道"东西是不是活的"）
-#   capacity      资源余量（磁盘、内存，提前预警而不是等到写满）
-#   workload      工作负载（重启、未就绪、副本数、OOM）
-#   platform      平台组件（Keycloak / ArgoCD / Grafana 自身的业务级状态）
+# ── 2026-12-10 全量重建说明 ────────────────────────────────────────────────────
+# 旧版 7 组 33 条的问题：
+#   1) corp-mysql-ha 整组失效。mysql-ha 命名空间早已删除，ha_agent_* 指标全部不存在，
+#      但 up=0 的两条序列依旧让 TargetDown 永久 firing —— 告警噪音的来源就是这个组。
+#   2) 采集层补齐了 cAdvisor / apiserver / CoreDNS / ingress-nginx / Alertmanager / Loki，
+#      但没有任何一条规则用到它们 —— 采了不看等于没采。
+#   3) 单节点集群最关键的 NodeNotReady 反而没有：节点不可用＝全站不可用。
+#   4) 缺 Istio 网格、业务 RED、可观测栈自身、PVC / Job / StatefulSet / Pending 这些面。
+#
+# 本次重建的硬约束（每条 expr 都用 count(<metric>) 在 10.98.134.245:9090 上实测过非空）：
+#   ✗ apiserver_client_certificate_expiration_seconds  不存在 → 不做控制面证书到期
+#   ✗ kubelet_certificate_manager_client_expiration_reason 不存在
+#   ✗ pilot_xds_rejects_total 不存在 → 不做 xDS reject 告警
+#   ✗ otelcol_exporter_send_failed_spans 不存在 → 改用「收得进、发不出」的推导式
+#   ✗ kube_statefulset_spec_replicas 不存在 → 用 kube_statefulset_replicas
+#   ✗ loki_ingester_memory_streams / loki 延迟直方图 语义未确认 → 只做 up 存活
+#
+# 分组原则：按「从根因到现象」排，越靠前越接近根因。
+#   availability  抓取与入口存活（最先要知道东西是不是活的）
+#   node          节点层（单节点集群里它挂了后面全是连锁反应）
+#   control-plane apiserver
+#   capacity      磁盘/inode/PVC/调度水位（提前预警，不等写满）
+#   workload      Pod/Deployment/StatefulSet/Job
+#   ingress       网关
+#   dns           CoreDNS
+#   istio-mesh    网格数据面与控制面
+#   app-slo       业务成功率与延迟
+#   observability 可观测栈自身（Prometheus/Alertmanager/Loki/Tempo/Jaeger/OTel）
+#   platform      平台组件（Keycloak/ArgoCD/Grafana）
+#   ci            Jenkins
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: prometheus-rules
   namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: monitoring
 data:
   corp-rules.yml: |
     groups:
 
-      # ── 1. 可用性：抓取目标掉线 / 入口探测失败 / 证书将过期 ──────────────────
+      # ══ 1. 可用性：抓取目标掉线 / 入口探测失败 / 证书将过期 ═══════════════════
       - name: corp-availability
         rules:
           - alert: TargetDown
@@ -24,11 +52,11 @@ data:
             for: 2m
             labels: {severity: critical}
             annotations:
-              summary: "抓取目标 {{ $labels.job }} 掉线"
-              description: "{{ $labels.instance }} 已连续 2 分钟无法抓取。"
+              summary: "抓取目标 {{ $labels.job }} 掉线：{{ $labels.instance }}"
+              description: "已连续 2 分钟抓不到该 target。先看 kubectl -n <ns> get ep 是否有地址、Pod 是否在 Running；若是某个 exporter 挂了，依赖它的告警都会跟着失真，优先修它。"
 
-          # 节点指标采集是根因：它一断，磁盘/内存/负载 6 条告警全部失真。
-          # 同样要处理「序列消失」：target 被删/改时 up 序列不在了，靠 node_memory_MemTotal_bytes 兜。
+          # 节点指标是根因：它一断，磁盘/内存/负载/时钟 8 条告警全部失真。
+          # 除了 up=0 还要处理「序列消失」——target 被删改时 up 序列直接不存在，靠 node_memory_MemTotal_bytes 兜。
           - alert: NodeExporterDown
             expr: |
               (up{job="node-exporter"} == 0)
@@ -37,11 +65,11 @@ data:
             labels: {severity: critical}
             annotations:
               summary: "宿主机指标采集中断"
-              description: "node-exporter 不可达或指标序列已消失，节点 192.168.200.12 的资源指标断流，容量类告警不可信。"
+              description: "node-exporter 不可达或指标序列已消失，192.168.200.12 的资源指标断流，所有容量类告警都不可信。查 DaemonSet Pod 与 9100 端口。"
 
-          # 探测器自身挂了是根因：13 条入口探测会一起失败，先报这一条
-          # 注意：Pod 被删掉时 kube_pod_container_status_ready 会「没有序列」而不是值为 0，
-          # 所以必须同时判「探针序列全 0 / up 序列消失」，否则根因告警永远不触发、抑制也就无从谈起。
+          # 探测器自身挂了是根因：13 条入口探测会一起失败，先报这一条而不是 13 条。
+          # 注意 Pod 被删时 kube_pod_container_status_ready 是「没有序列」而不是 0，
+          # 所以必须同时判「探针序列全 0 / up 序列消失 / 大面积 up=0」，否则根因不出、抑制也无从谈起。
           - alert: BlackboxExporterDown
             expr: |
               (kube_pod_container_status_ready{namespace="monitoring",pod=~"blackbox-exporter-.*"} == 0)
@@ -51,10 +79,10 @@ data:
             labels: {severity: critical}
             annotations:
               summary: "黑盒探测器不可用（13 条入口探测会跟着报）"
-              description: "blackbox-exporter Pod 未就绪或已消失，所有 probe_success 会变 0。先恢复探测器，再判断入口是否真的挂了。"
+              description: "blackbox-exporter Pod 未就绪或已消失，所有 probe_success 都会变 0。先恢复探测器，再判断入口是否真的挂了——否则会把探测故障误判成全网故障。"
 
-          # kube-state-metrics 是「集群状态」的唯一来源：它一挂，PodNotReady/CrashLoop/副本数全部静默，
-          # 属于「监控瞎了但没人知道」，比它自己报错更危险。捕获 up=0 与 kube_* 序列整体消失。
+          # kube-state-metrics 是「集群状态」的唯一来源：它一挂，PodNotReady/CrashLoop/副本数/PVC 全部静默，
+          # 属于「监控瞎了但没人知道」，比它自己报错更危险。
           - alert: KubeStateMetricsDown
             expr: |
               (up{job="kube-state-metrics"} == 0)
@@ -63,25 +91,24 @@ data:
             labels: {severity: critical}
             annotations:
               summary: "kube-state-metrics 不可用（集群状态告警已静默）"
-              description: "kube_* 指标断流，PodNotReady/PodCrashLooping/副本数不一致这类告警都不会再响。先恢复它，别急着改其他规则。"
+              description: "kube_* 指标断流，PodNotReady/PodCrashLooping/副本数/PVC 这类告警都不会再响。先恢复它，别急着改其他规则。"
 
-          # 黑盒探测：13 个 *.corp.local 入口任一不可用即告警（Harbor/Jenkins/Sonar/Artifactory 没有原生 /metrics，靠这条兜底）
+          # 13 个 *.corp.local 入口任一不可用即告警（Harbor/Jenkins/Sonar/Artifactory 没有原生 /metrics，靠这条兜底）
           - alert: EntryProbeFailed
             expr: probe_success == 0
             for: 3m
             labels: {severity: critical}
             annotations:
               summary: "入口不可用：{{ $labels.instance }}"
-              description: "连续 3 分钟探测失败（HTTP 状态或 TLS 握手不达标），先看网关 Pod 与后端 Service endpoints。"
+              description: "连续 3 分钟探测失败（HTTP 状态码非 2xx 或 TLS 握手不达标）。排查顺序：网关 Pod → Ingress 规则是否存在 → 后端 Service 有无 endpoints → 后端 Pod 是否 5xx。"
 
-          # 证书剩不到 30 天；14 天时升级为 critical（延续同一条规则，靠 for 与 severity 分开表达）
           - alert: TLSCertExpiringSoon
             expr: probe_ssl_earliest_cert_expiry - time() < 30 * 86400
             for: 1h
             labels: {severity: warning}
             annotations:
               summary: "入口证书 {{ $labels.instance }} 剩余不足 30 天"
-              description: "剩余 {{ $value | humanizeDuration }}。续签内部 CA 后重启 gateway 并更新办公机信任。"
+              description: "剩余 {{ $value | humanizeDuration }}。cert-manager 正常会自动续；不续说明 Certificate 资源或 issuer 有问题，先看 kubectl get certificate -A。"
 
           - alert: TLSCertExpiringCritical
             expr: probe_ssl_earliest_cert_expiry - time() < 14 * 86400
@@ -89,30 +116,71 @@ data:
             labels: {severity: critical}
             annotations:
               summary: "入口证书 {{ $labels.instance }} 剩余不足 14 天"
-              description: "立即续签，否则到期后 13 个域名同时不可用。"
+              description: "立即续签，否则到期后 13 个域名同时不可用。手工兜底：kubectl cert-manager renew <cert>。"
 
-      # ── 2. 容量：磁盘水位 + 趋势预测 + 内存 ──────────────────────────────────
-      - name: corp-capacity
+      # ══ 2. 节点层：单节点集群，节点不可用＝全站不可用 ═════════════════════════
+      - name: k8s-node
         rules:
+          # 旧版最缺的就是这条。NodeNotReady 比 node-exporter 掉线更严重：
+          # kubelet 停止上报 Ready=True，意味着调度、Pod 驱逐、Service endpoints 全乱。
+          - alert: NodeNotReady
+            expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+            for: 1m
+            labels: {severity: critical}
+            annotations:
+              summary: "节点 {{ $labels.node }} 处于 NotReady"
+              description: "kubelet 已不再上报 Ready=True。单节点集群下这意味着新 Pod 无法调度、已有 Pod 可能被驱逐。查 systemctl status kubelet、journalctl -u kubelet -n 100，以及容器运行时 containerd 是否存活。"
+
+          # 三类压力任一为 true 都是「即将出事」的信号，不是已经出事，所以给 5 分钟窗口
+          - alert: NodePressure
+            expr: kube_node_status_condition{condition=~"MemoryPressure|DiskPressure|PIDPressure",status="true"} == 1
+            for: 5m
+            labels: {severity: warning}
+            annotations:
+              summary: "节点 {{ $labels.node }} 存在 {{ $labels.condition }}"
+              description: "出现资源压力后 kubelet 会开始驱逐 Pod。DiskPressure 清理 /var/lib/containerd 与日志；MemoryPressure 查无 limits 的 Pod；PIDPressure 查进程/线程泄漏。"
+
+          # 只看根分区不够：/var/lib/containerd 与 /data 常常单独挂盘，写满一样锁死节点
           - alert: NodeDiskUsageHigh
             expr: |
-              (1 - (node_filesystem_avail_bytes{fstype=~"ext4|xfs",mountpoint="/"}
-                    / node_filesystem_size_bytes{fstype=~"ext4|xfs",mountpoint="/"})) > 0.85
+              (1 - (node_filesystem_avail_bytes{fstype=~"ext4|xfs",mountpoint!~"/var/lib/kubelet/.*|/run/.*"}
+                    / node_filesystem_size_bytes{fstype=~"ext4|xfs",mountpoint!~"/var/lib/kubelet/.*|/run/.*"})) > 0.85
             for: 10m
             labels: {severity: warning}
             annotations:
-              summary: "根分区使用率 > 85%"
-              description: "当前 {{ $value | humanizePercentage }}，清理镜像/日志或扩容。"
+              summary: "磁盘 {{ $labels.mountpoint }} 使用率 > 85%"
+              description: "当前 {{ $value | humanizePercentage }}。清理镜像（crictl rmi --prune）或日志，或调低 Prometheus retention。"
+
+          - alert: NodeDiskUsageCritical
+            expr: |
+              (1 - (node_filesystem_avail_bytes{fstype=~"ext4|xfs",mountpoint!~"/var/lib/kubelet/.*|/run/.*"}
+                    / node_filesystem_size_bytes{fstype=~"ext4|xfs",mountpoint!~"/var/lib/kubelet/.*|/run/.*"})) > 0.95
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "磁盘 {{ $labels.mountpoint }} 使用率 > 95%（即将写满）"
+              description: "containerd 与 etcd 在磁盘满时会直接崩。立即腾空间：journalctl --vacuum-size=200M、crictl rmi --prune、清 /tmp。"
+
+          # inode 用尽是「磁盘还有空间但写不进文件」的经典故障，df -h 看不出来，只有 df -i 能看
+          - alert: NodeInodeUsageHigh
+            expr: |
+              (1 - (node_filesystem_files_free{fstype=~"ext4|xfs",mountpoint!~"/var/lib/kubelet/.*|/run/.*"}
+                    / node_filesystem_files{fstype=~"ext4|xfs",mountpoint!~"/var/lib/kubelet/.*|/run/.*"})) > 0.90
+            for: 15m
+            labels: {severity: warning}
+            annotations:
+              summary: "inode 使用率 > 90%：{{ $labels.mountpoint }}"
+              description: "当前 {{ $value | humanizePercentage }}。df -h 可能仍显示有空间，但已无法创建新文件（日志写入会报 No space left on device）。找小文件：du -x --max-depth=1 / | sort -h。"
 
           # 按最近 6 小时斜率预测：4 小时内会写满 → critical（比固定 85% 阈值更早）
           - alert: NodeDiskWillFillIn4h
             expr: |
-              predict_linear(node_filesystem_avail_bytes{fstype=~"ext4|xfs",mountpoint="/"}[6h], 4*3600) < 0
+              predict_linear(node_filesystem_avail_bytes{fstype=~"ext4|xfs",mountpoint!~"/var/lib/kubelet/.*|/run/.*"}[6h], 4*3600) < 0
             for: 15m
             labels: {severity: critical}
             annotations:
-              summary: "根分区预计 4 小时内写满"
-              description: "按近 6 小时写入速率推算，剩余 {{ $value | humanize1024 }}B。先清 /var/lib/containerd 或调低 Prometheus 保留期。"
+              summary: "磁盘 {{ $labels.mountpoint }} 预计 4 小时内写满"
+              description: "按近 6 小时写入速率推算，剩余 {{ $value | humanize1024 }}B。先清 /var/lib/containerd 或调低 Prometheus 保留期，别等它满。"
 
           - alert: NodeMemoryUsageHigh
             expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.90
@@ -120,7 +188,15 @@ data:
             labels: {severity: warning}
             annotations:
               summary: "内存使用率 > 90%"
-              description: "当前 {{ $value | humanizePercentage }}，关注是否有 Pod 无 limits 或内存泄漏。"
+              description: "当前 {{ $value | humanizePercentage }}。用 kubectl top pod --sort-by=memory -A 找大户；重点查没有设 limits 的 Pod 与 JVM 堆配置。"
+
+          - alert: NodeMemoryUsageCritical
+            expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.97
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "内存使用率 > 97%（OOM Killer 随时介入）"
+              description: "内核会开始杀进程，最先被杀的往往是占用最大的容器。立即确认是否需要驱逐低优先级 Pod 或扩容。"
 
           - alert: NodeLoadHigh
             expr: node_load1 > on(instance) (count(node_cpu_seconds_total{mode="idle"}) by (instance) * 0.9)
@@ -128,10 +204,126 @@ data:
             labels: {severity: warning}
             annotations:
               summary: "1 分钟负载接近核数"
-              description: "load1={{ $value | humanize }}，核数见 labels；持续高负载会拖慢 CI 与网关。"
+              description: "load1={{ $value | humanize }}。持续高负载会拖慢 CI 构建与网关响应。用 top / pidstat 找 CPU 大户，注意 iowait 高时 load 也会高但 CPU 不忙（磁盘问题）。"
 
-      # ── 3. 工作负载：重启 / 未就绪 / 副本不足 / OOM ───────────────────────────
-      - name: corp-workload
+          # 时钟漂移会让 TLS 证书判定失效、etcd 选主异常、日志时间线错乱；50ms 已足够引发证书 x509 错误
+          - alert: NodeClockSkew
+            expr: abs(node_timex_offset_seconds) > 0.05
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "节点时钟偏移 {{ $value | humanizeDuration }}"
+              description: "超过 50ms。单节点环境通常是 chronyd/systemd-timesyncd 未同步。查 chronyc tracking；偏移过大会导致证书校验失败、JWT 过期判断错误。"
+
+      # ══ 3. 控制面：apiserver ═════════════════════════════════════════════════
+      - name: k8s-control-plane
+        rules:
+          - alert: APIServerDown
+            expr: up{job="kube-apiserver"} == 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: "apiserver 指标不可达"
+              description: "抓不到 kube-apiserver:6443/metrics。若是整个 apiserver 挂了，kubectl 也会失败——此时只能上机查 kubelet 与静态 Pod：crictl ps | grep apiserver。"
+
+          # 5xx 率高说明控制面在拒绝请求（如 etcd 超时、webhook 不可达、RBAC 授权异常）
+          # 加 rate>0.1 守卫，避免「几乎没流量时 1 个错误就 50%」的误报
+          - alert: APIServerErrorRateHigh
+            expr: |
+              sum(rate(apiserver_request_total{code=~"5.."}[5m]))
+                / sum(rate(apiserver_request_total[5m])) > 0.01
+              and sum(rate(apiserver_request_total[5m])) > 0.1
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "apiserver 5xx 比例 > 1%"
+              description: "当前 {{ $value | humanizePercentage }}。按 verb/resource 细分定位：sum by (verb,resource) (rate(apiserver_request_total{code=~\"5..\"}[5m]))。常见根因是 webhook（ValidatingWebhookConfiguration）不可达或 etcd 慢。"
+
+          - alert: APIServerErrorRateCritical
+            expr: |
+              sum(rate(apiserver_request_total{code=~"5.."}[5m]))
+                / sum(rate(apiserver_request_total[5m])) > 0.05
+              and sum(rate(apiserver_request_total[5m])) > 0.1
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "apiserver 5xx 比例 > 5%（控制面显著异常）"
+              description: "当前 {{ $value | humanizePercentage }}。此时 ArgoCD 同步、kubelet 上报、Deployment 扩缩容都会失败。先看 etcd 延迟与磁盘 IO，再看是否有 webhook 拖死了所有请求。"
+
+          # P99 超 1s 会让 kubectl 卡、控制器重试、部署变慢；超过 10s 基本等于不可用
+          - alert: APIServerLatencyP99High
+            expr: |
+              histogram_quantile(0.99,
+                sum by (le) (rate(apiserver_request_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) > 1
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "apiserver P99 延迟 > 1s"
+              description: "当前 {{ $value | humanizeDuration }}。WATCH/CONNECT 已排除。多数情况是 etcd 磁盘慢（fsync 高）或 list 请求打爆（某个控制器全量 list 大对象）。"
+
+          # 默认 --max-requests-inflight=400，到 300 说明已经接近排队
+          - alert: APIServerInflightHigh
+            expr: max(apiserver_current_inflight_requests) > 300
+            for: 5m
+            labels: {severity: warning}
+            annotations:
+              summary: "apiserver 并发请求 {{ $value }}，接近 400 上限"
+              description: "达到上限后请求会被限流（429），控制器与 kubectl 都会变慢。查是否有客户端在无分页地 list（如大量 CRD 全量 watch）。"
+
+      # ══ 4. 容量：PVC / 调度水位 ══════════════════════════════════════════════
+      - name: k8s-capacity
+        rules:
+          # kubelet_volume_stats_* 依赖 kubelet job 的 keep 正则包含 volume_stats（已修）
+          - alert: PVCUsageHigh
+            expr: |
+              kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes > 0.85
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} 使用率 > 85%"
+              description: "当前 {{ $value | humanizePercentage }}。日志/轨迹类 PVC（Loki、Tempo、Jaeger）写满后写入会失败但进程不一定退出，表现为「日志查不到」而不是「服务挂了」。查 retention 配置或扩容。"
+
+          # Pending 的 PVC 意味着 Pod 永远起不来（尤其 StatefulSet 会卡在第一个 Pod）
+          - alert: PVCPending
+            expr: kube_persistentvolumeclaim_status_phase{phase="Pending"} == 1
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} 一直 Pending"
+              description: "StorageClass 无法供给卷。single-node 环境常见原因：Longhorn 副本数配置大于节点数（应设 1）、节点磁盘不足、或 SC 名字写错。kubectl describe pvc 看 Events。"
+
+          # requests 是调度依据：超过 85% 后新 Pod 很容易 Pending
+          - alert: ClusterCPURequestsHigh
+            expr: |
+              sum(kube_pod_container_resource_requests{resource="cpu"})
+                / sum(kube_node_status_allocatable{resource="cpu"}) > 0.85
+            for: 30m
+            labels: {severity: warning}
+            annotations:
+              summary: "CPU requests 已占可分配量的 {{ $value | humanizePercentage }}"
+              description: "剩余空间不足以调度大规格 Pod。用 kubectl describe node 看 Allocated resources；核对是否有 requests 设得虚高的 Pod。"
+
+          - alert: ClusterMemoryRequestsHigh
+            expr: |
+              sum(kube_pod_container_resource_requests{resource="memory"})
+                / sum(kube_node_status_allocatable{resource="memory"}) > 0.85
+            for: 30m
+            labels: {severity: warning}
+            annotations:
+              summary: "内存 requests 已占可分配量的 {{ $value | humanizePercentage }}"
+              description: "内存 requests 超卖比 CPU 危险得多：一旦总量接近节点容量，会先 Pending 再 OOM。核对 JVM 服务的 -Xmx 与 limits 比例。"
+
+          - alert: PodDensityHigh
+            expr: |
+              sum(kube_pod_info) / sum(kube_node_status_allocatable{resource="pods"}) > 0.90
+            for: 30m
+            labels: {severity: warning}
+            annotations:
+              summary: "Pod 数量已占上限的 {{ $value | humanizePercentage }}"
+              description: "kubelet 默认每节点最多 110 个 Pod。到顶后新 Pod 一律 Pending 且原因显示为 Too many pods。清理 Completed/Failed 的 Job Pod 或调大 max-pods。"
+
+      # ══ 5. 工作负载：重启 / 未就绪 / 副本 / OOM / 节流 ═══════════════════════
+      - name: k8s-workload
         rules:
           - alert: PodCrashLooping
             expr: |
@@ -141,25 +333,49 @@ data:
             labels: {severity: warning}
             annotations:
               summary: "Pod 反复重启：{{ $labels.namespace }}/{{ $labels.pod }}"
-              description: "15 分钟内重启超过 2 次（容器 {{ $labels.container }}），查 kubectl logs --previous。"
+              description: "15 分钟内重启超过 2 次（容器 {{ $labels.container }}）。查 kubectl logs --previous 与 describe 的 Last State；启动即退多是配置/依赖问题（连不上 DB、Secret 缺失、探针过早）。"
 
+          # 排除已 Succeeded 的 Job Pod：它们天然 ready=false，不排会天天误报
           - alert: PodNotReady
-            expr: kube_pod_status_ready{condition="false"} == 1
+            expr: |
+              kube_pod_status_ready{condition="false"} == 1
+                and on (namespace, pod)
+              kube_pod_status_phase{phase=~"Pending|Running"} == 1
             for: 10m
             labels: {severity: warning}
             annotations:
               summary: "Pod 长时间 NotReady：{{ $labels.namespace }}/{{ $labels.pod }}"
-              description: "已持续 10 分钟未 Ready，看 describe 的 Events 与探针。"
+              description: "已持续 10 分钟未 Ready。readinessProbe 不通过时 Service 不会转发流量给它——即使进程活着也是「黑洞」。看 describe 的 Events 与探针配置（initialDelaySeconds 是否太短）。"
 
-          - alert: DeploymentReplicasMismatch
-            expr: |
-              kube_deployment_spec_replicas
-              != kube_deployment_status_replicas_available
+          # 旧版没有这条：Pending 卡住是最常见的「部署了但没生效」，而且没有任何告警
+          - alert: PodPendingTooLong
+            expr: kube_pod_status_phase{phase="Pending"} == 1
             for: 15m
             labels: {severity: warning}
             annotations:
-              summary: "副本数不一致：{{ $labels.namespace }}/{{ $labels.deployment }}"
-              description: "期望 {{ $labels.replicas }}，实际可用不足，检查调度/资源/镜像拉取。"
+              summary: "Pod 长时间 Pending：{{ $labels.namespace }}/{{ $labels.pod }}"
+              description: "15 分钟没能调度。kubectl describe pod 看 Events 里的原因：Insufficient cpu/memory（资源不足）、node(s) had untolerated taint、unbound PVC、镜像拉取失败。"
+
+          - alert: DeploymentReplicasMismatch
+            expr: |
+              kube_deployment_status_replicas_available
+                < on (namespace, deployment) kube_deployment_spec_replicas
+            for: 15m
+            labels: {severity: warning}
+            annotations:
+              summary: "副本数不足：{{ $labels.namespace }}/{{ $labels.deployment }}"
+              description: "可用副本少于期望。看 kubectl rollout status 与 ReplicaSet 事件；常见于镜像拉取失败（Harbor 凭据/网络）、探针不通过、资源不足。"
+
+          # StatefulSet 不会「部分可用」：一个副本起不来，后续全部阻塞（有序启动）
+          - alert: StatefulSetReplicasMismatch
+            expr: |
+              kube_statefulset_status_replicas_ready
+                < on (namespace, statefulset) kube_statefulset_replicas
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "StatefulSet 未全就绪：{{ $labels.namespace }}/{{ $labels.statefulset }}"
+              description: "就绪副本少于期望。有序启动下前一个 Pod 不 Ready 会阻塞后面的。优先查编号最小的那个未就绪 Pod，以及它的 PVC 是否 Bound。"
 
           - alert: PodOOMKilled
             expr: kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
@@ -167,9 +383,295 @@ data:
             labels: {severity: warning}
             annotations:
               summary: "容器被 OOM 杀掉：{{ $labels.namespace }}/{{ $labels.pod }}"
-              description: "容器 {{ $labels.container }} 上一次终止原因是 OOMKilled，调大 limits 或查内存泄漏。"
+              description: "容器 {{ $labels.container }} 上一次终止原因是 OOMKilled。注意这个序列在被新容器覆盖前一直存在，恢复后需要手动确认。调大 limits 或查内存泄漏（JVM 看 -Xmx 是否超过 limits）。"
 
-      # ── 4. 平台组件：登录入口、GitOps、看板自身 ───────────────────────────────
+          # cAdvisor 的 OOM 事件是「刚刚发生」的即时信号，比 last_terminated_reason 更实时
+          - alert: ContainerOOMEvent
+            expr: increase(container_oom_events_total[10m]) > 0
+            for: 1m
+            labels: {severity: warning}
+            annotations:
+              summary: "近 10 分钟发生 OOM：{{ $labels.namespace }}/{{ $labels.pod }}"
+              description: "容器 {{ $labels.container }} 触发 OOM Killer。与 PodOOMKilled 互补：这条在事件发生时就响，不等容器状态更新。"
+
+          # CPU 节流＝「有核但不给用」，表现是延迟毛刺而非 CPU 高，很容易被误判成网络问题。
+          # 必须叠加「实际用量 > 0.2 核」的守卫：CFS 是按 100ms 周期算的，limit 很小又爱短时突发的容器
+          # （node-exporter、cron 类）会被算出 80%~100% 的节流率，但实际只用了几十毫核，纯属误报。
+          - alert: ContainerCPUThrottledHigh
+            expr: |
+              (
+                sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_periods_total[5m]))
+                  / sum by (namespace, pod, container) (rate(container_cpu_cfs_periods_total[5m])) > 0.25
+              )
+              and on (namespace, pod, container)
+              (
+                sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!=""}[5m])) > 0.2
+              )
+            for: 15m
+            labels: {severity: warning}
+            annotations:
+              summary: "CPU 节流 > 25%：{{ $labels.namespace }}/{{ $labels.pod }}"
+              description: "容器 {{ $labels.container }} 有四分之一以上的调度周期被限流，且实际已用到 0.2 核以上。这是 limits 设太小的典型症状：P99 抖动、请求超时，但 kubectl top 显示 CPU 并不高。调大 limits 或查是否被 CPU 密集任务拖住。"
+
+          # 内存接近 limits 时下一步就是 OOMKilled，提前 10 分钟预警
+          - alert: ContainerMemoryNearLimit
+            expr: |
+              container_memory_working_set_bytes{container!=""}
+                / on (namespace, pod, container) kube_pod_container_resource_limits{resource="memory"} > 0.90
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "内存接近 limits：{{ $labels.namespace }}/{{ $labels.pod }}"
+              description: "working_set 已达 limits 的 {{ $value | humanizePercentage }}，再涨就会被 OOM Kill。注意 working_set 包含 page cache，比 RSS 高；若只是缓存高可以不管，否则调 limits。"
+
+          - alert: JobFailed
+            expr: kube_job_status_failed > 0
+            for: 5m
+            labels: {severity: warning}
+            annotations:
+              summary: "Job 执行失败：{{ $labels.namespace }}/{{ $labels.job_name }}"
+              description: "失败次数 {{ $value }}。kubectl logs job/<name> 看退出码；迁移类 Job（Helm hook、DB init）失败会导致后续部署卡住，需要人工介入。"
+
+      # ══ 6. 网关：ingress-nginx ═══════════════════════════════════════════════
+      - name: k8s-ingress
+        rules:
+          - alert: IngressNginxDown
+            expr: up{job="ingress-nginx"} == 0
+            for: 1m
+            labels: {severity: critical}
+            annotations:
+              summary: "ingress-nginx 指标不可达"
+              description: "抓不到 10254/metrics。注意这只说明指标端口不通，网关可能还在转发流量；但看不到指标就无法判断入口健康。查 controller Pod 与 --enable-metrics 参数、metrics Service 端口是否被覆盖。"
+
+          # 配置重载失败＝改了 Ingress/Secret 但不生效，最容易「以为改了其实没改」
+          - alert: IngressConfigReloadFailed
+            expr: nginx_ingress_controller_config_last_reload_successful == 0
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "ingress-nginx 配置重载失败"
+              description: "新配置没有生效，集群还在用旧的转发规则。kubectl logs -n ingress-nginx deploy/ingress-nginx-controller | grep -i error 找 nginx -t 的报错（常见：重复的 server_name、非法 annotation、证书 Secret 不存在）。"
+
+      # ══ 7. DNS：CoreDNS ══════════════════════════════════════════════════════
+      - name: k8s-dns
+        rules:
+          # DNS 挂了的表现是「所有服务互相调不通」，但 Pod 都是 Running，极易误判成应用故障
+          - alert: CoreDNSDown
+            expr: up{job="coredns"} == 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: "CoreDNS 指标不可达"
+              description: "抓不到 9153/metrics。若 CoreDNS 真挂了，集群内所有 Service 域名解析都会失败，表现为大面积 5xx 与超时，但 Pod 状态全绿。先 kubectl -n kube-system get pod -l k8s-app=kube-dns。"
+
+          # SERVFAIL 是「解析请求收到但给不出答案」：上游不可达、转发环路、或 CoreDNS 自身过载
+          - alert: CoreDNSServfailRateHigh
+            expr: |
+              sum(rate(coredns_dns_responses_total{rcode="SERVFAIL"}[5m]))
+                / sum(rate(coredns_dns_responses_total[5m])) > 0.05
+              and sum(rate(coredns_dns_responses_total[5m])) > 1
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "CoreDNS SERVFAIL 比例 > 5%"
+              description: "当前 {{ $value | humanizePercentage }}。查 Corefile 的 forward 上游是否可达、是否有域名被错误地转发到外部 DNS。业务侧表现为「偶发 UnknownHostException」。"
+
+          # 解析超过 100ms 就会显著拖慢所有服务间的首次调用
+          - alert: CoreDNSLatencyP99High
+            expr: |
+              histogram_quantile(0.99,
+                sum by (le) (rate(coredns_dns_request_duration_seconds_bucket[5m]))) > 0.1
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "CoreDNS P99 解析延迟 > 100ms"
+              description: "当前 {{ $value | humanizeDuration }}。常见原因：CoreDNS 副本太少被 QPS 打满、上游 DNS 慢、开启了不必要的缓存未命中。可加 cache 30 并扩副本。"
+
+      # ══ 8. Istio 网格 ════════════════════════════════════════════════════════
+      - name: istio-mesh
+        rules:
+          # istiod 挂了不影响已有连接（数据面缓存仍在），但新 Pod 注入、证书轮换、配置下发全部停止
+          - alert: IstiodDown
+            expr: up{job="istio-istiod"} == 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: "istiod 指标不可达"
+              description: "控制面不可用。已有 sidecar 还能按旧配置转发，但新 Pod 无法注入、证书到期无法轮换、VirtualService 改动不生效。查 istio-system 下 istiod Pod 与 leader 选举。"
+
+          # 成功率用 destination 侧统计（source 侧会重复计数，且看不到被拒绝的入站）
+          - alert: IstioSuccessRateLow
+            expr: |
+              sum(rate(istio_requests_total{reporter="destination",response_code!~"5.."}[5m]))
+                / sum(rate(istio_requests_total{reporter="destination"}[5m])) < 0.99
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "网格整体成功率 < 99%（当前 {{ $value | humanizePercentage }}）"
+              description: "全网格视角，用于判断「是不是大面积故障」。按 destination_workload 下钻：sum by (destination_workload) (rate(istio_requests_total{reporter=\"destination\",response_code=~\"5..\"}[5m]))。"
+
+          # 单位是毫秒（istio_request_duration_milliseconds_bucket）
+          - alert: IstioLatencyP95High
+            expr: |
+              histogram_quantile(0.95,
+                sum by (le) (rate(istio_request_duration_milliseconds_bucket{reporter="destination"}[5m]))) > 500
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "网格 P95 延迟 {{ $value }}ms > 500ms"
+              description: "排除个别慢接口后仍高，说明是基础设施问题（节点负载、DNS、连接池）。用 traces 按 service 拆分定位，别只看平均值。"
+
+          # sidecar 证书默认 TTL 是 24 小时、在约 50% 时就轮换，所以「剩余 < 3 天」永远成立 ——
+          # 第一版就踩了这个坑（实测 6 个 sidecar 剩余 0.6~0.97 天，属于完全正常）。
+          # 正确的判据是「轮换没发生」：只剩不到 1 小时说明已经错过了 11 个轮换窗口，下一步就是全部 503。
+          - alert: IstioCertExpiringSoon
+            expr: min(istio_agent_cert_expiry_seconds) < 3600
+            for: 10m
+            labels: {severity: critical}
+            annotations:
+              summary: "sidecar 证书剩余不足 1 小时（轮换已失效）"
+              description: "最小值 {{ $value | humanizeDuration }}，而正常值应该在 12~24 小时之间。说明 sidecar 拿不到新证书：查 sidecar 到 istiod 的 15012 连通性、istiod 的 CA（自签或 cert-manager）是否可用、istiod 日志里的 CSR 报错。过期后 mTLS 全断，表现为 503 UF。"
+
+          # 监听器冲突：同一个端口被两条规则抢，配置会被静默丢弃，表现为「规则写了但没生效」
+          - alert: IstioListenerConflict
+            expr: pilot_conflict_inbound_listener > 0
+            for: 15m
+            labels: {severity: warning}
+            annotations:
+              summary: "istiod 检测到入站监听器冲突"
+              description: "存在 {{ $value }} 个冲突。通常是多个 VirtualService 绑定同一 host 且端口重复，或 ServiceEntry 与 Service 端口撞车。istioctl analyze -A 能直接指出冲突对象。"
+
+      # ══ 9. 业务 SLO：三语言微服务的 RED ══════════════════════════════════════
+      - name: app-slo
+        rules:
+          - alert: AppErrorRateHigh
+            expr: |
+              sum by (destination_workload, destination_workload_namespace) (
+                rate(istio_requests_total{reporter="destination",response_code=~"5.."}[5m]))
+                /
+              sum by (destination_workload, destination_workload_namespace) (
+                rate(istio_requests_total{reporter="destination"}[5m])) > 0.05
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "{{ $labels.destination_workload }} 5xx 比例 > 5%"
+              description: "namespace={{ $labels.destination_workload_namespace }}，当前 {{ $value | humanizePercentage }}。先看该服务的日志与 traces，再确认依赖（DB/Redis/下游服务）是否正常；5xx 集中在新版本上就回滚。"
+
+          - alert: AppLatencyP95High
+            expr: |
+              histogram_quantile(0.95,
+                sum by (le, destination_workload) (
+                  rate(istio_request_duration_milliseconds_bucket{reporter="destination"}[5m]))) > 800
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "{{ $labels.destination_workload }} P95 延迟 {{ $value }}ms > 800ms"
+              description: "P95 已明显劣化。查该服务的 JVM GC（看 app-red 看板的 GC 面板）、DB 慢查询、以及是否被 CPU 节流（ContainerCPUThrottledHigh）。"
+
+          # 链路侧的错误率，与 istio_requests_total 互补：能覆盖非 HTTP 调用（gRPC/DB 客户端 span）
+          - alert: AppTraceErrorRateHigh
+            expr: |
+              sum(rate(traces_service_graph_request_failed_total[5m]))
+                / sum(rate(traces_service_graph_request_total[5m])) > 0.05
+            for: 15m
+            labels: {severity: warning}
+            annotations:
+              summary: "服务调用图错误率 > 5%（当前 {{ $value | humanizePercentage }}）"
+              description: "基于 Tempo 的 service graph。按 client/server 下钻找失败边：sum by (client, server) (rate(traces_service_graph_request_failed_total[5m]))。能发现 HTTP 指标看不到的依赖故障。"
+
+      # ══ 10. 可观测栈自身 ═════════════════════════════════════════════════════
+      - name: observability-self
+        rules:
+          # 这些告警有个天然缺陷：Prometheus 自己挂了就发不出来。所以真正兜底靠外部探活
+          # （grafana 的 alerting 或宿主机 cron 打 /-/ready），这条规则的价值是「重启后立刻发现数据断了」
+          - alert: PrometheusDown
+            expr: up{job="prometheus"} == 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: "Prometheus 自抓取失败"
+              description: "Prometheus 抓不到自己。若是刚重启，属正常窗口；持续 2 分钟说明 Prometheus 内部异常（OOM、TSDB 损坏）。查 Pod 的 Last State 与 prometheus_tsdb_* 日志。"
+
+          # ConfigMap 改了但热加载失败是很常见的坑：以为规则已生效，其实还在跑旧规则
+          - alert: PrometheusConfigReloadFailed
+            expr: prometheus_config_last_reload_successful == 0
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "Prometheus 配置热加载失败"
+              description: "最后修改的配置没生效，告警规则或抓取配置仍是旧的。curl 一下 /-/ready 与 /api/v1/status/config 对比；常见原因：ConfigMap 里 YAML 缩进错误、rule_files 路径不存在。"
+
+          # 压实失败会让 TSDB 块越积越多，最终查询超时、磁盘暴涨
+          - alert: PrometheusTSDBCompactionFailing
+            expr: increase(prometheus_tsdb_compactions_failed_total[1h]) > 0
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "TSDB 压实失败 {{ $value }} 次/小时"
+              description: "压实失败会导致 block 堆积与查询变慢。查 Prometheus 日志里的 level=error 与磁盘空间；磁盘满或 WAL 损坏是最常见原因。"
+
+          - alert: PrometheusRuleEvaluationSlow
+            expr: prometheus_rule_group_last_duration_seconds > 5
+            for: 15m
+            labels: {severity: warning}
+            annotations:
+              summary: "规则组 {{ $labels.rule_group }} 评估耗时 > 5s"
+              description: "评估过慢会推迟告警判定（for 的时间窗口失真）。检查该组表达式是否扫了过多序列、是否用了无标签过滤的聚合。"
+
+          # 告警链路断在最后一公里是最讽刺的故障：规则都正常，但通知发不出去
+          - alert: AlertmanagerDown
+            expr: up{job="alertmanager"} == 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: "Alertmanager 指标不可达"
+              description: "抓不到 9093/metrics。Alertmanager 挂了不影响规则评估，但所有告警都发不出去——等于静默。查 Pod 与 9093 端口。"
+
+          - alert: AlertmanagerNotifyFailing
+            expr: sum by (integration) (rate(alertmanager_notifications_failed_total[10m])) > 0
+            for: 10m
+            labels: {severity: critical}
+            annotations:
+              summary: "告警通知发送失败（{{ $labels.integration }}，{{ $value | humanize }} 次/秒）"
+              description: "规则在响但消息送不到人 = 等于没告警。按 integration 先看是哪个出口：webhook 类是 route.receiver 指向的地址不可达（本环境当前是 aiops → 192.168.200.12:8095，实测该端口无监听）；wechat/dingtalk 类是 bridge Pod 没起或机器人 webhook 失效。修好后用 amtool alert add 造一条测试告警验证端到端。"
+
+          - alert: LokiDown
+            expr: up{job="loki"} == 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: "Loki 指标不可达"
+              description: "抓不到 3100/metrics。Loki 挂了不影响采集（OTel Collector 会重试/丢数据），但 Grafana 的日志面板全部报错、告警排查失去日志依据。查 loki Pod 与 PVC 是否写满。"
+
+          - alert: TempoDown
+            expr: up{job="tempo"} == 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: "Tempo 指标不可达"
+              description: "抓不到 3200/metrics。链路查询与服务拓扑会同时失效。查 tempo Pod 与 ingester 是否正常 flush 到对象存储/local。"
+
+          - alert: JaegerDown
+            expr: up{job="jaeger"} == 0
+            for: 2m
+            labels: {severity: warning}
+            annotations:
+              summary: "Jaeger 指标不可达"
+              description: "抓不到 8888/metrics。Jaeger UI 不可用时仍可从 Grafana/Tempo 查链路，所以定为 warning。查 jaeger Pod 与 badger PVC。"
+
+          # otelcol_exporter_send_failed_spans 在本环境不存在，改用「收进来但没发出去」推导
+          - alert: TracePipelineBroken
+            expr: |
+              sum(rate(otelcol_receiver_accepted_spans[5m])) > 0
+                and
+              sum(rate(otelcol_exporter_sent_spans[5m])) == 0
+            for: 15m
+            labels: {severity: warning}
+            annotations:
+              summary: "链路管道堵塞：Span 收得进、发不出"
+              description: "Collector 在接收 span 但没有任何导出成功的记录。查 exporter 目标（Tempo/Jaeger）是否可达、队列是否满。此时 traces 面板会「看起来没流量」，实际是数据丢了。"
+
+      # ══ 11. 平台组件 ═════════════════════════════════════════════════════════
       - name: corp-platform
         rules:
           - alert: KeycloakDown
@@ -178,7 +680,7 @@ data:
             labels: {severity: critical}
             annotations:
               summary: "Keycloak 指标不可达（SSO 入口风险）"
-              description: "keycloak-metrics:9000 抓不到，先确认 Pod 与管理端口；SSO 挂了 6 个系统都进不去。"
+              description: "keycloak-metrics:9000 抓不到。SSO 挂了 6 个系统都进不去（GitLab/Jenkins/Sonar/Artifactory/ArgoCD/Grafana）。先确认 Pod 与管理端口 9000 是否监听。"
 
           - alert: ArgoCDAppNotSynced
             expr: argocd_app_info{sync_status!="Synced"} == 1
@@ -186,7 +688,7 @@ data:
             labels: {severity: warning}
             annotations:
               summary: "ArgoCD 应用未同步：{{ $labels.name }}"
-              description: "sync_status={{ $labels.sync_status }}，看 Application 的 Conditions 与 deploy 分支提交。"
+              description: "sync_status={{ $labels.sync_status }}。OutOfSync 超 10 分钟说明自动同步失败：看 Application 的 Conditions，多为 manifest 校验失败或 deploy 分支有冲突。"
 
           - alert: ArgoCDAppDegraded
             expr: (argocd_app_info{health_status!="Healthy"} or argocd_app_info{health_status=""}) == 1
@@ -194,7 +696,7 @@ data:
             labels: {severity: warning}
             annotations:
               summary: "ArgoCD 应用不健康：{{ $labels.name }}"
-              description: "health_status={{ $labels.health_status }}，查对应 ns 的 Pod 与事件。"
+              description: "health_status={{ $labels.health_status }}。Degraded 说明资源已创建但未达成期望状态，查对应 ns 的 Pod 与事件；Missing 说明资源被手工删除，需要 sync 或排查是否有人绕过 GitOps。"
 
           - alert: GrafanaDown
             expr: up{job="grafana"} == 0
@@ -202,79 +704,9 @@ data:
             labels: {severity: warning}
             annotations:
               summary: "Grafana 指标不可达"
-              description: "grafana:3000 /metrics 抓不到，看板入口 https://grafana.corp.local 可能已 502。"
+              description: "grafana:3000/metrics 抓不到，看板入口 https://grafana.corp.local 可能已 502。注意 Grafana 同时是本环境唯一的可视化入口，挂了就只能靠 Prometheus API 查数据。"
 
-      # ── 5. 自监控：Prometheus 自身规则评估异常（防止"监控瞎了没人知道"） ────────
-      - name: corp-selfmon
-        rules:
-          - alert: PrometheusRuleEvaluationSlow
-            expr: prometheus_rule_group_last_duration_seconds > 5
-            for: 15m
-            labels: {severity: warning}
-            annotations:
-              summary: "规则评估耗时 > 5s（组 {{ $labels.rule_group }}）"
-              description: "查询过重会拖慢告警判定，检查该组表达式是否扫了过多序列。"
-
-
-      # ── 6. MySQL 双节点 HA（ha-agent 自己上报的状态机与复制健康） ─────────────
-      - name: corp-mysql-ha
-        rules:
-          - alert: MySQLHAAgentDown
-            expr: up{job="mysql-ha-agent"} == 0
-            for: 3m
-            labels: {severity: critical}
-            annotations:
-              summary: "ha-agent 抓不到：{{ $labels.node }}"
-              description: "Agent /metrics 不可达，空间切换已失去判定能力，检查 Pod 与 /healthz。"
-
-          - alert: MySQLHAReplicaError
-            expr: ha_agent_replica_error > 0
-            for: 2m
-            labels: {severity: critical}
-            annotations:
-              summary: "复制链路报错：{{ $labels.node }}"
-              description: "SHOW REPLICA STATUS 的 Last_IO_Error/Last_SQL_Error 非空，读入口应已被摘除，查 /status 与 MySQL 错误日志。"
-
-          - alert: MySQLHAGtidGap
-            expr: ha_agent_gtid_gap_tx > 20
-            for: 5m
-            labels: {severity: warning}
-            annotations:
-              summary: "副本积压未执行事务：{{ $labels.node }}"
-              description: "Retrieved 超前 Executed 已达 {{ $value }} 个事务，SQL 线程跟不上，读流量随时可能因 lag 被摘。"
-
-          - alert: MySQLHAErrantUUID
-            expr: ha_agent_errant_uuid_count > 0
-            for: 1m
-            labels: {severity: critical}
-            annotations:
-              summary: "副本出现 errant 事务：{{ $labels.node }}"
-              description: "gtid_executed 里出现主库/本机之外的 uuid，说明有人绕过复制写过副本，需按 README 的快照流程重建。"
-
-          - alert: MySQLHAGtidDiverge
-            expr: ha_agent_gtid_diverge > 0
-            for: 1m
-            labels: {severity: critical}
-            annotations:
-              summary: "副本 GTID 与主库不一致：{{ $labels.node }}"
-              description: "本机 gtid_executed 不是主库子集，或出现第三个 uuid。/health/ro 已摘除读流量，按 README 的快照 + gtid_purged 流程重建。"
-
-          - alert: MySQLHAFailoverBurst
-            expr: increase(ha_agent_failover_total[1h]) > 2
-            for: 5m
-            labels: {severity: warning}
-            annotations:
-              summary: "1 小时内切主超过 2 次：{{ $labels.node }}"
-              description: "频繁切主会放大抖动，查 ha_agent_gate_bypassed_total 与围栏失败计数。"
-
-          - alert: MySQLHASemisyncOff
-            expr: ha_agent_leader == 1 and on(node) ha_agent_semisync_on == 0
-            for: 10m
-            labels: {severity: warning}
-            annotations:
-              summary: "主库半同步已关闭：{{ $labels.node }}"
-              description: "没有健康副本时 Agent 会主动关闭半同步（正确行为）；若对端健康却仍为 0，查 /status 的 peer_replica_ok。"
-      # ── 7. 流水线（Jenkins 构建）─────────────────────────────────────────────
+      # ══ 12. 流水线 ═══════════════════════════════════════════════════════════
       # 序列来自 Jenkins prometheus 插件（job=jenkins，前缀 default_jenkins_*）
       # 语义：last_build_result 1=成功 0=失败；health_score 0~100（近期成功比例）
       - name: corp-jenkins-build
@@ -285,7 +717,7 @@ data:
             labels: {severity: critical}
             annotations:
               summary: "Jenkins 指标抓取中断"
-              description: "Prometheus 已连续 2 分钟抓不到 jenkins:8080/prometheus，构建与流水线看板会同时失真。"
+              description: "连续 2 分钟抓不到 jenkins-metrics:8080/prometheus，构建与流水线看板会同时失真。查 jenkins Pod 与 prometheus 插件是否还在启用。"
 
           - alert: JenkinsBuildFailed
             expr: default_jenkins_builds_last_build_result{jenkins_job=~".+"} == 0
@@ -296,12 +728,12 @@ data:
               description: "该任务最后一次构建结果为失败。先看控制台第一个 ERROR 段；门禁类失败（Sonar/单测）优先修代码，不要用跳过参数。"
 
           - alert: JenkinsBuildSlow
-            expr: max(default_jenkins_builds_last_build_duration_milliseconds{jenkins_job=~".+"}) > 900000
+            expr: max by (jenkins_job) (default_jenkins_builds_last_build_duration_milliseconds{jenkins_job=~".+"}) > 900000
             for: 5m
             labels: {severity: warning}
             annotations:
               summary: "构建耗时超过 15 分钟：{{ $labels.jenkins_job }}"
-              description: "最后一次构建耗时 {{ $value | humanizeDuration }}。常见原因：Sonar 引擎排队、镜像层拉取慢、rollout 超时。"
+              description: "最后一次构建耗时 {{ $value | humanizeDuration }}。常见原因：Sonar 引擎排队、镜像层拉取慢（Harbor 磁盘/网络）、rollout 超时。"
 
           - alert: JenkinsQueueBacklog
             expr: sum(default_jenkins_executors_queue_length) > 0
@@ -309,10 +741,11 @@ data:
             labels: {severity: warning}
             annotations:
               summary: "Jenkins 队列积压 {{ $value }} 个任务"
-              description: "执行器被占满或任务被 disableConcurrentBuilds 挡住，构建会排队等待。查 /manage 的 Build Queue 与执行器占用。"
+              description: "执行器被占满或被 disableConcurrentBuilds 挡住。查 /manage 的 Build Queue 与执行器占用；单个 Job 并发锁死时后续提交会无限排队。"
 
+          # 用 min by (jenkins_job) 保留任务名，否则 $labels.jenkins_job 为空、summary 里只剩 "= 0"
           - alert: JenkinsBuildHealthLow
-            expr: min(default_jenkins_builds_health_score{jenkins_job=~".+"}) < 50
+            expr: min by (jenkins_job) (default_jenkins_builds_health_score{jenkins_job=~".+"}) < 50
             for: 30m
             labels: {severity: warning}
             annotations:
