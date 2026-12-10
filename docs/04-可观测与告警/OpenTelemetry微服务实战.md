@@ -1743,17 +1743,55 @@ nodeGraph:
   enabled: true              # 打开节点图
 ```
 
-**在 Grafana 里把图调出来**
+**Grafana 11.3 的现实：Tempo 原生 Service Graph 视图用不了**
 
-数据源配好不等于图就有了，面板得自己加一个：
+先把我踩的坑说清楚，免得你也去撞。Grafana 11.3 内置的 Tempo 插件**不接受** `serviceMap` 查询类型：
 
-1. Grafana → Dashboards → New → New panel
-2. 右上角可视化类型选 **Node Graph**
-3. Data source 选 `Prometheus`（`prom-main`），查询填 `traces_service_graph_request_total`
-4. Node Graph 面板会自动按 `client` / `server` 两个标签连边；把 `connection_type` 加进 Legend 就能区分直连 / 走网关
+```bash
+curl -s -u admin:$GPW -X POST "http://$GIP:3000/api/ds/query" \
+  -H "Content-Type: application/json" \
+  -d '{"queries":[{"refId":"A","datasource":{"type":"tempo","uid":"tempo-main"},
+       "queryType":"serviceMap"}],"from":"now-1h","to":"now"}'
+# {"message":"unsupported query type: 'serviceMap'","statusCode":500}
+```
 
-图里会出现两类节点：`api-gateway`（应用自己的 span 算出来的）和 `api-gateway.otel-demo`（sidecar 的 span 算出来的）。
+`serviceGraphQuery` 也一样（HTTP 500、frames=0）。而同一套请求换成 `traceql` / `search` 都是 200 ——
+说明数据源本身完全正常，只是这个版本没带 Service Graph 视图。原生拓扑图要 Grafana 12 之后。
+
+**所以仓库里改成一个自建看板**：`manifests/monitoring/dashboards/otel-service-map.json`，
+5 个面板全部走 Prometheus 的 `traces_*` 指标，不依赖 Tempo 的图能力：
+
+| 面板 | 查询 |
+|---|---|
+| 服务调用关系（client → server，累计请求数），**表格** | `sum by (client, server, connection_type) (traces_service_graph_request_total)` |
+| 服务间请求速率 | `sum by (client, server) (rate(traces_service_graph_request_total[$__rate_interval]))` |
+| 服务间 P95 耗时（server 侧视角） | `histogram_quantile(0.95, sum by (le, client, server) (rate(traces_service_graph_request_server_seconds_bucket[$__rate_interval])))` |
+| 各服务 span 速率 | `sum by (service) (rate(traces_spanmetrics_calls_total[$__rate_interval]))` |
+| 服务间失败请求速率 | `sum by (client, server) (rate(traces_service_graph_request_failed_total[$__rate_interval]))` |
+
+装载（看板靠 ConfigMap 注入，走 `grafana-dashboards` 那套 provisioning）：
+
+```bash
+kubectl -n monitoring create cm grafana-dashboards \
+  --from-file=manifests/monitoring/dashboards/ --save-config=false --dry-run=client -o yaml \
+  | kubectl -n monitoring replace -f -
+```
+
+> `--save-config=false` 不能省。这个 CM 里已有的 `1860-node-exporter-full.json` 就有 362629 字节，
+> 再叠上 last-applied-configuration 注解会直接顶穿 262144 字节的上限，`replace` 报 invalid。
+> 如果现场是用"取现有 CM → 加 data key → replace"的方式，记得脚本里把 `annotations` 和 `managedFields` pop 掉。
+
+40 秒内（`updateIntervalSeconds: 30`）就能在 Grafana 的 Dashboards 里看到
+`OpenTelemetry / 服务拓扑与链路`（uid `otel-service-map`）。
+
+**表格里会出现两类节点**：`api-gateway`（应用自己的 span 算出来的）和 `api-gateway.otel-demo`（sidecar 的 span 算出来的）。
 两者**不是重复**——前者是"应用认为自己调用了谁"，后者是"网卡上实际发生了什么"，出问题时经常只有其中一个能反映真相。
+
+**如果你用的是 Grafana 12+**，直接 New panel → 可视化选 Node Graph → 数据源选 Tempo，
+查询类型里就有 Service Graph 了，上面这套表格可以丢掉。
+
+（想在 11.3 硬用 Node Graph，得把 `client`/`server` 用 `label_replace` 改写成面板认的 `source`/`target`。
+这条路我试到一半没打通，不写没验证过的命令。）
 
 ---
 
