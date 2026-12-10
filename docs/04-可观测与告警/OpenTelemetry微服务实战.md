@@ -1,34 +1,67 @@
 # OpenTelemetry 微服务实战：Go + Java + Python 三语言链路打通
 
-> 实测环境：单节点 K8s `pxe-boot-test-1`（K8s v1.32.13 / 8C 32.9GB）
+> 实测环境：单节点 K8s 
+>
+> `pxe-boot-test-1`
+>
+> （K8s v1.32.13 / 8C 32.9GB）
 > 实测时间：2026-12-10
-> 配套：`apps/otel-demo/`（源码）、`manifests` 直接 apply、`scripts/otel-demo/`（压测与截图）
-> 前置：《Jaeger分布式追踪》《OpenTelemetry可观测性》—— Jaeger 与 Collector 已就绪
+> 配套：
+>
+> `apps/otel-demo/`
+>
+> （源码）、
+>
+> `manifests`
+>
+>  直接 apply、
+>
+> `scripts/otel-demo/`
+>
+> （压测与截图）
+> 前置：《Jaeger 分布式追踪》《OpenTelemetry 可观测性》—— Jaeger 与 Collector 已就绪
 
----
+
+
+***
 
 ## 0. 这篇文档能让你做到什么
 
-前面两项已经装好了**后端**（Jaeger 存 trace、Collector 收数据），但一直在用 `curl` 手工往 4318 灌假 span 来验证。那验证的是"管道通不通"，不是"应用能不能用"。
+前面两项已经装好了**后端**（Jaeger 存 trace、Collector 收数据），但一直在用 `curl` 手工往 4318 灌假 span 来验证。那验证的是 "管道通不通"，不是 "应用能不能用"。
 
 这篇是**真实微服务项目**的完整落地：
 
-- 三个服务、三种语言、三种埋点范式，**一条 trace 串起来**
-- 下单 → 校验 → 扣款 → 落库，真实的业务链路，不是 echo 服务
-- 有真实的错误路径（10% 拒付），能在 Jaeger 里看到错误如何**从下游一路红到上游**
-- 压测数据：150 请求 / QPS 44.4 / P50 135ms / 5xx 为 0
 
-装完之后你能回答的问题从"Jaeger 装了没"变成：
 
-- 这个接口慢了 200ms，慢在网关、订单服务还是支付服务？
-- 用户说支付失败了，到底是被银行拒了还是我们代码报错？
-- 这条链路上 Redis 查询花了几毫秒？
+* 三个服务、三种语言、三种埋点范式，**一条 trace 串起来**
 
----
+* 下单 → 校验 → 扣款 → 落库，真实的业务链路，不是 echo 服务
+
+* 有真实的错误路径（10% 拒付），能在 Jaeger 里看到错误如何**从下游一路红到上游**
+
+* 压测数据：150 请求 / QPS 44.4 / P50 135ms / 5xx 为 0
+
+装完之后你能回答的问题从 "Jaeger 装了没" 变成：
+
+
+
+* 这个接口慢了 200ms，慢在网关、订单服务还是支付服务？
+
+* 用户说支付失败了，到底是被银行拒了还是我们代码报错？
+
+* 这条链路上 Redis 查询花了几毫秒？
+
+* 日志里看到一个 `trace_id`，**点一下就跳到这条链路的瀑布图**（10.3 节）
+
+
+
+***
 
 ## 1. 架构与设计决策
 
 ### 1.1 链路全貌
+
+
 
 ```
                         ┌─────────────────────────────────────────┐
@@ -76,49 +109,61 @@
 
 三种语言在 OTel 生态里正好代表三条主流路线：
 
-| 语言 | 埋点方式 | 代码改动量 | 代表场景 |
-|---|---|---|---|
-| Go | SDK 手工 + `otelhttp` 中间件 | 中（十几行装配 + 每处业务加 span） | 新写的网关、边车、基础设施组件 |
-| Java | `-javaagent` 零代码 | **0**（只加启动参数） | 存量 Spring Boot 系统 |
-| Python | SDK + 自动 instrumentation + 手工 span | 小（初始化十几行） | 数据服务、脚本类服务 |
+
+
+| 语言     | 埋点方式                               | 代码改动量                 | 代表场景              |
+| ------ | ---------------------------------- | --------------------- | ----------------- |
+| Go     | SDK 手工 + `otelhttp` 中间件            | 中（十几行装配 + 每处业务加 span） | 新写的网关、边车、基础设施组件   |
+| Java   | `-javaagent` 零代码                   | **0**（只加启动参数）         | 存量 Spring Boot 系统 |
+| Python | SDK + 自动 instrumentation + 手工 span | 小（初始化十几行）             | 数据服务、脚本类服务        |
 
 **这三行几乎覆盖了企业里 80% 的接入诉求。** 会了这三个，剩下的 Rust/Node/.NET 都是同一套思路换语法。
 
 ### 1.3 为什么没有 MySQL
 
-原本想加 MySQL 让链路更像"真电商"，但**节点 CPU requests 已经 92%**（部署前剩 770m，Jaeger 又吃掉 200m）。MySQL 单实例 requests 至少 500m，加不进去。
+原本想加 MySQL 让链路更像 "真电商"，但**节点 CPU requests 已经 92%**（部署前剩 770m，Jaeger 又吃掉 200m）。MySQL 单实例 requests 至少 500m，加不进去。
 
-替代方案：用 **Redis 同时承担"订单存储"和"幂等键"**。好处是：
+替代方案：用 **Redis 同时承担 "订单存储" 和 "幂等键"**。好处是：
 
-- 一个 `redis:7-alpine` 只要 50m / 64Mi
-- Redis 的 `GET` / `SETEX` 在 trace 里照样是清晰的 DB 类 span，**教学效果和 MySQL 一样**
-- 少一个组件，少一处故障点
+
+
+* 一个 `redis:7-alpine` 只要 50m / 64Mi
+
+* Redis 的 `GET` / `SETEX` 在 trace 里照样是清晰的 DB 类 span，**教学效果和 MySQL 一样**
+
+* 少一个组件，少一处故障点
 
 这个取舍写进代码注释里了。真实项目当然该用 MySQL，那时候 span 会变成 `SELECT orders`，形状完全一样。
 
 ### 1.4 资源账（这是最硬的约束）
 
-| 组件 | requests | limits | 实测占用（`kubectl top`） |
-|---|---|---|---|
-| redis | 50m / 64Mi | 200m / 128Mi | 7m / 12Mi |
-| payment-service (Python) | 100m / 192Mi | 500m / 384Mi | 3m / 43Mi |
-| order-service (Java) | 150m / 512Mi | 800m / 768Mi | 2m / 284Mi |
-| api-gateway (Go) | 100m / 128Mi | 500m / 256Mi | 1m / 6Mi |
-| **合计** | **400m / 896Mi** | 2000m / 1544Mi | **13m / 345Mi** |
+
+
+| 组件                       | requests         | limits         | 实测占用（`kubectl top`） |
+| ------------------------ | ---------------- | -------------- | ------------------- |
+| redis                    | 50m / 64Mi       | 200m / 128Mi   | 7m / 12Mi           |
+| payment-service (Python) | 100m / 192Mi     | 500m / 384Mi   | 3m / 43Mi           |
+| order-service (Java)     | 150m / 512Mi     | 800m / 768Mi   | 2m / 284Mi          |
+| api-gateway (Go)         | 100m / 128Mi     | 500m / 256Mi   | 1m / 6Mi            |
+| **合计**                   | **400m / 896Mi** | 2000m / 1544Mi | **13m / 345Mi**     |
 
 实测占用远低于 requests —— 这是好事（有突发余量），但注意**调度是按 requests 算的**，所以哪怕实际只用 13m，节点也得先腾出 400m 才能把这套东西塞进去。
 
-`cpu` 这一列在空载时几乎是 0，压测跑到 QPS 44 时 api-gateway 会涨到 60~80m、order-service 到 120m 左右（Java 吃 CPU 最多）。
+`cpu` 这一列在空载时几乎是 0，压测跑到 QPS 44 时 api-gateway 会涨到 60\~80m、order-service 到 120m 左右（Java 吃 CPU 最多）。
 
 部署后节点 CPU requests 从 92% 变成 **97%（7830m/8000m）**，**这是这套集群当前最紧的地方**，再加任何组件前先 `kubectl describe node` 看一眼。
 
-Java 给 512Mi 是因为 Spring Boot 空跑就要 300~400Mi。用 `-XX:MaxRAMPercentage=70` 让它按 limit 自己算堆，比写死 `-Xmx350m` 更能适应后续调规格。
+Java 给 512Mi 是因为 Spring Boot 空跑就要 300\~400Mi。用 `-XX:MaxRAMPercentage=70` 让它按 limit 自己算堆，比写死 `-Xmx350m` 更能适应后续调规格。
 
----
+
+
+***
 
 ## 2. 三个服务详解
 
 源码在 `apps/otel-demo/`，一共 21 个文件，都能独立读懂。
+
+
 
 ```
 apps/otel-demo/
@@ -150,7 +195,9 @@ apps/otel-demo/
 
 核心是这三处：
 
-```go
+
+
+```
 // ① 出站客户端被 otelhttp 包了一层
 //    从此所有经过它的请求都会自动产生 CLIENT span，
 //    并自动注入 traceparent 头 —— 跨语言串联全靠这一行
@@ -172,31 +219,37 @@ func calcDiscount(ctx context.Context, req *CheckoutRequest) float64 {
 }
 ```
 
-**为什么 `calcDiscount` 这种纯内存计算也值得开 span？**
+**为什么&#x20;**`calcDiscount`**&#x20;这种纯内存计算也值得开 span？**
 
-因为当客诉说"这个用户明明该打 9 折"时，你需要的是**可查询的证据**，而不是翻日志猜。现在直接在 Jaeger 里点开 `gateway.calc_discount`，`discount.rate=0.10`、`user.level=2` 白纸黑字。
+因为当客诉说 "这个用户明明该打 9 折" 时，你需要的是**可查询的证据**，而不是翻日志猜。现在直接在 Jaeger 里点开 `gateway.calc_discount`，`discount.rate=0.10`、`user.level=2` 白纸黑字。
 
 **一个必须知道的细节**：
 
-```go
+
+
+```
 httpReq, _ := http.NewRequestWithContext(ctx, ...)   // 必须带 ctx
 ```
 
-如果写成 `http.NewRequest`（没有 ctx），otelhttp 的 Transport 拿不到当前 span，会把这次调用变成一条**全新的、孤立的 trace** —— 表现就是"网关有 trace、订单服务也有 trace，但点不进去，两条对不上"。这是 Go 接 OTel 最高频的错误。
+如果写成 `http.NewRequest`（没有 ctx），otelhttp 的 Transport 拿不到当前 span，会把这次调用变成一条**全新的、孤立的 trace** —— 表现就是 "网关有 trace、订单服务也有 trace，但点不进去，两条对不上"。这是 Go 接 OTel 最高频的错误。
 
 ### 2.2 order-service（Java）：零代码埋点
 
 **这个服务一行埋点代码都没写。** 全部靠 Dockerfile 里的启动参数：
 
-```dockerfile
+
+
+```
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS \
   -javaagent:/opt/otel/opentelemetry-javaagent.jar \
   -jar /app/app.jar"]
 ```
 
-加上四个环境变量，Spring MVC、RestClient、Lettuce(Redis) 就全部有 span 了：
+加上四个环境变量，Spring MVC、RestClient、Lettuce (Redis) 就全部有 span 了：
 
-```yaml
+
+
+```
 - name: OTEL_SERVICE_NAME
   value: "order-service"
 - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -214,7 +267,9 @@ ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS \
 
 **javaagent 的 jar 从哪来？** 不要从 GitHub releases 下（内网大概率不通）。在 `pom.xml` 里用 `maven-dependency-plugin` 在构建期从 Maven Central 拉到 `target/`，Dockerfile 再 COPY 进镜像：
 
-```xml
+
+
+```
 <artifactItem>
   <groupId>io.opentelemetry.javaagent</groupId>
   <artifactId>opentelemetry-javaagent</artifactId>
@@ -225,26 +280,32 @@ ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS \
 
 **手工埋点（可选，只加了一个注解）**：
 
-```java
+
+
+```
 @WithSpan("order.place")
 public OrderResponse placeOrder(@SpanAttribute("order.user_id") String userId, ...)
 ```
 
-注意 `@WithSpan` **必须配合 javaagent 才生效**。没有 agent 时注解被静默忽略——不报错、不告警，很容易以为自己配错了。这是 Java 侧最容易踩的坑。
+注意 `@WithSpan` **必须配合 javaagent 才生效**。没有 agent 时注解被静默忽略 —— 不报错、不告警，很容易以为自己配错了。这是 Java 侧最容易踩的坑。
 
 **日志与 trace 关联**：`logback-spring.xml` 里把 MDC 的 `trace_id` 打进每行日志：
+
+
 
 ```
 2026-12-10 20:38:39.830 INFO [http-nio-8080-exec-3] [trace_id=08b237e4aa0b696b4e60f49d49b922ae span_id=cac8...] c.c.o.s.OrderService - order placed
 ```
 
-有了这个，在 Loki 里 grep 一个 trace_id 就能捞到三个服务各自打的日志。
+有了这个，在 Loki 里 grep 一个 trace\_id 就能捞到三个服务各自打的日志。
 
 ### 2.3 payment-service（Python）：自动 + 手工
 
 初始化是标准三段式（和 Go/Java 概念完全一样，只是语法不同）：
 
-```python
+
+
+```
 provider = TracerProvider(resource=Resource.create({"service.name": "payment-service", ...}))
 provider.add_span_processor(BatchSpanProcessor(
     OTLPSpanExporter(endpoint=OTEL_ENDPOINT, insecure=True),
@@ -254,11 +315,13 @@ trace.set_tracer_provider(provider)
 FastAPIInstrumentor.instrument_app(app, excluded_urls="healthz,metrics")
 ```
 
-**`excluded_urls` 这一行非常关键**：kubelet 每 10 秒探活一次 `/healthz`，不排除的话这些无意义请求会疯狂刷 trace，把真正的业务链路挤出列表。这是上线后最常见的"trace 泛滥"原因。
+`excluded_urls`**&#x20;这一行非常关键**：kubelet 每 10 秒探活一次 `/healthz`，不排除的话这些无意义请求会疯狂刷 trace，把真正的业务链路挤出列表。这是上线后最常见的 "trace 泛滥" 原因。
 
-**手工 span 只用在"银行调用"上**，因为它是纯模拟的外部系统（没有真实 HTTP，自动埋点看不见它）：
+**手工 span 只用在 "银行调用" 上**，因为它是纯模拟的外部系统（没有真实 HTTP，自动埋点看不见它）：
 
-```python
+
+
+```
 with tracer.start_as_current_span("bank.gateway_call") as span:
     span.set_attribute("bank.name", "CORP-MOCK-BANK")
     span.set_attribute("bank.amount", req.amount)
@@ -275,51 +338,63 @@ with tracer.start_as_current_span("bank.gateway_call") as span:
 
 用 `await asyncio.sleep` 而不是 `time.sleep`：后者会阻塞事件循环，压测时所有请求串行，看起来像服务卡死。
 
----
+
+
+***
 
 ## 3. 三种埋点范式对比（核心章节）
 
-同样一条"调用下游 HTTP"的动作，三种语言分别怎么记录：
+同样一条 "调用下游 HTTP" 的动作，三种语言分别怎么记录：
 
 ### 3.1 代码量对比
 
-| | Go | Java | Python |
-|---|---|---|---|
-| 初始化 | ~40 行（`initTracer`） | 0 行 | ~25 行（`init_tracing`） |
-| 入站 span | `otelhttp.NewHandler(...)` 包一层 | 自动 | `FastAPIInstrumentor` 一行 |
-| 出站 span | `otelhttp.NewTransport` 包 client | 自动 | 自动 |
-| 手工业务 span | `tracer.Start(ctx, "name")` | `@WithSpan("name")` | `with tracer.start_as_current_span("name")` |
-| 加属性 | `span.SetAttributes(...)` | `@SpanAttribute` | `span.set_attribute(...)` |
-| 错误标记 | `span.SetStatus(codes.Error, msg)` | 状态码自动 + 手工补 | `span.set_status(Status(StatusCode.ERROR, msg))` |
+
+
+|           | Go                                 | Java                | Python                                           |
+| --------- | ---------------------------------- | ------------------- | ------------------------------------------------ |
+| 初始化       | \~40 行（`initTracer`）               | 0 行                 | \~25 行（`init_tracing`）                           |
+| 入站 span   | `otelhttp.NewHandler(...)` 包一层     | 自动                  | `FastAPIInstrumentor` 一行                         |
+| 出站 span   | `otelhttp.NewTransport` 包 client   | 自动                  | 自动                                               |
+| 手工业务 span | `tracer.Start(ctx, "name")`        | `@WithSpan("name")` | `with tracer.start_as_current_span("name")`      |
+| 加属性       | `span.SetAttributes(...)`          | `@SpanAttribute`    | `span.set_attribute(...)`                        |
+| 错误标记      | `span.SetStatus(codes.Error, msg)` | 状态码自动 + 手工补         | `span.set_status(Status(StatusCode.ERROR, msg))` |
 
 ### 3.2 概念映射（值得背下来）
 
-| OTel 概念 | Go | Java | Python |
-|---|---|---|---|
-| TracerProvider | `sdktrace.NewTracerProvider` | `OpenTelemetrySdk.builder()` | `TracerProvider()` |
-| Exporter | `otlptracegrpc.New` | javaagent 自动配 | `OTLPSpanExporter` |
-| Resource | `resource.New(WithAttributes...)` | `OTEL_RESOURCE_ATTRIBUTES` 环境变量 | `Resource.create({...})` |
-| Sampler | `WithSampler(ParentBased(...))` | `OTEL_TRACES_SAMPLER` 环境变量 | `Sampler` 参数 |
-| 传播器 | `SetTextMapPropagator(TraceContext{})` | javaagent 默认 W3C | 默认 W3C |
+
+
+| OTel 概念        | Go                                     | Java                            | Python                   |
+| -------------- | -------------------------------------- | ------------------------------- | ------------------------ |
+| TracerProvider | `sdktrace.NewTracerProvider`           | `OpenTelemetrySdk.builder()`    | `TracerProvider()`       |
+| Exporter       | `otlptracegrpc.New`                    | javaagent 自动配                   | `OTLPSpanExporter`       |
+| Resource       | `resource.New(WithAttributes...)`      | `OTEL_RESOURCE_ATTRIBUTES` 环境变量 | `Resource.create({...})` |
+| Sampler        | `WithSampler(ParentBased(...))`        | `OTEL_TRACES_SAMPLER` 环境变量      | `Sampler` 参数             |
+| 传播器            | `SetTextMapPropagator(TraceContext{})` | javaagent 默认 W3C                | 默认 W3C                   |
 
 **记住这张表，换任何语言都能在 10 分钟内接上。**
 
 ### 3.3 三种方式各自的坑
 
-| 方式 | 最大的坑 | 症状 |
-|---|---|---|
-| Go 手工 | 用了 `http.NewRequest` 而不是 `NewRequestWithContext` | 下游是独立 trace，链路断开 |
-| Java agent | 没加 `-javaagent` 却写了 `@WithSpan` | 注解静默失效，没报错 |
-| Python 自动 | SDK 与 instrumentation 版本不匹配 | 装了但完全不出 span |
-| 三者共通 | endpoint 格式不一致 | 见 8.2 |
 
----
+
+| 方式         | 最大的坑                                             | 症状               |
+| ---------- | ------------------------------------------------ | ---------------- |
+| Go 手工      | 用了 `http.NewRequest` 而不是 `NewRequestWithContext` | 下游是独立 trace，链路断开 |
+| Java agent | 没加 `-javaagent` 却写了 `@WithSpan`                  | 注解静默失效，没报错       |
+| Python 自动  | SDK 与 instrumentation 版本不匹配                      | 装了但完全不出 span     |
+| 三者共通       | endpoint 格式不一致                                   | 见 8.2            |
+
+
+
+***
 
 ## 4. 从零部署（完整命令）
 
 ### 4.1 前置检查
 
-```bash
+
+
+```
 kubectl get ns tracing                     # Jaeger 已装
 kubectl -n monitoring get ds otel-collector # Collector 在跑
 kubectl get svc -A | grep -w 30081          # NodePort 没被占
@@ -327,11 +402,31 @@ kubectl get svc -A | grep -w 30081          # NodePort 没被占
 
 预期：`tracing` 存在、`otel-collector` 1/1、`30081` 无输出（空闲）。
 
-> **本集群的坑**：`30080` 已被 `argocd-server` 占用，`30082/30087/30088/30089` 也被占。所以本文用 `30081`。装之前务必确认。
+> **本集群的坑**
+>
+> ：
+>
+> `30080`
+>
+>  已被 
+>
+> `argocd-server`
+>
+>  占用，
+>
+> `30082/30087/30088/30089`
+>
+>  也被占。所以本文用 
+>
+> `30081`
+>
+> 。装之前务必确认。
 
 ### 4.2 构建并推送三个镜像
 
-```bash
+
+
+```
 cd /root/gw-apps/otel-demo
 
 # ① Go（最快，约 60 秒；镜像 22MB）
@@ -359,17 +454,23 @@ done
 
 实测镜像大小：
 
+
+
 ```
 192.168.200.12:30090/library/otel-demo-api-gateway:1.0.0       22.3 MB   ← Go 静态二进制
 192.168.200.12:30090/library/otel-demo-payment-service:1.0.0    167 MB   ← Python + 依赖
 192.168.200.12:30090/library/otel-demo-order-service:1.0.0      273 MB   ← JRE + jar + agent
 ```
 
-> `--network host` 是必需的。podman 默认的 rootless 网络拉 Maven/PyPI 依赖容易因为 DNS 或 MTU 卡住，加 host 网络最稳。
+> `--network host`
+>
+>  是必需的。podman 默认的 rootless 网络拉 Maven/PyPI 依赖容易因为 DNS 或 MTU 卡住，加 host 网络最稳。
 
 ### 4.3 部署
 
-```bash
+
+
+```
 kubectl apply -f /root/gw-apps/otel-demo/k8s/
 kubectl -n otel-demo rollout status deploy/redis deploy/payment-service \
   deploy/order-service deploy/api-gateway --timeout=300s
@@ -377,6 +478,8 @@ kubectl -n otel-demo get pod -o wide
 ```
 
 预期输出：
+
+
 
 ```
 NAME                              READY   STATUS    RESTARTS   AGE
@@ -386,11 +489,13 @@ payment-service-575bb7644-822h8   1/1     Running   0          32s
 redis-9fd466765-r8ws8             1/1     Running   0          32s
 ```
 
-Java 那个 Pod 会因为 `startupProbe` 等 15~25 秒才 Ready，`rollout status` 会显示 `Waiting for deployment "order-service" rollout to finish`，**这是正常的，不是卡住**。
+Java 那个 Pod 会因为 `startupProbe` 等 15\~25 秒才 Ready，`rollout status` 会显示 `Waiting for deployment "order-service" rollout to finish`，**这是正常的，不是卡住**。
 
 ### 4.4 第一次验证
 
-```bash
+
+
+```
 # 网关自己活着
 curl -s http://127.0.0.1:30081/healthz
 # {"service":"api-gateway","status":"ok"}
@@ -403,29 +508,37 @@ curl -s -X POST http://127.0.0.1:30081/api/checkout \
 
 预期：
 
-```json
+
+
+```
 {"order_id":"ORD-1796906259571-2831","status":"PAID","amount":1347.3,
  "discount":149.70000000000002,
  "trace_id":"21cdf176b2ba0697a6659d332cfecf64","elapsed_ms":1588}
 ```
 
-**响应里带 `trace_id` 是刻意设计的**。真实场景里客服报障会带这个 id，运维直接粘到 Jaeger 搜索框就能定位整条链路，不用问"你几点操作的"。
+**响应里带&#x20;**`trace_id`**&#x20;是刻意设计的**。真实场景里客服报障会带这个 id，运维直接粘到 Jaeger 搜索框就能定位整条链路，不用问 "你几点操作的"。
 
 金额核对：`499 × 3 - 149.7 = 1347.3` ✓（quantity=3 命中 5% 折扣档 + 会员等级加成）
 
----
+
+
+***
 
 ## 5. 验证：从一次下单看到 14 个 span
 
-### 5.1 用 trace_id 直查
+### 5.1 用 trace\_id 直查
 
-```bash
+
+
+```
 TID=21cdf176b2ba0697a6659d332cfecf64
 curl -s "http://127.0.0.1:30686/api/traces/$TID" | \
   jq -r '.data[0] | "spans=\(.spans|length) services=\(([.processes[].serviceName]|unique|join(",")))"'
 ```
 
 预期：
+
+
 
 ```
 spans=14 services=api-gateway,order-service,payment-service
@@ -435,7 +548,9 @@ spans=14 services=api-gateway,order-service,payment-service
 
 ### 5.2 看清每一层的耗时和父子关系
 
-```bash
+
+
+```
 TID=21cdf176b2ba0697a6659d332cfecf64
 curl -s "http://127.0.0.1:30686/api/traces/$TID" | jq -r '
   .data[0] | .processes as $m | .spans | sort_by(.startTime)[] |
@@ -444,6 +559,8 @@ curl -s "http://127.0.0.1:30686/api/traces/$TID" | jq -r '
 ```
 
 实测输出（这就是完整调用树）：
+
+
 
 ```
 api-gateway      POST /api/checkout          1588ms  sid=85b48c  parent=ROOT
@@ -463,33 +580,64 @@ order-service    SETEX (写幂等键)                 0ms  sid=68def8  parent=ed
 
 **怎么读这张表**：
 
-- `parent` 列就是调用栈。`api-gateway POST /api/checkout` 是根（ROOT），它下面挂着 `HTTP POST` 和 `calc_discount` 两个子 span
-- `HTTP POST` 耗时 1587ms，它的子 span `order-service POST /orders` 占 1585ms → **说明网关自己没有额外开销，时间全在下游**
-- `order.place` 1493ms 里，`POST (调支付)` 只占 185ms，Redis 各 1ms → **剩下 1300ms 花在 Java 自己的业务逻辑和 JIT 预热上**（首单现象，见 5.3）
-- `bank.gateway_call` 162ms 占了支付服务 169ms 里的绝大部分 → 真正的瓶颈是外部银行接口
+
+
+* `parent` 列就是调用栈。`api-gateway POST /api/checkout` 是根（ROOT），它下面挂着 `HTTP POST` 和 `calc_discount` 两个子 span
+
+* `HTTP POST` 耗时 1587ms，它的子 span `order-service POST /orders` 占 1585ms → **说明网关自己没有额外开销，时间全在下游**
+
+* `order.place` 1493ms 里，`POST (调支付)` 只占 185ms，Redis 各 1ms → **剩下 1300ms 花在 Java 自己的业务逻辑和 JIT 预热上**（首单现象，见 5.3）
+
+* `bank.gateway_call` 162ms 占了支付服务 169ms 里的绝大部分 → 真正的瓶颈是外部银行接口
 
 这就是分布式追踪的价值：**一眼看出时间花在哪一层，不用猜。**
 
-> `references[0].spanID` 这个字段名值得记住。Jaeger v1 API 返回的 span 用 `references` 数组表示父引用，**不是** `parentSpanID`。写 jq 脚本时用错字段会得到全部 `ROOT` 的假象（这个坑本次踩过）。
+> `references[0].spanID`
+>
+>  这个字段名值得记住。Jaeger v1 API 返回的 span 用 
+>
+> `references`
+>
+>  数组表示父引用，
+>
+> **不是**
+>
+>  
+>
+> `parentSpanID`
+>
+> 。写 jq 脚本时用错字段会得到全部 
+>
+> `ROOT`
+>
+>  的假象（这个坑本次踩过）。
 
 ### 5.3 首单 1588ms 是异常值，别被吓到
 
 第一次请求的 `elapsed_ms=1588` 明显偏高，原因有三个叠加：
 
+
+
 1. JVM 冷启动，JIT 还没编译热点代码
+
 2. Lettuce 首次建立 Redis 连接（TCP 握手 + AUTH）
+
 3. Go 的 HTTP 连接池首次建连
 
 压测跑到稳定后是 **P50 135ms**（见 5.4）。**所以在做性能基线时，一定要丢弃前 N 个请求**，否则基线会被冷启动污染。
 
 ### 5.4 压测：拿到真实分布
 
-```bash
+
+
+```
 cd /root/gw-apps/otel-demo/loadgen
 python3 load.py --url http://127.0.0.1:30081 --count 150 --concurrency 6
 ```
 
 实测输出：
+
+
 
 ```
 target=http://127.0.0.1:30081 count=150 concurrency=6
@@ -511,16 +659,45 @@ target=http://127.0.0.1:30081 count=150 concurrency=6
 
 **这组数字怎么解读**：
 
-- `402 拒付 8%`：代码里 `DECLINE_RATE=0.10`，150 × 10% = 15，实测 12，符合二项分布的正常波动
-- `400 参数错误 3`：压测脚本故意有 3% 概率发非法 SKU，用来**刻意制造错误样本**给 Jaeger 看
-- `5xx = 0`：说明链路健康，**业务失败（402）和系统故障（5xx）在统计上必须分开**
-- `P99 235ms` 与 `bank` 的 20~200ms 随机延迟 + 各层开销吻合，没有异常长尾
 
-> **压测脚本的关键设计**：每次请求都生成**随机 user_id**。因为 `order-service` 有 5 分钟幂等缓存（key = user_id + sku），如果 user_id 固定，从第二次开始全部命中缓存，根本走不到 `payment-service`，**链路会缩成 2 层**。那样压出来的 trace 是假的，看不出任何跨服务调用。这个细节写在 `load.py` 的注释里了。
+
+* `402 拒付 8%`：代码里 `DECLINE_RATE=0.10`，150 × 10% = 15，实测 12，符合二项分布的正常波动
+
+* `400 参数错误 3`：压测脚本故意有 3% 概率发非法 SKU，用来**刻意制造错误样本**给 Jaeger 看
+
+* `5xx = 0`：说明链路健康，**业务失败（402）和系统故障（5xx）在统计上必须分开**
+
+* `P99 235ms` 与 `bank` 的 20\~200ms 随机延迟 + 各层开销吻合，没有异常长尾
+
+> **压测脚本的关键设计**
+>
+> ：每次请求都生成
+>
+> **随机 user_id**
+>
+> 。因为 
+>
+> `order-service`
+>
+>  有 5 分钟幂等缓存（key = user_id + sku），如果 user_id 固定，从第二次开始全部命中缓存，根本走不到 
+>
+> `payment-service`
+>
+> ，
+>
+> **链路会缩成 2 层**
+>
+> 。那样压出来的 trace 是假的，看不出任何跨服务调用。这个细节写在 
+>
+> `load.py`
+>
+>  的注释里了。
 
 ### 5.5 数据量确认
 
-```bash
+
+
+```
 B=http://127.0.0.1:30686
 A=$(date -u -d "-3 hours" +%Y-%m-%dT%H:%M:%SZ)
 Z=$(date -u -d "+10 min" +%Y-%m-%dT%H:%M:%SZ)
@@ -534,17 +711,45 @@ done
 
 实测：
 
+
+
 ```
 api-gateway        traces=587
 order-service      traces=577
 payment-service    traces=444
 ```
 
-`payment-service` 比前两个少，原因很合理：**拒付和参数错误的请求根本到不了支付服务**。这个差值本身就是一条有用的信号——如果某天 `payment` 的 trace 数突然逼近 `order`，说明拒付率下降了（或者重试逻辑出问题了）。
+`payment-service` 比前两个少，原因很合理：**拒付和参数错误的请求根本到不了支付服务**。这个差值本身就是一条有用的信号 —— 如果某天 `payment` 的 trace 数突然逼近 `order`，说明拒付率下降了（或者重试逻辑出问题了）。
 
-> ⚠️ **注意这个接口的返回结构**：`/api/v3/traces` 返回的是 **OTLP JSON**（`{"result":{"resourceSpans":[...]}}`），不是 v1 的 `{"data":[...]}`。用 `.data | length` 会得到 0，看起来像"没数据"，其实数据都在。这个坑见 8.4。
+> ⚠️ 
+>
+> **注意这个接口的返回结构**
+>
+> ：
+>
+> `/api/v3/traces`
+>
+>  返回的是 
+>
+> **OTLP JSON**
+>
+> （
+>
+> `{"result":{"resourceSpans":[...]}}`
+>
+> ），不是 v1 的 
+>
+> `{"data":[...]}`
+>
+> 。用 
+>
+> `.data | length`
+>
+>  会得到 0，看起来像 "没数据"，其实数据都在。这个坑见 8.4。
 
----
+
+
+***
 
 ## 6. Jaeger UI 实操
 
@@ -554,24 +759,35 @@ payment-service    traces=444
 
 选 `Service = api-gateway` → `Lookback = Last 3 hours` → **Find Traces**。
 
+
+
 ![搜索结果](images/otel-demo-search.png)
 
 这张图里有四个值得注意的地方：
 
-1. **左上 `Service (8)`** —— 括号里是当前库里的服务数。除了我们的三个，还有 `jaeger`（自身监控）、`mysql`/`redis`（其他来源）等
-2. **顶部散点图** —— 横轴时间、纵轴耗时。**两个红点**就是出错的请求，其余青色点是正常的。点越靠上越慢
-3. **Services 列色块** —— 每条 trace 显示 `api-gateway (3) | order-service (6) | payment-service (5)`，括号内是该服务贡献的 span 数。**三种颜色一眼看出跨了三个服务**
-4. **第 12 行红框标着 `6`** —— 这条 trace 里有 6 个 error span，整行服务标签都变红
 
-**`Spans` 列全是 14，只有红框那条是 12** —— 差的 2 个正是写 Redis 的 `SETEX`。因为拒付后代码直接抛异常，不会落库。**这个数字差异本身就是业务逻辑的指纹。**
+
+1. **左上&#x20;**`Service (8)` —— 括号里是当前库里的服务数。除了我们的三个，还有 `jaeger`（自身监控）、`mysql`/`redis`（其他来源）等
+
+2. **顶部散点图** —— 横轴时间、纵轴耗时。**两个红点**就是出错的请求，其余青色点是正常的。点越靠上越慢
+
+3. **Services 列色块** —— 每条 trace 显示 `api-gateway (3) | order-service (6) | payment-service (5)`，括号内是该服务贡献的 span 数。**三种颜色一眼看出跨了三个服务**
+
+4. **第 12 行红框标着&#x20;**`6` —— 这条 trace 里有 6 个 error span，整行服务标签都变红
+
+`Spans`**&#x20;列全是 14，只有红框那条是 12** —— 差的 2 个正是写 Redis 的 `SETEX`。因为拒付后代码直接抛异常，不会落库。**这个数字差异本身就是业务逻辑的指纹。**
 
 ### 6.2 正常链路：14 个 span 的瀑布图
 
 点任意一行进去。
 
+
+
 ![trace 瀑布图](images/otel-demo-trace-detail.png)
 
 顶部一行关键信息：
+
+
 
 ```
 Trace Start  December 10 2026, 20:37:38.296
@@ -583,42 +799,60 @@ Total Spans  14
 
 左侧树形结构（缩进 = 层级），右侧是对应的瀑布条形，**颜色按服务区分**：
 
-| 颜色 | 服务 | 语言 |
-|---|---|---|
-| 蓝色 | api-gateway | Go |
-| 橙色 | order-service | Java |
+
+
+| 颜色 | 服务              | 语言     |
+| -- | --------------- | ------ |
+| 蓝色 | api-gateway     | Go     |
+| 橙色 | order-service   | Java   |
 | 紫色 | payment-service | Python |
-| 绿色 | redis | — |
+| 绿色 | redis           | —      |
 
 读法要点：
 
-- 每行右边的时间是**该 span 自己的耗时**，不是累计值
-- 父 span 的时间段**包住**子 span，条形的空白部分 = 该服务自身处理时间（不含下游）
-- 从上往下就是故障定位路径：1.6s 里 1.58s 在 order-service，其中 162ms 又花在银行调用
+
+
+* 每行右边的时间是**该 span 自己的耗时**，不是累计值
+
+* 父 span 的时间段**包住**子 span，条形的空白部分 = 该服务自身处理时间（不含下游）
+
+* 从上往下就是故障定位路径：1.6s 里 1.58s 在 order-service，其中 162ms 又花在银行调用
 
 ### 6.3 span 详情：手工埋点的属性
 
 点 `bank.gateway_call` 这一行的**名字**（不是条形）。
 
+
+
 ![span 详情](images/otel-demo-span-detail.png)
 
 三个区块：
 
-- **Attributes**（本 span 自己带的标签）
+
+
+* **Attributes**（本 span 自己带的标签）
+
   `bank.amount=1347.3` `bank.approved=true` `bank.card_last4=6222` `bank.currency=CNY` `bank.latency_ms=161.1` `bank.name=CORP-MOCK-BANK`
+
   —— 这些全是 `app.py` 里 `span.set_attribute(...)` 手工加的
-- **Resource**（进程级标签）
+
+* **Resource**（进程级标签）
+
   `service.name=payment-service` `service.namespace=otel-demo` `deployment.environment=prod` `telemetry.sdk.language=python`
+
   —— `telemetry.sdk.language` 直接告诉你这条 span 是哪门语言产生的
-- **SpanID + Copy** —— 跨系统对账时用
 
-**这一屏就是"为什么要手工埋点"的答案**：自动埋点只知道"调了一次 bank 接口，花了 162ms"；手工埋点告诉你"金额 1347.3、卡号后四位 6222、银行自己处理了 161ms"。**出问题时差的是后面这些信息。**
+* **SpanID + Copy** —— 跨系统对账时用
 
----
+**这一屏就是 "为什么要手工埋点" 的答案**：自动埋点只知道 "调了一次 bank 接口，花了 162ms"；手工埋点告诉你 "金额 1347.3、卡号后四位 6222、银行自己处理了 161ms"。**出问题时差的是后面这些信息。**
+
+
+
+***
 
 ## 7. 故障定位实战：一次 402 拒付
 
-这是整篇最有价值的部分——**假装自己是个不知道代码逻辑的运维，只看 Jaeger 定位问题**。
+这是整篇最有价值的部分 ——**假装自己是个不知道代码逻辑的运维，只看 Jaeger 定位问题**。
 
 ### 7.1 从现象出发
 
@@ -630,24 +864,30 @@ Total Spans  14
 
 错误 trace `08b237e4aa0b696b4e60f49d49b922ae`：
 
+
+
 ![402 错误 trace](images/otel-demo-trace-error.png)
 
 对比正常那条，能立刻看到三处差异：
 
-| | 正常 | 拒付 |
-|---|---|---|
-| Duration | 1.6s（首单）/ ~200ms | **30.7ms** |
-| Total Spans | 14 | **12** |
-| Redis `SETEX` | 2 个 | **0 个** |
-| span 颜色 | 蓝/橙/紫 | **全部标红** |
 
-**Duration 只有 30.7ms，比正常快了 6 倍** —— 这个"异常的快"本身就是强信号：请求在中间某处**提前退出了**。
 
-**少了两条 `SETEX`** —— 说明代码走到了"写库"之前就抛异常了。
+|               | 正常                | 拒付         |
+| ------------- | ----------------- | ---------- |
+| Duration      | 1.6s（首单）/ \~200ms | **30.7ms** |
+| Total Spans   | 14                | **12**     |
+| Redis `SETEX` | 2 个               | **0 个**    |
+| span 颜色       | 蓝 / 橙 / 紫         | **全部标红**   |
+
+**Duration 只有 30.7ms，比正常快了 6 倍** —— 这个 "异常的快" 本身就是强信号：请求在中间某处**提前退出了**。
+
+**少了两条&#x20;**`SETEX` —— 说明代码走到了 "写库" 之前就抛异常了。
 
 ### 7.3 找到红点的起点
 
 错误是从哪一层开始红的？从下往上看：
+
+
 
 ```
 payment-service  bank.gateway_call              ← 红圈从这里开始
@@ -657,17 +897,21 @@ api-gateway      HTTP POST          402
 api-gateway      POST /api/checkout 402
 ```
 
-**最下面那个红点是 `bank.gateway_call`** —— 问题出在支付服务调用银行的那一步，然后 402 状态码逐层往上传播，每一层都忠实地记录下来。
+**最下面那个红点是&#x20;**`bank.gateway_call` —— 问题出在支付服务调用银行的那一步，然后 402 状态码逐层往上传播，每一层都忠实地记录下来。
 
-这就回答了"是我们的代码坏了还是外部系统拒了"：**是银行拒的，我们的代码只是如实透传**。
+这就回答了 "是我们的代码坏了还是外部系统拒了"：**是银行拒的，我们的代码只是如实透传**。
 
 ### 7.4 读出真正的原因
 
 点开 `bank.gateway_call`：
 
+
+
 ![错误 span 详情](images/otel-demo-span-error.png)
 
 Attributes 里赫然写着：
+
+
 
 ```
 bank.amount = 386.74
@@ -678,17 +922,19 @@ bank.latency_ms = 20.23
 bank.name = CORP-MOCK-BANK
 ```
 
-**`bank.decline_reason=card_expired`** —— 卡过期了。
+`bank.decline_reason=card_expired` —— 卡过期了。
 
-整个过程**没有登录服务器、没有 grep 日志、没有问开发**。从"用户报障"到"卡过期"用了 30 秒。
+整个过程**没有登录服务器、没有 grep 日志、没有问开发**。从 "用户报障" 到 "卡过期" 用了 30 秒。
 
-这就是文档开头说的"从'Jaeger 装了没'变成'这个接口为什么失败'"。
+这就是文档开头说的 "从 'Jaeger 装了没 ' 变成 ' 这个接口为什么失败 '"。
 
 ### 7.5 反面教材：只打日志会怎样
 
 如果没有这套埋点，同样的排查要这么做：
 
-```bash
+
+
+```
 # 1. 问用户具体什么时间下的单
 # 2. 去 Loki 查那个时间段的日志，三个服务分别 grep
 kubectl -n otel-demo logs deploy/api-gateway --since=1h | grep -i error
@@ -698,9 +944,11 @@ kubectl -n otel-demo logs deploy/payment-service --since=1h | grep -i "decline"
 # 4. 如果用户的请求恰好没打日志，或者日志被轮转掉了 → 查不出来
 ```
 
-有 trace_id 之后，第 2 步能变成**一次精确查询**（前提是日志里带了 trace_id，见 2.2 的 logback 配置）。
+有 trace\_id 之后，第 2 步能变成**一次精确查询**（前提是日志里带了 trace\_id，见 2.2 的 logback 配置）。
 
----
+
+
+***
 
 ## 8. 踩过的 9 个坑
 
@@ -708,13 +956,17 @@ kubectl -n otel-demo logs deploy/payment-service --since=1h | grep -i "decline"
 
 ### 8.1 Go：`declared and not used: ctx`
 
+
+
 ```
 ./main.go:325:2: declared and not used: ctx
 ```
 
-**原因**：为了在函数内"重新赋值" context，写成了
+**原因**：为了在函数内 "重新赋值" context，写成了
 
-```go
+
+
+```
 ctx, span := tracer.Start(ctx, "gateway.calc_discount")
 ```
 
@@ -722,13 +974,17 @@ Go 里 `:=` 会创建新变量，`ctx` 之后没再用 → 编译报错。
 
 **修法**：
 
-```go
+
+
+```
 _, span := tracer.Start(ctx, "gateway.calc_discount")
 ```
 
 需要继续往下传 ctx 时，才用 `ctx, span := ...` 并把 ctx 传给下游（比如 `NextRequestWithContext`）。
 
 ### 8.2 endpoint 格式三种语言不一致
+
+
 
 ```
 Go     : otel-collector.monitoring.svc.cluster.local:4317      ← 不要 http://
@@ -737,6 +993,8 @@ Java   : http://otel-collector.monitoring.svc.cluster.local:4317  ← 要 http:/
 ```
 
 **原因**：Go 的 `otlptracegrpc.WithEndpoint()` 要的是 `host:port`，带 scheme 会报：
+
+
 
 ```
 too many colons in address
@@ -750,45 +1008,57 @@ Python 的 `OTLPSpanExporter(endpoint=...)` 接受完整 URL。
 
 `OTEL_METRICS_EXPORTER` 默认值是 `otlp`。不改成 `none` 的话：
 
-- javaagent 会把 JVM 指标（GC、堆、线程数）也通过 OTLP 推给 Collector
-- 而这套环境已经有 Prometheus 在抓了
-- 结果就是 **Collector 里多出一堆没人看的指标，Prometheus 里还有一份重复的**
+
+
+* javaagent 会把 JVM 指标（GC、堆、线程数）也通过 OTLP 推给 Collector
+
+* 而这套环境已经有 Prometheus 在抓了
+
+* 结果就是 **Collector 里多出一堆没人看的指标，Prometheus 里还有一份重复的**
 
 同理 `OTEL_LOGS_EXPORTER` 默认也可能是 `otlp`，而日志已经走 Loki 了。
 
-**接入任何新服务时，这两个都要显式设成 `none`**，除非你就是想用 OTLP 统一收。
+**接入任何新服务时，这两个都要显式设成&#x20;**`none`，除非你就是想用 OTLP 统一收。
 
-### 8.4 Jaeger v2 的 API 和 v1 完全不同（三个具体差异）
+### 8.4 Jaeger v2 的 API 和 v1 完全不同（四个具体差异）
 
-这三个都在本次调试中实际撞到：
+这四个都在本次调试中实际撞到：
 
-**① `/api/traces?service=xxx`（v1 搜索）直接 404**
+**①&#x20;**`/api/traces?service=xxx`**（v1 搜索）直接 404**
+
+
 
 ```
 $ curl -s "$B/api/traces?service=payment-service&limit=2"
 404 page not found
 ```
 
-v2 只保留了 `/api/traces/<traceID>` 这个"按 id 取"的接口，**搜索必须走 `/api/v3/traces`**。
+v2 只保留了 `/api/traces/<traceID>` 这个 "按 id 取" 的接口，**搜索必须走&#x20;**`/api/v3/traces`。
 
-**② `/api/v3/traces` 返回的是 OTLP JSON，不是 v1 的 `data` 数组**
+**②&#x20;**`/api/v3/traces`**&#x20;返回的是 OTLP JSON，不是 v1 的&#x20;**`data`**&#x20;数组**
 
-```json
+
+
+```
 {"result":{"resourceSpans":[{"resource":{"attributes":[...]},
                             "scopeSpans":[{"scope":{...},"spans":[...]}]}]}}
 ```
 
 所以统计条数要用：
 
-```bash
+
+
+```
 jq '.result.resourceSpans | length'
 ```
 
-用 `.data | length` 会得到 `null` → 看起来像"查不到数据"，实际数据都在。**这个坑会让人误判成"链路没打通"**。
+用 `.data | length` 会得到 `null` → 看起来像 "查不到数据"，实际数据都在。**这个坑会让人误判成 "链路没打通"**。
 
-**③ v3 的过滤参数是 `query.tags=key=value`**
+**③ v3 的过滤参数是&#x20;**`query.tags=key=value`
 
-```bash
+
+
+```
 # 查 HTTP 402 的 trace
 curl -s "$B/api/v3/traces?query.service_name=order-service\
 &query.start_time_min=$A&query.start_time_max=$Z\
@@ -798,15 +1068,37 @@ curl -s "$B/api/v3/traces?query.service_name=order-service\
 ...&query.tags=error=true
 ```
 
+**④ 直接后果：Grafana 11.3 内置的 Jaeger 数据源用不了**
+
+Grafana 的 Jaeger 插件是照着 **v1 协议**写的（官方文档说它在 12.2 及之前 "continues to work as before"）。把它指向 Jaeger v2.23，表现是：
+
+```
+# 数据源健康检查
+$ curl -u admin:$GPW http://<grafana>:3000/api/datasources/uid/jaeger-main/health
+{"message":"Plugin unavailable","statusCode":500}
+
+# 代理查询
+$ curl -u admin:$GPW http://<grafana>:3000/api/datasources/proxy/uid/jaeger-main/api/services
+404 page not found
+```
+
+注意 `Plugin unavailable` 这个报错有迷惑性——插件文件其实在（`/usr/share/grafana/public/app/plugins/datasource/jaeger/` 目录存在），是**后端拿不到数据**才回这个话。别去查 "插件是不是被裁剪了"，白费功夫。
+
+正确的排查顺序是：先 `curl 数据源地址/api/services`，看到 404 就说明是协议不兼容，不是 Grafana 的问题。
+
+> v2.24 起连 `/api/traces/{id}` 和 `POST /api/transform` 也删了，届时 Grafana 这条路会彻底断。所以别指望等 Grafana 修，**要双向互跳就得换 Tempo**。
+
 ### 8.5 按 tags 查到的 trace 可能不是你要的那条
 
 用 `query.tags=error=true` 查 `order-service` 的 402，拿到的第一条 trace 竟然是 **Services=1 / Depth=1 / Total Spans=1** 的孤立 span。
 
-**原因**：tags 是"span 级别"的过滤，一条 trace 里任一 span 命中就会返回整条 trace。而库里还混着之前用 `curl` 灌进去的验证数据（`jaeger-verify`、`otel-wire-test`），它们的 span 也带 `error` 标签。
+**原因**：tags 是 "span 级别" 的过滤，一条 trace 里任一 span 命中就会返回整条 trace。而库里还混着之前用 `curl` 灌进去的验证数据（`jaeger-verify`、`otel-wire-test`），它们的 span 也带 `error` 标签。
 
-**实用做法**：拿到候选 traceId 后，**用 `/api/traces/<id>` 复核 span 数和服务数**，再决定要不要用它做分析：
+**实用做法**：拿到候选 traceId 后，**用&#x20;**`/api/traces/<id>`**&#x20;复核 span 数和服务数**，再决定要不要用它做分析：
 
-```bash
+
+
+```
 for t in $IDS; do
   R=$(curl -s "$B/api/traces/$t")
   n=$(echo "$R" | jq -r '.data[0].spans|length')
@@ -816,16 +1108,18 @@ for t in $IDS; do
 done
 ```
 
-**拒付的 trace 一定是 12 个 span、`gw_status=402`**。按这个特征筛，一次就中。
+**拒付的 trace 一定是 12 个 span、**`gw_status=402`。按这个特征筛，一次就中。
 
 ### 8.6 NodePort 30080 被占用
+
+
 
 ```
 The Service "api-gateway" is invalid: spec.ports[0].nodePort:
 Invalid value: 30080: provided port is already allocated
 ```
 
-**原因**：`argocd-server` 用了 `80:30080`。本集群 30079~30089 段基本被占满（30082 argocd-zh-proxy、30087 keycloak、30088/30089 jenkins）。
+**原因**：`argocd-server` 用了 `80:30080`。本集群 30079\~30089 段基本被占满（30082 argocd-zh-proxy、30087 keycloak、30088/30089 jenkins）。
 
 **改法**：换 `30081`。**注意 apply 失败时 Deployment 已经建好了，只有 Service 失败**，所以集群内访问 `api-gateway:8080` 也不通。不要以为 Pod Running 就没事。
 
@@ -835,80 +1129,114 @@ Invalid value: 30080: provided port is already allocated
 
 **必须**：
 
-```bash
+
+
+```
 find /root/gw-apps/otel-demo -type f -print0 | xargs -0 sed -i 's/\r$//'
 ```
 
 验证：
 
-```bash
+
+
+```
 file api-gateway/main.go
 # 正常: "Unicode text, UTF-8 text"
 # 有问题: "with CRLF line terminators"
 ```
 
-> 顺带一个误判：用 `grep -lU $'\r'` 检查 CRLF 时，在 PowerShell 传参经过多层转义后会变成匹配字面量 `\r`，**所有文件都"命中"**，得出全部有 CRLF 的错误结论。**用 `file` 判断更可靠。**
+> 顺带一个误判：用 
+>
+> `grep -lU $'\r'`
+>
+>  检查 CRLF 时，在 PowerShell 传参经过多层转义后会变成匹配字面量 
+>
+> `\r`
+>
+> ，
+>
+> **所有文件都 "命中"**
+>
+> ，得出全部有 CRLF 的错误结论。
+>
+> **用&#x20;**
+>
+> `file`
+>
+> **&#x20;判断更可靠。**
 
-### 8.8 压测时链路"变浅"（最隐蔽的一个）
+### 8.8 压测时链路 "变浅"（最隐蔽的一个）
 
 第一版压测脚本固定用 `user_id=demo-user`。结果是：150 次请求，只有第一次有 14 个 span，**后面 149 次全是 8 个 span，一条 trace 到 Redis 就结束了**。
 
 **原因**：`order-service` 有 5 分钟幂等缓存（`idem:user_id:sku`）。同一用户重复下单会命中缓存直接返回，**根本不会调支付服务**。
 
-**修法**：压测每次生成随机 user_id。改完之后才是稳定的 14 span。
+**修法**：压测每次生成随机 user\_id。改完之后才是稳定的 14 span。
 
-**这条经验可以推广**：做 trace 演示/教学时，**任何缓存、幂等、短路逻辑都会让链路变浅**，必须用多样化的输入把每条分支都走到。
+**这条经验可以推广**：做 trace 演示 / 教学时，**任何缓存、幂等、短路逻辑都会让链路变浅**，必须用多样化的输入把每条分支都走到。
 
 ### 8.9 jq 不支持 `\x09` 转义
+
+
 
 ```
 jq: error: Invalid escape at line 1, column 4 (while parsing '"\x"')
 ```
 
-想输出制表符分隔，写了 `"...\x09..."`。jq 只支持 `\t`、`\n`、`\uXXXX`，**不支持 `\xNN`**。改成 `\t` 即可。
+想输出制表符分隔，写了 `"...\x09..."`。jq 只支持 `\t`、`\n`、`\uXXXX`，**不支持&#x20;**`\xNN`。改成 `\t` 即可。
 
----
+
+
+***
 
 ## 9. 关键配置速查表
 
 ### 9.1 三个服务的环境变量
 
-| 变量 | api-gateway | order-service | payment-service | 说明 |
-|---|---|---|---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `otel-collector...:4317` | `http://otel-collector...:4317` | `http://otel-collector...:4317` | **格式不同！见 8.2** |
-| `OTEL_SERVICE_NAME` | 代码内写死 | 必填 | 代码内写死 | Java 靠它 |
-| `OTEL_TRACES_EXPORTER` | — | `otlp` | — | Java 必填 |
-| `OTEL_METRICS_EXPORTER` | — | **`none`** | — | 见 8.3 |
-| `OTEL_LOGS_EXPORTER` | — | **`none`** | — | 见 8.3 |
-| `OTEL_RESOURCE_ATTRIBUTES` | — | `deployment.environment=prod,...` | — | 补资源标签 |
-| `OTEL_TRACES_SAMPLER` | — | `parentbased_always_on` | — | demo 全采 |
+
+
+| 变量                            | api-gateway              | order-service                     | payment-service                 | 说明             |
+| ----------------------------- | ------------------------ | --------------------------------- | ------------------------------- | -------------- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `otel-collector...:4317` | `http://otel-collector...:4317`   | `http://otel-collector...:4317` | **格式不同！见 8.2** |
+| `OTEL_SERVICE_NAME`           | 代码内写死                    | 必填                                | 代码内写死                           | Java 靠它        |
+| `OTEL_TRACES_EXPORTER`        | —                        | `otlp`                            | —                               | Java 必填        |
+| `OTEL_METRICS_EXPORTER`       | —                        | `none`                            | —                               | 见 8.3          |
+| `OTEL_LOGS_EXPORTER`          | —                        | `none`                            | —                               | 见 8.3          |
+| `OTEL_RESOURCE_ATTRIBUTES`    | —                        | `deployment.environment=prod,...` | —                               | 补资源标签          |
+| `OTEL_TRACES_SAMPLER`         | —                        | `parentbased_always_on`           | —                               | demo 全采        |
 
 ### 9.2 常用接口
 
-| 用途 | 命令 |
-|---|---|
-| 网关健康 | `curl 127.0.0.1:30081/healthz` |
-| 商品列表（不调下游，单层 trace） | `curl 127.0.0.1:30081/api/products` |
-| 下单 | `POST 127.0.0.1:30081/api/checkout`，body 见 4.4 |
-| 按 traceId 查完整链路 | `curl ":30686/api/traces/<32位hex>"` |
-| 按服务+时间窗查列表 | `curl ":30686/api/v3/traces?query.service_name=X&query.start_time_min=<RFC3339>&query.start_time_max=<RFC3339>"` |
-| 按状态码过滤 | `...&query.tags=http.status_code=402` |
-| 按错误过滤 | `...&query.tags=error=true` |
+
+
+| 用途                  | 命令                                                                                                               |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 网关健康                | `curl 127.0.0.1:30081/healthz`                                                                                   |
+| 商品列表（不调下游，单层 trace） | `curl 127.0.0.1:30081/api/products`                                                                              |
+| 下单                  | `POST 127.0.0.1:30081/api/checkout`，body 见 4.4                                                                   |
+| 按 traceId 查完整链路     | `curl ":30686/api/traces/<32位hex>"`                                                                              |
+| 按服务 + 时间窗查列表        | `curl ":30686/api/v3/traces?query.service_name=X&query.start_time_min=<RFC3339>&query.start_time_max=<RFC3339>"` |
+| 按状态码过滤              | `...&query.tags=http.status_code=402`                                                                            |
+| 按错误过滤               | `...&query.tags=error=true`                                                                                      |
 
 ### 9.3 压测参数建议
 
-| 参数 | 建议值 | 原因 |
-|---|---|---|
-| `--count` | 100~300 | 太少在 Jaeger 里翻不到，太多 Badger 膨胀快 |
-| `--concurrency` | 4~8 | 单节点 CPU 已 92%，再高只会排队，QPS 不升反降（实测 44.4） |
-| user_id | **随机** | 避免命中幂等缓存（见 8.8） |
-| 坏 SKU 比例 | 3% | 制造 400 样本，让 Jaeger 里各种错误都有 |
 
----
+
+| 参数              | 建议值      | 原因                                     |
+| --------------- | -------- | -------------------------------------- |
+| `--count`       | 100\~300 | 太少在 Jaeger 里翻不到，太多 Badger 膨胀快          |
+| `--concurrency` | 4\~8     | 单节点 CPU 已 92%，再高只会排队，QPS 不升反降（实测 44.4） |
+| user\_id        | **随机**   | 避免命中幂等缓存（见 8.8）                        |
+| 坏 SKU 比例        | 3%       | 制造 400 样本，让 Jaeger 里各种错误都有             |
+
+
+
+***
 
 ## 10. 往生产走的下一步
 
-这套 demo 已经是"能跑通、能看懂"的状态，但离生产还有几件事。
+这套 demo 已经是 "能跑通、能看懂" 的状态，但离生产还有几件事。
 
 ### 10.1 采样：全采在生产上是灾难
 
@@ -916,13 +1244,17 @@ jq: error: Invalid escape at line 1, column 4 (while parsing '"\x"')
 
 **正确做法**（两层采样）：
 
-```yaml
+
+
+```
 # 应用侧：头部采样 10%
 OTEL_TRACES_SAMPLER=parentbased_traceidratio
 OTEL_TRACES_SAMPLER_ARG=0.1
 ```
 
-```yaml
+
+
+```
 # Collector 侧：尾部采样，错误全留
 processors:
   tail_sampling:
@@ -939,13 +1271,15 @@ processors:
         probabilistic: { sampling_percentage: 5 }
 ```
 
-尾部采样能保证"**出错的请求 100% 留下来，正常的只留 5%**"——这才是运维真正需要的。
+尾部采样能保证 "**出错的请求 100% 留下来，正常的只留 5%**"—— 这才是运维真正需要的。
 
 ### 10.2 路径 2：应用直连 Jaeger（简单测试用）
 
-你提到的第二种路径，改动只有一行——把 endpoint 从 Collector 改成 Jaeger：
+你提到的第二种路径，改动只有一行 —— 把 endpoint 从 Collector 改成 Jaeger：
 
-```yaml
+
+
+```
 # 应用里改成
 - name: OTEL_EXPORTER_OTLP_ENDPOINT
   value: "http://jaeger.tracing.svc.cluster.local:4317"    # Jaeger 原生支持 OTLP
@@ -953,57 +1287,297 @@ processors:
 
 **什么时候用**：
 
-- 临时验证某个服务能不能产出 trace（跳过 Collector 排除中间环节）
-- 只有一两个服务、不需要统一加工的极简场景
+
+
+* 临时验证某个服务能不能产出 trace（跳过 Collector 排除中间环节）
+
+* 只有一两个服务、不需要统一加工的极简场景
 
 **为什么不推荐长期用**：
 
-| | 走 Collector | 直连 Jaeger |
+
+
+|                          | 走 Collector        | 直连 Jaeger    |
+| ------------------------ | ------------------ | ------------ |
+| 换后端（Tempo / 云厂商）         | 改 Collector 一处     | 所有应用全改       |
+| 统一打 k8s 标签               | `k8sattributes` 自动 | 各自实现         |
+| 限流 / 丢弃保护                | `memory_limiter`   | 无，Jaeger 被打挂 |
+| 采样策略调整                   | Collector 侧热改      | 每个应用改配置重启    |
+| 多后端分发（同时给 Jaeger + 分析平台） | 加一个 exporter 即可    | 做不到          |
+
+**一句话：直连适合 "验一下"，Collector 适合 "上生产"。**
+
+### 10.3 trace ↔ log 联动：做了哪一半、另一半为什么做不了
+
+先给结论：
+
+| 能力                             | 状态       | 说明                                                    |
+| ------------------------------ | -------- | ----------------------------------------------------- |
+| 日志里点 trace\_id 跳到 Jaeger        | **可用**   | Loki `derivedFields` 直链 Jaeger UI，三个服务都实测通过            |
+| Prometheus 抓 Jaeger 自身指标        | **可用**   | `job=jaeger`，`up=1`，`otelcol_receiver_accepted_spans` 正常增长 |
+| Grafana 里查 trace / 点 trace 跳日志 | **做不了**  | Grafana 11.3 的 Jaeger 数据源不认 v2 的 API，原因见 8.4 ④         |
+| 服务拓扑图                          | **不可用**  | Badger 后端不出依赖图，需换 ES/Cassandra                         |
+| Istio 网格内链路                     | **未做**   | `mesh.defaultProviders` 为空，打开后 sidecar 自动产生 span        |
+
+下面三个小节是"日志→trace"和"抓 Jaeger 指标"的完整做法，第四小节讲为什么反向跳必须换 Tempo。
+
+#### 10.3.1 日志 → trace：用 derivedFields 直链 Jaeger UI
+
+思路很简单：不挂数据源，直接在日志行里按正则抓出 trace\_id，拼成 Jaeger 的 URL 做成超链接。
+
+改 `monitoring/grafana-datasource` 这个 ConfigMap 的 `loki.yaml`：
+
+```yaml
+apiVersion: 1
+datasources:
+  - name: Loki
+    uid: loki-main
+    type: loki
+    url: http://loki.monitoring.svc.cluster.local:3100
+    jsonData:
+      derivedFields:
+        - name: TraceID
+          matcherType: regex
+          matcherRegex: '"trace_id"\s*:\s*"([0-9a-f]{32})"'
+          url: 'https://jaeger.corp.local/trace/$${__value.raw}'
+          urlDisplayLabel: 'Jaeger 中打开'
+        - name: TraceID
+          matcherType: regex
+          matcherRegex: 'trace_id=([0-9a-f]{32})'
+          url: 'https://jaeger.corp.local/trace/$${__value.raw}'
+          urlDisplayLabel: 'Jaeger 中打开'
+```
+
+三个要点：
+
+**① 两条正则而不是一条**
+
+三个服务日志格式不同，一条正则覆盖不了：
+
+| 服务 | 日志格式 | 实际长相 |
 |---|---|---|
-| 换后端（Tempo/云厂商） | 改 Collector 一处 | 所有应用全改 |
-| 统一打 k8s 标签 | `k8sattributes` 自动 | 各自实现 |
-| 限流/丢弃保护 | `memory_limiter` | 无，Jaeger 被打挂 |
-| 采样策略调整 | Collector 侧热改 | 每个应用改配置重启 |
-| 多后端分发（同时给 Jaeger + 分析平台） | 加一个 exporter 即可 | 做不到 |
+| api-gateway（Go） | `slog` JSON | `"trace_id":"1c38cda5..."` |
+| order-service（Java） | logback 模式串 | `[trace_id=1c38cda5... span_id=...]` |
+| payment-service（Python） | 自定义 Formatter | `[trace_id=1c38cda5... span_id=...]` |
 
-**一句话：直连适合"验一下"，Collector 适合"上生产"。**
+前一条带引号匹配 JSON，后一条不带引号匹配另外两家。同一行只显示第一个链接。
 
-### 10.3 还没做的三件事
+**② `$` 必须写成 `$$`**
 
-诚实列一下当前状态：
+provisioning 文件会走 Grafana 的**环境变量插值**。写单个 `$`，`${__value.raw}` 会被当变量替换成空串，url 最后变成 `https://jaeger.corp.local/trace/`——点开就是首页，看不出错。`$$` 才会还原成一个 `$`。
 
-| 项目 | 状态 | 怎么做 |
+验证方法（不要猜，直接看生效值）：
+
+```
+$ curl -s -u admin:$GPW http://<grafana-clusterip>:3000/api/datasources/uid/loki-main \
+    | python3 -c "import json,sys;print(json.load(sys.stdin)['jsonData']['derivedFields'][0]['url'])"
+https://jaeger.corp.local/trace/${__value.raw}
+```
+
+看到的是单 `$` 才对。
+
+**③ 不要写 `datasourceUid`**
+
+写了 `datasourceUid` 意味着"在 Grafana 内部用某个数据源打开 trace"——那就是那个用不了的 Jaeger 数据源。留空 + 绝对 URL，语义才是"跳出去到 Jaeger UI"。
+
+改完必须重启，provisioning 只在启动时读一次：
+
+```
+kubectl -n monitoring rollout restart deploy/grafana
+kubectl -n monitoring rollout status deploy/grafana
+```
+
+> 顺带说明：`grafana-datasource` 这个 ConfigMap 是整个目录挂到 `/etc/grafana/provisioning/datasources` 的，所以**加一个 key 就等于加一个数据源**，不用改 Deployment 的 volumeMounts。反过来说，删数据源就把 key 删掉（或 patch 时传 `null`），别留个空文件在那儿。
+
+#### 10.3.2 让 payment-service 的日志也带 trace\_id
+
+配好 derivedFields，前两个服务能点，payment 点不动——它只有 uvicorn 的 access log，没有一条业务日志带 trace\_id。
+
+Python 的 logging 不会自动带 tracing context，要补一个 filter：
+
+```python
+import logging
+from opentelemetry import trace
+
+
+class _TraceIdFilter(logging.Filter):
+    def filter(self, record):
+        ctx = trace.get_current_span().get_span_context()
+        if ctx.is_valid:
+            record.trace_id = format(ctx.trace_id, "032x")
+            record.span_id = format(ctx.span_id, "016x")
+        else:
+            record.trace_id = record.span_id = "-"
+        return True
+
+
+_handler = logging.StreamHandler()
+_handler.addFilter(_TraceIdFilter())
+_handler.setFormatter(logging.Formatter(
+    "%(asctime)s %(levelname)-5s [trace_id=%(trace_id)s span_id=%(span_id)s] [%(name)s] %(message)s",
+    defaults={"trace_id": "-", "span_id": "-"},
+))
+logging.basicConfig(level=logging.INFO, handlers=[_handler])
+```
+
+两个容易踩的点：
+
+- **filter 挂在 handler 上，不是 logger 上。** logger 上的 filter 只作用于"直接打到这个 logger"的记录，从子 logger `propagate` 上来的会被绕过。挂 handler 才能覆盖全部输出。
+- **`defaults` 不能省。** 任何一条没经过 filter 的 record 都会让 formatter 抛 `KeyError`，日志直接丢。而且它顺带解决了启动期没有 span 的情况。
+
+启动时没有活动 span，所以第一行是 `trace_id=-`，正常：
+
+```
+2026-12-10 13:36:59,807 INFO  [trace_id=- span_id=-] [payment-service] payment-service started, otel endpoint=http://otel-collector.monitoring.svc.cluster.local:4317 decline_rate=0.10
+```
+
+请求进来后：
+
+```
+2026-12-10 13:37:45,951 INFO  [trace_id=1c38cda58e658dd72dd2340b738eda0b span_id=b1b0bb83a9007c62] [payment-service] payment approved order_id=ORD-1796909865926-1046 charge_id=CHG-836C3C824A10 amount=429.30
+```
+
+同一次下单，三个服务的日志能按同一个 trace\_id 串起来（实测 `api-gateway` 1 条、`order-service` 2 条、`payment-service` 1 条）。
+
+> **验证时的坑**：镜像换完、rollout 刚报完 `successfully rolled out`，旧 Pod 可能还在 Endpoints 里接最后几个请求，它的日志随 Pod 删除一起没了。这时候下单会看到"支付成功但 payment 日志里什么都没有"。等十几秒再发一单即可，别以为是镜像没生效。
+
+#### 10.3.3 Prometheus 抓 Jaeger 自身指标
+
+Jaeger 的 `8888` 端口暴露的就是 Prometheus 格式的 metrics，加一个 job：
+
+```yaml
+  - job_name: jaeger
+    static_configs:
+      - targets:
+          - jaeger.tracing.svc.cluster.local:8888
+        labels:
+          cluster: corp-single-node
+```
+
+**这里有个坑：patch 完 ConfigMap 不能只 reload。**
+
+```
+$ kubectl -n monitoring patch cm prometheus-config --type merge -p @prom-patch.json
+configmap/prometheus-config patched
+$ curl -X POST http://<prometheus-clusterip>:9090/-/reload        # 返回 200，看着挺成功
+$ kubectl -n monitoring exec deploy/prometheus -- \
+    grep -c "job_name: jaeger" /etc/prometheus/prometheus.yml
+0                                                                # ← 还是 0
+```
+
+ConfigMap 卷由 kubelet 异步同步，几秒钟内 Pod 里看到的还是旧文件。`/-/reload` 加载的就是这份旧文件，返回 200 但什么都没变。
+
+**直接重启，别用 reload：**
+
+```
+kubectl -n monitoring rollout restart deploy/prometheus
+kubectl -n monitoring rollout status deploy/prometheus
+```
+
+重启后立刻生效：
+
+```
+$ curl -s 'http://<prometheus-clusterip>:9090/api/v1/query?query=up{job="jaeger"}' \
+    | python3 -c "import json,sys;print(json.load(sys.stdin)['data']['result'][0]['value'][1])"
+1
+```
+
+抓到的三条关键指标，判读方法：
+
+| 指标 | 含义 | 怎么看 |
 |---|---|---|
-| Grafana 里查 trace | **未做** | 加 Jaeger 数据源（`grafana-datasource` CM 加 `jaeger.yaml`），之后能 trace↔log 互跳 |
-| 日志里的 trace_id 可点击 | **未做** | 打开 Loki 数据源的 `derivedFields`，把 `trace_id` 变链接 |
-| Jaeger 自身指标进 Prometheus | **未做** | Prometheus 加抓取 job 打 `jaeger:8888/metrics`（`prometheus-config` 里现在 jaeger 出现 0 次） |
-| 服务拓扑图 | **不可用** | Badger 后端不出依赖图，需换 ES/Cassandra |
-| Istio 网格内链路 | **未做** | `istio-system/cm istio` 的 `mesh.defaultProviders` 为空，打开后 sidecar 会自动产生 span |
+| `otelcol_receiver_accepted_spans` | Collector 收到多少 span | 应随流量增长；不涨说明应用侧没在发 |
+| `otelcol_exporter_sent_spans` | 成功写进 Jaeger 的 span 数 | 正常应与 accepted 基本相等 |
+| `otelcol_exporter_send_failed_spans` | 写失败的 span 数 | 应为 0 或极小；持续增长说明存储出问题 |
 
-> 另外提醒：`oteldemo` 命名空间里我留了 `istio-injection: disabled` 标签。想演示"网格 + 链路"时改成 `enabled`，删 Pod 重建即可（不要用 `rollout restart`，避免与 ArgoCD selfHeal 冲突）。
+实测 `otelcol_receiver_accepted_spans{receiver="otlp"} = 3485`，与 Jaeger 里的数据量对得上。
 
----
+顺带一句：这个 job 抓到的是 **Collector 自身**的指标，不是 Jaeger 查询端的。因为本项目的 OTel Collector 是独立 DaemonSet，Jaeger 只做存储和查询；`8888` 是 Jaeger 的 admin 端口，暴露的是它自己进程内的指标（存储读写、查询延迟等）。
+
+#### 10.3.4 要真正的双向互跳，只有换 Tempo 一条路
+
+Grafana 里"从 trace 详情页点日志"（`tracesToLogsV2`）的前提是 **Grafana 自己能把 trace 渲染出来**，而这需要能用的 trace 数据源。Jaeger v2 这条路已经堵死，剩下的答案就是 Tempo：
+
+```
+应用 --OTLP--> Collector --+--> Jaeger（保留现有 UI 和 Badger 里的历史数据）
+                          +--> Tempo（给 Grafana 用）
+```
+
+Collector 里加一个 exporter 就行，应用侧一行代码都不用改——这就是前面反复强调"走 Collector 而不是应用直连"的实际回报。Tempo 单体大约 `100m CPU / 256Mi 内存`。
+
+之后 Grafana 里要动三处：
+
+1. 加 Tempo 数据源（`uid: tempo-main`）
+2. Loki 的 derivedField 补上 `datasourceUid: tempo-main`（这时候才需要它）
+3. Tempo 数据源配 `tracesToLogsV2`，把 `service.name` 映射到 Loki 的 `service_name`
+
+代价是 CPU。当前节点 requests 已经 `7830m / 8000m`，只剩约 170m，Tempo 塞是塞得进，但余量会非常薄。
+
+> 另外提醒：
+>
+> `oteldemo`
+>
+>  命名空间里我留了 
+>
+> `istio-injection: disabled`
+>
+>  标签。想演示 "网格 + 链路" 时改成 
+>
+> `enabled`
+>
+> ，删 Pod 重建即可（不要用 
+>
+> `rollout restart`
+>
+> ，避免与 ArgoCD selfHeal 冲突）。
+
+
+
+***
 
 ## 11. 附：验收清单
 
 照着打勾，全过说明这套东西是好的。
 
-- [ ] 三个镜像在 Harbor 里（`22.3MB / 167MB / 273MB`）
-- [ ] `kubectl -n otel-demo get pod` 四个 Pod 全 `1/1 Running`，RESTARTS 为 0
-- [ ] `curl :30081/healthz` 返回 `{"service":"api-gateway","status":"ok"}`
-- [ ] 下单返回 `status=PAID` 且带 `trace_id`
-- [ ] 按该 trace_id 查 Jaeger，`spans=14`、`services` 含三个服务名
-- [ ] Jaeger UI 里能看到三种颜色（蓝/橙/紫）的瀑布图
-- [ ] 点开 `bank.gateway_call` 能看到 `bank.*` 属性
-- [ ] 压测 150 次，`5xx=0`、`网络错误=0`
-- [ ] Jaeger 里能筛出 402 的 trace，且 Duration 明显偏短、少两条 `SETEX`
-- [ ] 点开错误的 `bank.gateway_call` 能看到 `bank.decline_reason`
-- [ ] `order-service` 的日志每行都带 `trace_id=`
-- [ ] Collector 的 `metrics` 管道没被打断（`system_/kube_` 指标仍在）
 
----
+
+* [ ] 三个镜像在 Harbor 里（`22.3MB / 167MB / 273MB`）
+
+* [ ] `kubectl -n otel-demo get pod` 四个 Pod 全 `1/1 Running`，RESTARTS 为 0
+
+* [ ] `curl :30081/healthz` 返回 `{"service":"api-gateway","status":"ok"}`
+
+* [ ] 下单返回 `status=PAID` 且带 `trace_id`
+
+* [ ] 按该 trace\_id 查 Jaeger，`spans=14`、`services` 含三个服务名
+
+* [ ] Jaeger UI 里能看到三种颜色（蓝 / 橙 / 紫）的瀑布图
+
+* [ ] 点开 `bank.gateway_call` 能看到 `bank.*` 属性
+
+* [ ] 压测 150 次，`5xx=0`、`网络错误=0`
+
+* [ ] Jaeger 里能筛出 402 的 trace，且 Duration 明显偏短、少两条 `SETEX`
+
+* [ ] 点开错误的 `bank.gateway_call` 能看到 `bank.decline_reason`
+
+* [ ] `order-service` 的日志每行都带 `trace_id=`
+
+* [ ] `payment-service` 的业务日志带 `trace_id=`（`payment approved order_id=...`）
+
+* [ ] 在 Grafana Explore 里点日志的 `Jaeger 中打开`，能跳到对应 trace 页并返回 200
+
+* [ ] `up{job="jaeger"} == 1`，`otelcol_receiver_accepted_spans` 随流量增长
+
+* [ ] Collector 的 `metrics` 管道没被打断（`system_/kube_` 指标仍在）
+
+
+
+***
 
 ## 12. 文件清单
+
+
 
 ```
 apps/otel-demo/                    源码（21 个文件）
@@ -1025,7 +1599,9 @@ docs/04-可观测与告警/
 
 截图脚本的前置（写文档要用的时候）：
 
-```powershell
+
+
+```
 # 1. 起一个 headless Chrome，开 CDP 端口
 & "C:\Program Files\Google\Chrome\Application\chrome.exe" `
   --headless=new --remote-debugging-port=9333 `
@@ -1037,11 +1613,37 @@ python scripts\otel-demo\shot_final.py
 python scripts\otel-demo\shot_err.py
 ```
 
-> 点开 span 详情的写法值得记一下：目标元素是 `a.span-name`（不是整行）。
-> 而且必须**派发 `mousedown`/`mouseup`/`click` 三个事件**，
-> 单纯 `.click()` 打不开 antd 的面板。这是 Jaeger UI（基于 antd）的真实行为。
+> 点开 span 详情的写法值得记一下：目标元素是 
+>
+> `a.span-name`
+>
+> （不是整行）。
+> 而且必须
+>
+> **派发&#x20;**
+>
+> `mousedown`
+>
+> **/**
+>
+> `mouseup`
+>
+> **/**
+>
+> `click`
+>
+> **&#x20;三个事件**
+>
+> ，
+> 单纯 
+>
+> `.click()`
+>
+>  打不开 antd 的面板。这是 Jaeger UI（基于 antd）的真实行为。
 
 服务器上的位置：
+
+
 
 ```
 /root/gw-apps/otel-demo/          源码

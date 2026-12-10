@@ -52,10 +52,35 @@ OTEL_ENDPOINT = os.getenv(
 # 拒付率。10% 是刻意的：太低看不到错误样本，太高下游看起来像挂了
 DECLINE_RATE = float(os.getenv("DECLINE_RATE", "0.10"))
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)-5s [%(name)s] %(message)s",
-)
+class _TraceIdFilter(logging.Filter):
+    """把当前 span 的 trace_id / span_id 塞进每条日志。
+
+    没有这一步，日志里只有时间戳，出问题时没法从一行日志跳到那条完整链路
+    （Go 的网关、Java 的订单服务都会带 trace_id，就这个服务不带，链路就断在这一层）。
+    trace.get_current_span() 在 handler 真正写日志时调用，拿到的是当时正在处理的那个 span。
+    """
+
+    def filter(self, record):
+        ctx = trace.get_current_span().get_span_context()
+        if ctx.is_valid:
+            record.trace_id = format(ctx.trace_id, "032x")
+            record.span_id = format(ctx.span_id, "016x")
+        else:
+            record.trace_id = "-"
+            record.span_id = "-"
+        return True
+
+
+# defaults 是兜底：万一某条 record 没经过上面的 filter（比如第三方库直接写 handler），
+# 格式串里的 %(trace_id)s 也不会抛 KeyError，只是打出 "-"
+_handler = logging.StreamHandler()
+_handler.setFormatter(logging.Formatter(
+    "%(asctime)s %(levelname)-5s [trace_id=%(trace_id)s span_id=%(span_id)s] [%(name)s] %(message)s",
+    defaults={"trace_id": "-", "span_id": "-"},
+))
+_handler.addFilter(_TraceIdFilter())
+
+logging.basicConfig(level=logging.INFO, handlers=[_handler])
 log = logging.getLogger("payment-service")
 
 tracer: trace.Tracer = None
