@@ -331,7 +331,8 @@ curl -s --get "$P/api/v1/query" --data-urlencode 'query=count(container_cpu_usag
   | python3 -c 'import json,sys;print(json.load(sys.stdin)["data"]["result"][0]["value"][1])'
 ```
 
-返回 0 就是没有数据。批量验的命令在 `.tmp/verify_panels.sh`。
+返回 0 就是没有数据。逐个看板跑一遍太慢，实际做法是先跑一遍 `__name__` 全量列表跟 expr 比对（见第 1 节），
+再对新增 job 的指标逐个 `count()`，最后看第 6 节的验收清单。
 
 ### 4.3 加完 job 一定要重启 Prometheus
 
