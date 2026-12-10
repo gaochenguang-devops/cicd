@@ -10,10 +10,11 @@
 
 也就是说，问题不在面板画得少，而在**底下没有数据**。所以这次按"先补采集、再谈面板"的顺序做。
 
-整理后：**12 个看板，采集 42 个 target（仅 2 个历史遗留 down），面板查询逐条验过有数据。**
+整理后：**13 个看板（新增 1 个带全局筛选的首页），采集 39 个 target 全部 up，面板查询逐条验过有数据。**
 
 | 看板 | uid | 定位 | 值班时用在哪 |
 |---|---|---|---|
+| 总览 / Home（全局筛选） | `home-overview` | **新建，已设为 org 首页**。数据源/集群/节点/命名空间四层筛选 + 6 个分区 | 打开 Grafana 的第一屏 |
 | Kubernetes / 生产总览 | `k8s-prod-overview` | **新建**。红绿灯 + 控制面 + 节点 + 容器 + 稳定性 | 每天第一眼看这个 |
 | 入口 / Ingress 与 DNS | `ingress-dns` | **新建**。入口 QPS、证书到期、CoreDNS、黑盒拨测 | 用户报"打不开"时看 |
 | 业务 / RED 与 JVM | `app-red` | **新建**。三语言微服务 QPS/错误率/P95、链路 span、JVM | 业务方说"慢了"时看 |
@@ -26,6 +27,123 @@
 | Node Exporter Full | `rYdddlPWk` | 社区标准模板，124 面板 | 查磁盘/网络细节时看 |
 | Kubernetes / Views / Global | `k8s_views_global` | 社区模板，命名空间维度 | 看多命名空间分布时看 |
 | Blackbox Exporter | `NEzutrbMk` | 原始探测详情 | 深挖单站点时看 |
+
+## 0.1 首页：带全局筛选的总览（2026-12-10 新增）
+
+整理完 12 个专题看板后，打开 Grafana 看到的其实是 **Welcome 欢迎页**——`org` 的 `homeDashboardId` 一直是 `None`，
+等于"做了 12 个看板，但没有入口"。这次新增 `home-overview` 并设为 org 首页。
+
+```
+打开 https://grafana.corp.local  →  直接落到 总览 / Home（全局筛选）
+```
+
+### 四个全局筛选器
+
+页面顶部一排下拉框，**选了之后本页所有面板同时生效**（不是每个面板各加一个筛选，那种做法维护成本高十倍）：
+
+| 变量 | 类型 | 取值来源 | 作用范围 |
+|---|---|---|---|
+| `数据源` | datasource (Prometheus) | 从所有 Prometheus 类型数据源里选 | 全页 19 个指标面板的 datasource 都写的是 `${ds}` |
+| `日志源` | datasource (Loki) | 同上 | 只作用于日志面板，用 `${logs_ds}` |
+| `集群` | query | `label_values(kube_node_info, cluster)` | 出现在每条 PromQL 的 `cluster=~"$cluster"` |
+| `节点` | query | `label_values(kube_node_info{cluster=~"$cluster"}, node)` | 节点类面板；二级联动，换集群后节点列表自动刷新 |
+| `命名空间` | query | `label_values(kube_pod_info{cluster=~"$cluster"}, namespace)` | 工作负载、业务 RED、日志面板 |
+
+全部 `multi=true` + `includeAll=true`，默认 All。
+
+### 六个分区
+
+| 分区 | 面板 | 看什么 |
+|---|---|---|
+| ① 健康总览 | 节点就绪、抓取目标健康、Firing 告警、运行中 Pod、节点 CPU、节点内存 | 7 个数字，10 秒判断集群死活 |
+| ② 节点资源趋势 | CPU+load1、内存、磁盘+inode | load 高但 CPU 不高 → iowait |
+| ③ 工作负载 | Pod 就绪分布、重启 Top15、Pending 数、CrashLoop 数 | 部署了没生效的先看这里 |
+| ④ 业务 RED | RPS、5xx 比例、P95 延迟 | 按 `$namespace` 收窄到某个业务 |
+| ⑤ 日志与链路 | Loki 日志速率（按命名空间）、span 速率（按 service） | 日志突增 = 某服务在刷错误 |
+| ⑥ 告警明细与入口 | Firing 明细表、8 个专题看板跳转 | 从"发现问题"到"深入某个专题" |
+
+### 三个必须踩过的坑
+
+**① 节点变量对 node-exporter 面板不生效。**
+node-exporter 的指标只有 `instance` 标签，值是 Service DNS（`node-exporter.monitoring.svc.cluster.local:9100`），
+节点名在 `node_uname_info.nodename` 里。所以节点类面板必须 join 一次：
+
+```promql
+100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle",cluster=~"$cluster"}[$__rate_interval])))
+  * on(instance) group_left(nodename) node_uname_info{nodename=~"$node"}
+```
+
+不 join 的话"选择节点"这个下拉框就是个摆设——**选任何节点结果都一样**。
+
+**② 集群下拉框会多出一个假值。**
+用 `label_values(up, cluster)` 时，实测下拉框出现了 `ISPN` 和 `corp-single-node` 两个值。
+原因是虽然所有抓取 target 的 `cluster` 标签都是 `corp-single-node`，但集群里有业务指标自带 `cluster="ISPN"`。
+改成 `label_values(kube_node_info, cluster)` 就干净了——它问的是"这个 Prometheus 认到哪些节点"。
+
+**③ 命名空间 All 不能用 `.*`。**
+Loki 的流选择器强制要求"至少一个非空兼容的 matcher"，写成 `{k8s_namespace_name=~".*"}` 会直接报：
+
+```
+parse error : queries require at least one regexp or equality matcher that does not
+have an empty-compatible value. For instance, app=~".*" does not meet this
+requirement, but app=~".+" will
+```
+
+所以变量的 `allValue` 设成 `.+`。命名空间标签本身不会为空，对 PromQL 来说 `.+` 与 `.*` 等价，两边都兼容。
+
+### 改这个看板的标准流程
+
+```bash
+# 1. 改 manifests/monitoring/dashboards/home-overview.json（或改 .tmp/gen_home.py 重新生成）
+# 2. 上传并注入 ConfigMap —— 注意这个 CM 有 740KB，普通 kubectl apply 会因为
+#    last-applied 注解超过 262144 字节上限而失败，必须用服务端 apply
+python scripts/tools/ssh_exec.py --put "manifests/monitoring/dashboards/home-overview.json=>/root/home-overview.json"
+kubectl -n monitoring get cm grafana-dashboards -o json > /root/cm.json
+python3 -c "
+import json; cm=json.load(open('/root/cm.json'))
+cm['data']['home-overview.json']=open('/root/home-overview.json',encoding='utf-8').read()
+[json.loads(v) for k,v in cm['data'].items() if k.endswith('.json')]   # 全部 key 先验 JSON
+json.dump(cm,open('/root/cm-new.json','w'),ensure_ascii=False)"
+kubectl apply --server-side --force-conflicts -f /root/cm-new.json
+
+# 3. 等 30s（provider 的 updateIntervalSeconds），Grafana 自动加载，不用重启
+curl -s -u admin:$PW http://$GRAFANA_IP:3000/api/dashboards/uid/home-overview | head -c 200
+
+# 4. 设为首屏（只需做一次）
+curl -s -u admin:$PW -X PUT -H 'Content-Type: application/json' \
+  -d '{"homeDashboardUID":"home-overview"}' http://$GRAFANA_IP:3000/api/org/preferences
+```
+
+### 怎么确认筛选是真的生效（而不是摆样子）
+
+不要只看下拉框有没有值，要确认"替换后的表达式有数据"。三条验证：
+
+```bash
+# ① 变量取值正确
+curl -s http://10.98.134.245:9090/api/v1/label/cluster/values
+# 期望：{"status":"success","data":["corp-single-node"]}   ← 只有真实集群
+
+# ② 用变量的实际值替换后，表达式能返回数据（以节点 CPU 为例）
+curl -s --get http://10.98.134.245:9090/api/v1/query --data-urlencode \
+  'query=100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle",cluster=~"corp-single-node"}[1m]))) * on(instance) group_left(nodename) node_uname_info{nodename=~"pxe-boot-test-1"}'
+# 期望：__name__=... nodename=pxe-boot-test-1  ≈ 10.9%
+
+# ③ 让 Grafana 自己跑一遍（最接近浏览器行为，能验证 ${ds} 解析成 prom-main 后是否可用）
+curl -s -u admin:$PW -X POST -H 'Content-Type: application/json' \
+  -d '{"queries":[{"refId":"A","datasource":{"type":"prometheus","uid":"prom-main"},
+       "expr":"count(kube_pod_info{namespace=~\".+\"})","instant":true}],
+       "from":"now-6h","to":"now"}' \
+  http://$GRAFANA_IP:3000/api/ds/query | head -c 200
+# 期望：{"results":{"A":{"status":200,"frames":[...]}}}   ← 有 frames 就说明数据源与表达式都没问题
+```
+
+### 已知限制
+
+- **Span 速率面板不受 `$namespace` 筛选影响。** `traces_spanmetrics_calls_total` 的标签只有 `service`、`span_kind`、`status_code`，没有 namespace 维度，所以它是全量视角。面板描述里已标注。
+- **5xx 面板在"真的没有 5xx"时是空的。** 这是对的，不是坏了——没有错误就没有序列。stat 类面板（Pending / CrashLoop / 告警数）都加了 `or vector(0)`，所以那几个会显示 0 而不是 No data。
+- **单集群单节点环境里，`集群` 和 `节点` 下拉框各只有一个选项。** 机制是通的，扩容或接入 Thanos 联合查询后会自动列出更多值，不需要改看板。
+
+## 1. 为什么一半面板是空的：采集缺口清单
 
 ## 1. 为什么一半面板是空的：采集缺口清单
 
