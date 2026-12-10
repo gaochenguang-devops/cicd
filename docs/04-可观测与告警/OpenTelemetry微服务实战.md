@@ -4,7 +4,7 @@
 >
 > `pxe-boot-test-1`
 >
-> （K8s v1.32.13 / 8C 32.9GB）
+> （K8s v1.32.13 / 16C 32.9GB）
 > 实测时间：2026-12-10
 > 配套：
 >
@@ -52,6 +52,10 @@
 * 这条链路上 Redis 查询花了几毫秒？
 
 * 日志里看到一个 `trace_id`，**点一下就跳到这条链路的瀑布图**（10.3 节）
+
+* Grafana 里有一张**服务拓扑图**，节点和边都是从真实流量算出来的，不是手画的（10.4 节）
+
+* 同一条 trace 里既能看到"应用逻辑花了多久"，也能看到"网络这一跳花了多久"（10.5 节）
 
 
 
@@ -101,7 +105,11 @@
         └──────────────────────────────┘  └────────────────────────────────┘
 ```
 
-一条下单请求，在 Jaeger 里是 **14 个 span、3 个服务、7 层深度**。Tempo 里是同一份数据——Collector 双写，两边各存一份，互不依赖。
+一条下单请求，在 Jaeger 里是 **19 个 span、7 层深度**——其中应用贡献 14 个（3 个服务），Envoy sidecar 贡献 5 个。Tempo 里是同一份数据，Collector 双写，两边各存一份，互不依赖。
+
+> 上面画的方框是"应用视角"。打开 `istio-injection` 之后，每个业务 Pod 外还套了一层 Envoy sidecar，
+> 它额外贡献 5 个 span（`api-gateway.otel-demo` 2 个、`order-service.otel-demo` 2 个、`payment-service.otel-demo` 1 个），
+> 并且和应用 span 共享同一个 `trace_id`。代理视角的价值是能看到"网络这一跳花了多久"，而那正是应用代码看不见的部分 —— 见 10.5 节。
 
 ### 1.2 为什么选三个语言，而不是一个
 
@@ -1653,25 +1661,223 @@ $ curl -u admin:$GPW http://<grafana>:3000/api/datasources/uid/tempo-main/health
 
 Tempo 单体 requests `100m / 256Mi`，实测空跑约 60Mi。这次是把节点从 8 核扩到 16 核（requests 占用从 97% 降到 48%）之后才加的，8 核时确实塞得很勉强。
 
-> 另外提醒：
->
-> `oteldemo`
->
->  命名空间里我留了 
->
-> `istio-injection: disabled`
->
->  标签。想演示 "网格 + 链路" 时改成 
->
-> `enabled`
->
-> ，删 Pod 重建即可（不要用 
->
-> `rollout restart`
->
-> ，避免与 ArgoCD selfHeal 冲突）。
+### 10.4 Grafana 服务拓扑图：让 Tempo 自己算 service graph
 
+Tempo 里存的是 span，而 Grafana 的 **Service Graph / Node Graph** 面板读的是 **Prometheus 指标**。
+两边要接上，得让 Tempo 把 span 实时聚合成指标再推给 Prometheus —— 这就是 `metrics_generator`。
 
+改 `62-tempo.yaml` 的 `tempo-config`，加三块：
+
+```yaml
+metrics_generator:
+  registry:
+    external_labels:
+      source: tempo
+      cluster: corp-single-node
+  storage:
+    path: /var/tempo/generator/wal
+    remote_write:
+      - url: http://prometheus.monitoring.svc.cluster.local:9090/api/v1/write
+        send_exemplars: true
+  processor:
+    service_graphs:
+      dimensions: [http.method, http.status_code]
+    span_metrics:
+      dimensions: [http.method, http.status_code]
+
+overrides:
+  defaults:
+    metrics_generator:
+      processors: [service-graphs, span-metrics]
+```
+
+**三个必踩的坑，按发生概率排序**
+
+1. **只写 `metrics_generator` 不写 `overrides`，一个指标都不会生成。**
+   `metrics_generator` 只是"把组件跑起来"，真正决定跑哪些处理器的是 `overrides.defaults.metrics_generator.processors`。
+   我第一次只配了上面那块，`/status/services` 里 `metrics-generator` 明明 Running，Prometheus 里却干净得像没装过。
+
+2. **Prometheus 必须开 remote write 接收端**，默认是关的：
+
+   ```bash
+   kubectl -n monitoring patch deploy prometheus --type json -p '[
+     {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--web.enable-remote-write-receiver"}
+   ]'
+   ```
+
+   注意 `containers[0]` 必须是 `prometheus`（第 2 个是 `thanos-sidecar`，加错容器等于没加）。
+
+3. **Tempo 是 `strategy: Recreate`**，改完配置 `kubectl -n monitoring rollout restart deploy/tempo`，
+   等新 Pod 起来再打流量。Grafana 同理 —— provisioning 的数据源只在启动时读一次。
+
+**验证：Prometheus 里应当出现 `traces_` 前缀的一批指标**
+
+```bash
+curl -s "http://10.98.134.245:9090/api/v1/query?query=traces_service_graph_request_total" \
+  | python3 -c 'import json,sys;[print(x["metric"].get("client"),"->",x["metric"].get("server")) for x in json.load(sys.stdin)["data"]["result"]]'
+```
+
+实测输出（8 条序列，打 6 单后等约 75 秒）：
+
+```
+user -> api-gateway
+user -> api-gateway.otel-demo
+api-gateway -> order-service
+api-gateway.otel-demo -> order-service.otel-demo
+order-service -> payment-service
+order-service -> redis
+order-service.otel-demo -> payment-service.otel-demo
+user -> order-service
+```
+
+总共 13 个 `traces_*` 指标（`traces_service_graph_request_total`、`traces_spanmetrics_calls_total`、
+`traces_spanmetrics_latency_bucket` 等）。有这批指标，Grafana 的拓扑图才有东西可画。
+
+Grafana 数据源这边只要两行：
+
+```yaml
+# tempo.yaml
+serviceMap:
+  datasourceUid: prom-main   # 指到 Prometheus 数据源
+nodeGraph:
+  enabled: true              # 打开节点图
+```
+
+**在 Grafana 里把图调出来**
+
+数据源配好不等于图就有了，面板得自己加一个：
+
+1. Grafana → Dashboards → New → New panel
+2. 右上角可视化类型选 **Node Graph**
+3. Data source 选 `Prometheus`（`prom-main`），查询填 `traces_service_graph_request_total`
+4. Node Graph 面板会自动按 `client` / `server` 两个标签连边；把 `connection_type` 加进 Legend 就能区分直连 / 走网关
+
+图里会出现两类节点：`api-gateway`（应用自己的 span 算出来的）和 `api-gateway.otel-demo`（sidecar 的 span 算出来的）。
+两者**不是重复**——前者是"应用认为自己调用了谁"，后者是"网卡上实际发生了什么"，出问题时经常只有其中一个能反映真相。
+
+---
+
+### 10.5 Istio 网格内链路：让 sidecar 也上报 span
+
+到这一步，链路里只有三个业务服务（14 个 span）。要让 Envoy sidecar 也进入同一条 trace，
+一共四步，前两步是配置，后两步是两个非常隐蔽的坑。
+
+**第 1 步：MeshConfig 打开总开关并注册 provider**
+
+```yaml
+# manifests/istio/00-istiooperator.yaml → spec.meshConfig
+enableTracing: true            # ★ 1.22 之后默认 false，不写它 sidecar 永远不产 span
+extensionProviders:
+  - name: otel-tracing
+    opentelemetry:
+      service: otel-collector.monitoring.svc.cluster.local
+      port: 4317
+      resource_detectors:
+        environment: {}
+```
+
+改完 `kubectl -n istio-system rollout restart deploy/istiod`。
+`enableTracing` 影响的是 sidecar 的 bootstrap，**istiod 光热加载不够，必须重启**。
+
+**第 2 步：建一条网格级 Telemetry**
+
+```yaml
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: mesh-default
+  namespace: istio-system     # root namespace + 无 selector = 全网格生效
+spec:
+  tracing:
+    - providers:
+        - name: otel-tracing  # 必须和 extensionProviders 里的名字一模一样
+      randomSamplingPercentage: 100.0
+```
+
+**第 3 步：开注入并重建 Pod**
+
+```bash
+kubectl label ns otel-demo istio-injection=enabled --overwrite
+kubectl -n otel-demo delete pod --all
+# 约 27 秒后 4 个 Pod 全部 2/2 Running（多出来的是 istio-proxy）
+```
+
+之所以 `delete pod` 而不是 `rollout restart`：命名空间的注入标签只对**新建 Pod** 生效，
+`rollout restart` 虽然也会重建，但和 ArgoCD 的 selfHeal 撞车时不好排查。
+
+**第 4 步（真正的坑）：collector 的 4317 端口协议识别**
+
+做完前三步，Pod 已经 2/2、`istioctl proxy-config listener` 里明明有
+148 处 `envoy.tracers.opentelemetry`、采样率三个都是 100 —— 但 Tempo 里一条 sidecar span 都没有。
+
+打开 Envoy 的 debug 日志才看到真相：
+
+```bash
+istioctl -n otel-demo proxy-config log deploy/api-gateway --level debug
+# 打一单后
+kubectl -n otel-demo logs deploy/api-gateway -c istio-proxy --tail=1500 | grep -i tracing
+```
+
+```
+Number of exported spans: 3
+OTLP trace export failed with status: Unavailable,
+message: upstream connect error or disconnect/reset before headers.
+reset reason: protocol error{upstream_reset_before_response_started{protocol_error}}
+```
+
+**span 生成了，但上报被协议错误打断。**
+
+根因在 Service 的端口名：collector 的 4317 端口叫 `otlp-grpc`，**不以 `grpc` 开头**，
+Istio 的协议自动识别匹配不到，默认按 HTTP/1.1 生成上游 cluster；
+而 Envoy 的 OTel tracer 是用 **gRPC（HTTP/2）** 上报的，一握手就被 reset。
+
+修法一行：
+
+```yaml
+# manifests/monitoring/60-otel-collector.yaml → Service
+- {name: otlp-grpc, port: 4317, targetPort: 4317, appProtocol: grpc}
+```
+
+改完约 15 秒（等 xDS 推送到 sidecar），cluster 变成：
+
+```
+typedExtensionProtocolOptions:
+  envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+    explicitHttpConfig:
+      http2ProtocolOptions: {}
+```
+
+再打单，sidecar span 立刻回来了。
+
+> 为什么应用自己上报一直没事？因为应用的 OTLP 请求是被 sidecar 当**透明流量**转发的，
+> 不依赖这条 cluster 的协议判断；只有 Envoy 自己的 tracer 会按 cluster 声明的协议发请求。
+
+**验证：一条 trace 从 14 个 span 变成 19 个**
+
+```bash
+R=$(curl -s -X POST http://127.0.0.1:30081/api/checkout -H "Content-Type: application/json" \
+  -d '{"user_id":"u-mesh","sku":"SKU-B200","quantity":1,"price":89.5}')
+T=$(echo $R | python3 -c 'import json,sys;print(json.load(sys.stdin)["trace_id"])')
+curl -s "http://<tempo-ip>:3200/api/traces/$T" | grep -o '"service.name".\{0,80\}'
+```
+
+实测（连续 3 单完全一致）：
+
+```
+总 19 span，其中 sidecar 5 个
+  api-gateway                3
+  api-gateway.otel-demo      2   ← sidecar：入站 server span + 调 order-service 的 client span
+  order-service              6
+  order-service.otel-demo    2
+  payment-service            5
+  payment-service.otel-demo  1   ← 只有入站，往下调 redis 是 TCP，不产生 HTTP span
+```
+
+三个关键点值得记住：
+
+- **sidecar 和应用共享同一个 trace_id**，靠 W3C `traceparent` 传播，应用代码一行没改；
+- 服务名是 `<app>.<namespace>` 格式，所以 Grafana 里会看到两套节点，用 `.otel-demo` 后缀区分"代理视角"和"应用视角"；
+- 单笔耗时 63~183ms，比没注入前的 200ms 左右甚至更快 —— 之前那次 2069ms 是 Pod 刚重建的冷启动，不是 sidecar 的开销。
 
 ***
 
@@ -1683,13 +1889,13 @@ Tempo 单体 requests `100m / 256Mi`，实测空跑约 60Mi。这次是把节点
 
 * [ ] 三个镜像在 Harbor 里（`22.3MB / 167MB / 273MB`）
 
-* [ ] `kubectl -n otel-demo get pod` 四个 Pod 全 `1/1 Running`，RESTARTS 为 0
+* [ ] `kubectl -n otel-demo get pod` 四个 Pod 全 `2/2 Running`（多出来的是 istio-proxy），RESTARTS 为 0
 
 * [ ] `curl :30081/healthz` 返回 `{"service":"api-gateway","status":"ok"}`
 
 * [ ] 下单返回 `status=PAID` 且带 `trace_id`
 
-* [ ] 按该 trace\_id 查 Jaeger，`spans=14`、`services` 含三个服务名
+* [ ] 按该 trace\_id 查 Jaeger，`spans=19`（应用 14 + sidecar 5），`services` 里同时出现 `api-gateway`、`order-service`、`payment-service` 和三个 `.otel-demo` 结尾的代理服务名
 
 * [ ] Jaeger UI 里能看到三种颜色（蓝 / 橙 / 紫）的瀑布图
 
@@ -1715,6 +1921,12 @@ Tempo 单体 requests `100m / 256Mi`，实测空跑约 60Mi。这次是把节点
 
 * [ ] Collector 的 `metrics` 管道没被打断（`system_/kube_` 指标仍在）
 
+* [ ] Prometheus 里有 `traces_service_graph_request_total`，且包含 `api-gateway.otel-demo -> order-service.otel-demo` 这类 sidecar 之间的边
+
+* [ ] `istioctl -n otel-demo proxy-config listener deploy/api-gateway -o json | grep -c opentelemetry` 结果大于 0（Envoy 侧确实拿到了 tracer 配置）
+
+* [ ] `kubectl -n monitoring get svc otel-collector -o jsonpath='{.spec.ports[0].appProtocol}'` 返回 `grpc`（漏了它 sidecar span 会静默丢失）
+
 
 
 ***
@@ -1737,10 +1949,14 @@ scripts/otel-demo/
                     （依赖 scripts/tools/cdp.py + headless Chrome，见下）
 
 manifests/monitoring/
-├── 30-prometheus.yaml            scrape job 含 jaeger:8888 与 tempo:3200
+├── 30-prometheus.yaml            scrape job 含 jaeger:8888 与 tempo:3200；args 带 remote-write 接收
 ├── 51-grafana.yaml               数据源 loki.yaml / tempo.yaml / prometheus.yaml
-├── 60-otel-collector.yaml        traces 双写：otlp/jaeger + otlp/tempo
-└── 62-tempo.yaml                 Tempo 单体，Grafana 的 trace 视图
+├── 60-otel-collector.yaml        traces 双写：otlp/jaeger + otlp/tempo；Service 4317 带 appProtocol: grpc
+└── 62-tempo.yaml                 Tempo 单体 + metrics_generator（服务图数据源）
+
+manifests/istio/
+├── 00-istiooperator.yaml         meshConfig：enableTracing + otel-tracing provider
+└── 26-telemetry-tracing.yaml     mesh-default，100% 采样
 
 docs/04-可观测与告警/
 ├── OpenTelemetry微服务实战.md      ← 本文
