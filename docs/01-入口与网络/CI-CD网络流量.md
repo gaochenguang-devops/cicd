@@ -1,5 +1,8 @@
 # CI/CD 逻辑与网络流量走向（现网实测版）
 
+> **⚠️ 运行态（2026-12-11 核实）**：GitLab 已不在运行 —— 宿主机 `podman ps -a` 只剩 `openldap` / `phpldapadmin`，`gitlab.corp.local` 经网关 301 但无后端；`gitlab-runner` 服务虽仍 active，注册信息指向的实例已不可达。本文描述的「push → Runner → 建镜像 → 写 deploy 分支」链路**当前跑不起来**。
+> ArgoCD 侧仍在线（`maven-helm-dev` / `maven-helm-test` 均为 Synced/Healthy），GitOps 同步面正常；现役主链路是 Jenkins → Harbor → Helm chart 仓 → ArgoCD，见 [`Jenkins主导CI-CD方案.md`](../02-流水线与交付/Jenkins主导CI-CD方案.md)。本文作为该链路的**设计与历史实测记录**保留，复跑前先按文中步骤重建 GitLab 与 Runner。
+
 > 事实基准：2026-11-27 现场采集（`scripts/gateway/543-flow-inventory.sh`）。
 > 适用：单节点 K8s（`192.168.200.12`，Rocky Linux 10.2）+ MetalLB VIP `192.168.200.210` + 自建内部 CA。
 > 本文只描述"现在真实怎么走"，历史形态与踩坑见 `docs/01-入口与网络/访问层与证书.md` 5.x / `docs/03-身份与账号/统一身份SSO-Keycloak.md` §9.5–9.6。

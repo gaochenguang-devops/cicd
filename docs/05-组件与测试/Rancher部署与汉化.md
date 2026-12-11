@@ -1,6 +1,6 @@
 # Rancher 部署与汉化
 
-> 环境：单节点 K8s `v1.32.13`（`pxe-boot-test-1` / `192.168.200.12`，8C / 31.4G，Rocky Linux 10.2）
+> 环境：单节点 K8s `v1.32.13`（`pxe-boot-test-1` / `192.168.200.12`，16C / 31GiB，Rocky Linux 10.2）
 > 结果：**Rancher v2.13.3** 部署在 `cattle-system`，对外入口 **`https://rancher.corp.local`**（走 `gateway` 命名空间的 nginx 反代，VIP `192.168.200.210`），界面完整本地化（不依赖公网 CDN），语言为简体中文
 > 脚本：`scripts/rancher/250-rancher-install.sh`、`scripts/rancher/251-rancher-localize.sh`、`scripts/gateway/544-add-rancher-vhost.py`、`scripts/gateway/545-rancher-domain.sh`
 
@@ -491,7 +491,7 @@ nginx 侧是 `proxy_ssl_verify off`，证书怎么变都不影响转发。
 192.168.200.210 rancher.corp.local
 ```
 
-服务器上其它 14 个域名靠已有的三行 `192.168.200.210 ...` 覆盖，新增域名一定要记得补。
+服务器上其它 17 个域名靠已有的三行 `192.168.200.210 ...` 覆盖，新增域名一定要记得补。
 
 **CA 要导入，否则浏览器报警**。`gateway-tls` 由内网 `CORP Internal CA` 签发（有效期 2026-11-27 → 2029-03-01，SAN 含 `DNS:*.corp.local`，**通配符已覆盖** `rancher.corp.local`，不用另签证书）。CA 文件在服务器 `/root/gateway-tls/ca.crt`，项目根目录也已存了一份 `corp-ca.crt`（sha256 前 16 位 `DC181891C0EF0FE9`，与服务器一致）：
 
@@ -569,7 +569,7 @@ thanos 401  grafana 302  openproject 302  nexus 200  jenkins 403
 | 18 | 反代后端证书（SNI 生效） | `openssl s_client -connect 10.106.240.79:443 -servername rancher.corp.local` | `subject=CN=dynamic`，SAN 含 `DNS:rancher.corp.local` |
 | 19 | CATTLE_SERVER_URL(env) | `kubectl -n cattle-system get deploy rancher -o jsonpath='{...env[?(@.name=="CATTLE_SERVER_URL")].value}'` | `https://rancher.corp.local` |
 | 20 | 客户端 hosts | `getent hosts rancher.corp.local` | `192.168.200.210`（**不是** 28.0.0.187） |
-| 21 | 其它站点未受影响 | 14 个域名逐个 curl | 200 / 302 / 401 / 403，无 421、无新增 502 |
+| 21 | 其它站点未受影响 | 18 个域名逐个 curl | 200 / 302 / 401 / 403，无 421、无新增 502 |
 
 ---
 

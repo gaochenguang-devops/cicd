@@ -10,7 +10,7 @@
 
 | 项目 | 值 |
 |---|---|
-| 服务器 | `192.168.200.12`（root / ${SSH_ROOT_PASS}），Rocky Linux 10.2，8C/22G，根盘 64G 已用 52G（82%） |
+| 服务器 | `192.168.200.12`（root / ${SSH_ROOT_PASS}），Rocky Linux 10.2，16C/31G，根盘 64G 已用 44G（69%） |
 | K8s | 单节点，containerd 2.4.2，`kubectl` 直接在宿主机用 |
 | SonarQube | `http://192.168.200.12:30091`，命名空间 `sonar`，NodePort **30091** |
 | Sonar 本地管理员 | `sonaradmin` / `${SONAR_ADMIN_PASS}`（原始 `admin` 本地密码已失效，仅其名下的 CI 令牌可用） |

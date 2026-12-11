@@ -1,5 +1,8 @@
 # GitOps 流水线改造：清单与源码分家 + 三道门禁
 
+> **⚠️ 运行态（2026-12-11 核实）**：GitLab 已不在运行 —— 宿主机 `podman ps -a` 只剩 `openldap` / `phpldapadmin`，`gitlab.corp.local` 经网关 301 但无后端；`gitlab-runner` 服务虽仍 active，注册信息指向的实例已不可达。本文描述的「push → Runner → 建镜像 → 写 deploy 分支」链路**当前跑不起来**。
+> ArgoCD 侧仍在线（`maven-helm-dev` / `maven-helm-test` 均为 Synced/Healthy），GitOps 同步面正常；现役主链路是 Jenkins → Harbor → Helm chart 仓 → ArgoCD，见 [`Jenkins主导CI-CD方案.md`](Jenkins主导CI-CD方案.md)。本文作为该链路的**设计与历史实测记录**保留，复跑前先按文中步骤重建 GitLab 与 Runner。
+
 > 版本：2026-11-25 落地并实测通过；**2026-11-26 更新为 4 stage 现状**（新增 `quality`(Sonar) 与 `artifact`(Artifactory) 两个 stage，前置门禁由 3 道变 4 道，`resource_group` 与分支模型未变）。
 > 涉及：`root/podinfo` 仓库（`.gitlab-ci.yml`、`sonar-project.properties`、`ci/`、`deploy` 分支）、ArgoCD 两个 Application、GitLab webhook。
 > 目的：解决"每次 push 都在 main 上生成一条回写提交""并发写回互相覆盖""清单可能指向拉不到的镜像"三个问题；后续又加了"不合格代码不许进制品库"一道。

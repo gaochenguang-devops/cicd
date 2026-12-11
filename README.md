@@ -392,10 +392,10 @@ cicd/
 ├── .gitignore
 ├── .githooks/                      # pre-commit / pre-push 守卫
 ├── corp-ca.crt                     # 内部 CA 公钥证书（非私钥）
-├── docs/                           # 47 篇正文 + 索引，按 8 类组织
+├── docs/                           # 39 篇正文 + 索引，按 7 类组织
 │   ├── README.md                   # 文档索引 + 阅读顺序 + 维护约定
 │   ├── 01-入口与网络/ 02-流水线与交付/ 03-身份与账号/ 04-可观测与告警/
-│   ├── 05-组件与测试/ 06-安全与发布/ 07-mysql/ 08-服务网格/
+│   ├── 05-组件与测试/ 06-安全与发布/ 08-服务网格/
 ├── manifests/                      # 104 个 K8s 清单（见 7.3）
 ├── apps/                           # otel-demo 三语言微服务源码
 │   └── otel-demo/{api-gateway,order-service,payment-service,loadgen,k8s}/
@@ -405,14 +405,13 @@ cicd/
 └── deploy/                         # kustomize base + overlays{dev,test,staging,prod}
 ```
 
-### 7.2 文档索引（47 篇）
+### 7.2 文档索引（39 篇）
 
 | 分类 | 文档 | 一句话 |
 | --- | --- | --- |
-| 索引 | [`docs/README.md`](docs/README.md) | 8 类分类、阅读顺序、维护约定、审计记录 |
+| 索引 | [`docs/README.md`](docs/README.md) | 7 类分类、阅读顺序、维护约定、审计记录 |
 | 01 入口与网络 | [`访问层与证书.md`](docs/01-入口与网络/访问层与证书.md) | VIP + 内部 CA + nginx 网关，域名路由与客户端接入 |
 | 01 入口与网络 | [`CI-CD网络流量.md`](docs/01-入口与网络/CI-CD网络流量.md) | 一次 push 的 9 步链路与四层网络走向，排障五步 |
-| 01 入口与网络 | [`生产架构与改造路线.md`](docs/01-入口与网络/生产架构与改造路线.md) | 现状与生产态差距、组合原则、P0~P3 路线与执行记录 |
 | 02 流水线与交付 | [`CI-CD流水线.md`](docs/02-流水线与交付/CI-CD流水线.md) | 4 个 stage 每一跳做什么、清单与踩坑 |
 | 02 流水线与交付 | [`GitOps与ArgoCD.md`](docs/02-流水线与交付/GitOps与ArgoCD.md) | `main`/`deploy` 分支模型、门禁、并发保护、回滚 |
 | 02 流水线与交付 | [`ArgoCD Helm部署.md`](docs/02-流水线与交付/ArgoCD%20Helm部署.md) | Helm 化 Application、values 分层与同步策略 |
@@ -441,20 +440,13 @@ cicd/
 | 04 可观测与告警 | [`Prometheus改造Thanos长期存储.md`](docs/04-可观测与告警/Prometheus改造Thanos长期存储.md) | sidecar→MinIO→store→query→compactor 与回滚 |
 | 04 可观测与告警 | [`企业微信告警接入教程.md`](docs/04-可观测与告警/企业微信告警接入教程.md) | 复用 wechat-bridge，把 critical 接进企业微信 |
 | 04 可观测与告警 | [`AI告警研判.md`](docs/04-可观测与告警/AI告警研判.md) | Ollama + 宿主网关：告警旁路研判、日志归因、模型坑 |
-| 05 组件与测试 | [`组件清单.md`](docs/05-组件与测试/组件清单.md) | 全部系统的职责与边界、一次提交走过的链路 |
-| 05 组件与测试 | [`验收测试用例.md`](docs/05-组件与测试/验收测试用例.md) | 链路用例、实测时序、回归清单 |
 | 05 组件与测试 | [`Nexus制品仓库.md`](docs/05-组件与测试/Nexus制品仓库.md) | 仓库创建、Maven settings、proxy/release 策略 |
 | 05 组件与测试 | [`Rancher部署与汉化.md`](docs/05-组件与测试/Rancher部署与汉化.md) | Helm 安装、证书、汉化与 Fleet 接入 |
 | 05 组件与测试 | [`Rancher使用手册.md`](docs/05-组件与测试/Rancher使用手册.md) | 集群导入、项目/角色、应用商店与日常操作 |
 | 05 组件与测试 | [`Jaeger分布式追踪.md`](docs/05-组件与测试/Jaeger分布式追踪.md) | Badger 存储、OTLP 接收、UI 检索与采样 |
 | 05 组件与测试 | [`节点磁盘扩容与容器存储迁移.md`](docs/05-组件与测试/节点磁盘扩容与容器存储迁移.md) | 加盘 → LVM → containerd 目录迁移的完整步骤 |
-| 05 组件与测试 | [`Gerrit实操练习手册.md`](docs/05-组件与测试/Gerrit实操练习手册.md) | `sandbox/lab` 沙箱：push 评审 → +2 合入 → 冲突 rebase |
 | 06 安全与发布 | [`凭据与泄露审计.md`](docs/06-安全与发布/凭据与泄露审计.md) | 扫描处置、暴露面、钩子、匿名化、轮换优先级 |
-| 06 安全与发布 | [`ArgoCD四环境隔离与灰度落地.md`](docs/06-安全与发布/ArgoCD四环境隔离与灰度落地.md) | AppProject 隔离、ApplicationSet、Rollouts 三层审批 |
 | 06 安全与发布 | [`发布冻结与基线操作手册.md`](docs/06-安全与发布/发布冻结与基线操作手册.md) | 冻结/解冻/打基线/回滚 4 条命令 + 例外通道 |
-| 07 mysql | [`MySQL双节点高可用方案设计.md`](docs/07-mysql/MySQL双节点高可用方案设计.md) | MHA 型架构、选主与脑裂防护设计 |
-| 07 mysql | [`K8s单机验证环境.md`](docs/07-mysql/K8s单机验证环境.md) | 单节点模拟双库、故障注入与观察点 |
-| 07 mysql | [`ha-agent工程化改造.md`](docs/07-mysql/ha-agent工程化改造.md) | Go 版 ha-agent、P0 五条判定、一致性防护 |
 | 08 服务网格 | [`Istio服务网格.md`](docs/08-服务网格/Istio服务网格.md) | 安装、注入、mTLS、路由/灰度/故障注入验证 |
 | 08 服务网格 | [`Istio服务网格手册.md`](docs/08-服务网格/Istio服务网格手册.md) | 日常操作：VirtualService/DestinationRule/Gateway 模板 |
 

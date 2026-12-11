@@ -314,7 +314,7 @@ tar czf /data/backups/openproject-assets-$(date +%F).tar.gz -C /data/openproject
 # kubectl -n openproject set image deploy/openproject-web web=...:15-slim
 ```
 
-资源占用实测（单节点 8C/31G）：
+资源占用实测（单节点 16C/31G）：
 `free -g` 剩余约 8~9G，`df -h /` 剩余约 11G —— OpenProject 整套约占 2.1G 内存、3.2G 磁盘。
 
 ---
