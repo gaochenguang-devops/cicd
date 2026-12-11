@@ -220,5 +220,5 @@ curl -s -u admin:${HARBOR_ADMIN_PASS} -X POST \
 - 主链路细节：`docs/02-流水线与交付/CI-CD流水线.md`、`docs/02-流水线与交付/GitOps与ArgoCD.md`
 - Jenkins 侧：`docs/02-流水线与交付/Jenkins流水线.md`
 - 制品拉取：`docs/02-流水线与交付/镜像与制品拉取.md`
-- 为什么要收敛：`docs/01-入口与网络/生产架构与改造路线.md` P3 / P1-4
+- 为什么要收敛：根 `README.md` §11「已知缺口」的凭据相关条目（原 `生产架构与改造路线.md` 的 P3 / P1-4 已并入该节）
 - 脚本：`scripts/ci/600-audit-credentials.sh`（审计）、`scripts/ci/601-Jenkins-scope.sh`（打标注 + 凭据核对）

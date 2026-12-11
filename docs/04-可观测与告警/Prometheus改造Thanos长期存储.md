@@ -14,7 +14,7 @@
 | 全局查询 | `thanos-query` 同时挂 sidecar（近实时）+ store-gw（历史），NodePort `30097` | `/api/v1/stores` 里 `sidecar` 与 `store` 都 `lastError=null` |
 | 历史可读 | `thanos-store` 把桶里的块挂成 StoreAPI | 只挂 store-gw 的临时 querier 能查回 2026-11-30 15:00 的 `sum(up)=23` |
 | 压缩合并 | `thanos-compactor` 在桶里做 2h→12h/24h 合并 + 降采样 | 日志 `compacted blocks` → 新块 `level=3`，2 个源块标记删除 |
-| 不破坏现有告警 | Prometheus 保留 7 天本地 TSDB，规则照旧 | `/api/v1/rules` 仍是 **6 组 / 27 条** |
+| 不破坏现有告警 | Prometheus 保留 7 天本地 TSDB，规则照旧 | `/api/v1/rules` 当时是 **6 组 / 27 条**（2026-12-10 重建后为 12 组 69 条） |
 
 **这次改造没有把 Prometheus 换成远程写**，而是"本地保留 + sidecar 上传"，理由是：`--web.enable-lifecycle`、规则、Alertmanager 链路全部不动，出问题回滚只需删掉 sidecar 容器，风险最小。
 
@@ -136,7 +136,7 @@ podman image prune -a -f      # 只删未使用镜像；已推 Harbor 的随时�
 df -h / | tail -1
 ```
 
-实测：`64G 已用 52G 剩 13G（81%）` → 清掉 10.4G 闲置镜像 → **`42G 已用，剩 22G（67%）`**。
+实测：`64G 已用 52G 剩 13G（81%）` → 清掉 10.4G 闲置镜像 → **`42G 已用，剩 22G（67%）`**。（2026-12-11 复查：根盘 64G 用 44G / 69%，容器层已迁到独立 100G 盘。）
 判据：剩余 ≥ 15G；`kubectl get node -o jsonpath='{...DiskPressure}'` 为 `False`（磁盘压力污点消失后 Pending 的 Pod 才会被重新调度）。
 
 ---
@@ -413,7 +413,7 @@ kubectl -n monitoring exec deploy/prometheus -c prometheus -- \
 
 - 30 天原始：`135MB * 30/7 ≈ 580MB`
 - 90 天 + 降采样：约 `1.5GB` 量级
-- 结论：剩 21G 够跑很久，但**同盘还跑着 Harbor(4.9G) / Jenkins(0.8G) / mysql-ha(1G) / sonarqube(0.4G) / artifactory(0.35G)**，务必设监控：
+- 结论：剩 21G 够跑很久，但**同盘还跑着 Harbor(4.9G) / Jenkins(0.8G) / sonarqube(0.4G) / artifactory(0.35G)（mysql-ha 已拆除）**，务必设监控：
 
 ```bash
 # 已有规则 corp-capacity 里的 NodeFilesystemUsage 会按 85%/95% 告警；另加一条对象存储侧的

@@ -1,5 +1,8 @@
 # Harbor + GitLab Runner 自动构建发布链路
 
+> **⚠️ 运行态（2026-12-11 核实）**：GitLab 已不在运行 —— 宿主机 `podman ps -a` 只剩 `openldap` / `phpldapadmin`，`gitlab.corp.local` 经网关 301 但无后端；`gitlab-runner` 服务虽仍 active，注册信息指向的实例已不可达。本文描述的「push → Runner → 建镜像 → 写 deploy 分支」链路**当前跑不起来**。
+> ArgoCD 侧仍在线（`maven-helm-dev` / `maven-helm-test` 均为 Synced/Healthy），GitOps 同步面正常；现役主链路是 Jenkins → Harbor → Helm chart 仓 → ArgoCD，见 [`Jenkins主导CI-CD方案.md`](Jenkins主导CI-CD方案.md)。本文作为该链路的**设计与历史实测记录**保留，复跑前先按文中步骤重建 GitLab 与 Runner。
+
 > **⚠️ 2026-11-27 起：Harbor 的推/拉地址统一用 `https://harbor.corp.local`**（`EXT_ENDPOINT` 已切成该域名，否则 OIDC 回调对不上、登录报 `redirect_uri`）。本文里的 `192.168.200.12:30090` 属历史记录/直连排障口径；`podman login/push`、`docker pull`、`HARBOR_REGISTRY`、Jib 的 `jib.to.image` 现在都写域名。containerd 侧保留 `192.168.200.12:30090 → https://harbor.corp.local` 别名，老清单不会被拉断。细节见 `docs/03-身份与账号/统一身份SSO-Keycloak.md` §9.5 与 `docs/01-入口与网络/访问层与证书.md` 5.9 第 8 条。
 
 > 目标机：`192.168.200.12`（Rocky Linux 10.2，8 vCPU / 16 GB，根盘 64 GB 已用 45 GB）

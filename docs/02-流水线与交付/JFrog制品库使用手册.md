@@ -487,7 +487,7 @@ curl -s -u admin:'<PASS>' http://192.168.200.12:30092/artifactory/api/system/lic
 | 要 HA、联邦仓库、JAS 高级扫描、3 台服务器 | **Enterprise X** |
 | 要边缘分发（Distribution Edge）、访问联邦 | **Enterprise+** |
 
-升之前先算账：本环境 8C/22G 的单机，跑 Enterprise X 的 HA 至少还要两台 + 共享存储，实验环境不划算；真上生产再谈。
+升之前先算账：本环境 16C/31G 的单机，跑 Enterprise X 的 HA 至少还要两台 + 共享存储，实验环境不划算；真上生产再谈。
 
 ---
 

@@ -145,8 +145,6 @@ curl -s -u admin:$PW -X POST -H 'Content-Type: application/json' \
 
 ## 1. 为什么一半面板是空的：采集缺口清单
 
-## 1. 为什么一半面板是空的：采集缺口清单
-
 诊断方法：拉 Prometheus 的 `__name__` 全量列表，跟所有看板的 expr 比对，再看 `count(指标)` 是否为 0。
 
 结论是 5 类指标**根本没被抓**：
@@ -470,15 +468,14 @@ kubectl -n monitoring rollout status deploy/prometheus --timeout=180s
 | order-service 没有 JVM 指标 | Java 服务只接了 OTel agent，没开 JMX exporter | 加 `-javaagent:jmx_prometheus_javaagent`，或启用 OTel 的 JMX receiver |
 | PSI（pressure）指标全空 | 内核没启用 `/proc/pressure`（容器内不存在） | 内核开 `CONFIG_PSI` 并挂载 `/proc/pressure` |
 | HPA 行全空 | 集群里确实没有 HPA 对象 | 加一个 HPA 就有数据了，不用改配置 |
-| mysql-ha-agent 2 个 target down | 那个 MySQL 高可用 demo 的 namespace 已删除，抓取配置还留着 | 从 `30-prometheus.yaml` 删掉这两个 target |
 
 ## 6. 验收清单
 
 ```bash
-# 1. 采集全绿（除已知的 mysql-ha-agent）
+# 1. 采集全绿（down 应为 0）
 kubectl -n monitoring exec deploy/prometheus -c prometheus -- \
   wget -qO- http://localhost:9090/api/v1/targets | grep -o '"health":"down"' | wc -l
-# 预期：2
+# 预期：0
 
 # 2. 关键指标有数据
 for m in container_cpu_usage_seconds_total apiserver_request_total coredns_dns_responses_total \

@@ -3,7 +3,7 @@
 > 一句话：在原有 Prometheus（只有指标）之上加一层 OTel Collector，**一个 DaemonSet 同时产出主机指标、容器指标和全集群日志**，指标走原有 Prometheus 抓取链路，日志进新建的 Loki，Grafana 一个看板看全。应用侧以后接 OTLP 即可，不用再改采集端。
 
 **落地时间**：2026-12-10
-**环境**：`pxe-boot-test-1` / `192.168.200.12` / K8s v1.32.13 / 单节点 8C 32G
+**环境**：`pxe-boot-test-1` / `192.168.200.12` / K8s v1.32.13 / 单节点 16C 31G
 **新增组件**：OpenTelemetry Collector Contrib 0.160.0（DaemonSet）、Loki 3.2.1（单体 Deployment）
 **复用组件**：Prometheus 2.55.1、Grafana 11.3.0（均未重启，只加了一个 job 和一个数据源）
 
@@ -117,7 +117,7 @@ exporters:
 
 好处有三个：
 
-1. **零重启**，只多一个 job，出问题最多这个 job 红，不动现有 21 个 target；
+1. **零重启**，只多一个 job，出问题最多这个 job 红，不动其它 target（当时 21 个，现 39 个）；
 2. 贴合现有 pull 模型，`up`/`scrape_duration` 这些元指标照常可用，告警规则写法不变；
 3. 用 `dns_sd_configs` 而不是 `static_configs` —— headless Service 会为**每个节点**返回一条 A 记录，将来扩到 3 节点就自动变成 3 个 target，不用改配置。
 
@@ -528,6 +528,6 @@ sum by (k8s_namespace_name) (count_over_time({k8s_namespace_name=~".+"}[5m]))
 
 ## 11. 相关文档
 
-- `docs/04-可观测与告警/可观测性.md` — Prometheus/Alertmanager/Grafana 基线（21 target）
-- `docs/04-可观测与告警/告警接入.md` — 27 条规则 6 组，本次未新增告警规则，可基于第 9 节表达式自行扩展
+- `docs/04-可观测与告警/可观测性.md` — Prometheus/Alertmanager/Grafana 基线（39 target）
+- `docs/04-可观测与告警/告警接入.md` — 12 组 69 条规则（本文写作时为 27 条 6 组），本次未新增告警规则，可基于第 9 节表达式自行扩展
 - `docs/04-可观测与告警/Prometheus改造Thanos长期存储.md` — 长期存储侧，OTel 指标同样会经 sidecar 进 MinIO

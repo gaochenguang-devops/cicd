@@ -7,7 +7,7 @@
 | 项目 | 值 |
 | --- | --- |
 | Istio 版本 | 1.31.5（client / control plane / data plane 一致） |
-| 集群 | `pxe-boot-test-1` / 192.168.200.12 / K8s v1.32.13 / 单节点 8C 31.5G |
+| 集群 | `pxe-boot-test-1` / 192.168.200.12 / K8s v1.32.13 / 单节点 16C 31GiB |
 | 控制面 | `istiod` 1 副本 + `istio-ingressgateway` 1 副本 |
 | 网关 VIP | `192.168.200.200`（MetalLB `corp-pool`） |
 | 接入业务 | `dev-app/maven-demo`（sidecar 注入 + STRICT mTLS） |
@@ -421,7 +421,7 @@ count(pilot_xds) = 6
 count(istio_agent_cert_expiry_seconds) = 4
 ```
 
-另外 2 个 down 是 `mysql-ha-agent`（命名空间已删），与 Istio 无关。
+历史上另外 2 个 down 的 `mysql-ha-agent`（命名空间已删）已从抓取配置一并移除，当前 39 个 target 全 up，与 Istio 无关。
 
 ### 7.5 看板里的三个指标语义坑
 

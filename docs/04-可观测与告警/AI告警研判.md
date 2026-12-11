@@ -10,7 +10,7 @@
 
 | 选项 | 结论 | 原因 |
 | --- | --- | --- |
-| 装一套 LangChain / FastAPI 服务 | 不选 | 单节点已跑 49 个 Pod，再引依赖只会增加故障面；研判只需要「HTTP 收 → 调模型 → 解析 JSON」 |
+| 装一套 LangChain / FastAPI 服务 | 不选 | 单节点已跑 104 个 Pod，再引依赖只会增加故障面；研判只需要「HTTP 收 → 调模型 → 解析 JSON」 |
 | 网关跑在 K8s 里 | 暂不选 | 模型在 Windows 宿主 `192.168.200.1:11434`，网关放宿主直连最短路径；K8s 内访问要过 NAT 且要维护镜像 |
 | Alertmanager 同步调模型 | 不选 | 模型单次 2–30 s，同步会把 Alertmanager 的 webhook 卡死、拖垮通知队列 |
 | 直接上 R1 做默认模型 | 不选 | R1 的 thinking 会吃掉整个 token 预算，content 常常为空；改用 `qwen2.5:7b-instruct` 后单次 2–6 s、输出稳定中文 JSON |
@@ -20,6 +20,8 @@
 ---
 
 ## 2. 现状（已部署并验证）
+> **当前运行态（2026-12-11 核实）**：`systemctl is-active aiops-gateway` 为 `inactive`，`:8095` 无监听，Alertmanager 的 `aiops` receiver 投递失败 —— 主告警出口实际是断的。本文按「设计 + 2026-11-29 实测」阅读，重启步骤见 §9；若短期不打算拉起，可先把 AM 路由切到 `email-ops`（见 [`告警接入.md`](告警接入.md) §3）。
+
 
 ```
 Alertmanager (ns monitoring)
