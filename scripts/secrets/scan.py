@@ -147,6 +147,12 @@ def variants(v):
     return {x for x in out if len(x) >= 4}
 
 
+SKIP_DIRS = {
+    ".git", "node_modules", "__pycache__", ".venv", ".idea", ".vscode",
+    ".tmp", "rendered", "dist", "target",
+}
+
+
 def walk(targets):
     for t in targets:
         p = t if os.path.isabs(t) else os.path.join(ROOT, t)
@@ -154,7 +160,7 @@ def walk(targets):
             yield p
             continue
         for dp, dns, fns in os.walk(p):
-            dns[:] = [d for d in dns if d != ".git" and d not in ("node_modules", "__pycache__", ".venv")]
+            dns[:] = [d for d in dns if d not in SKIP_DIRS]
             for fn in fns:
                 fp = os.path.join(dp, fn)
                 if os.path.splitext(fn)[1].lower() in TEXT_EXT:
