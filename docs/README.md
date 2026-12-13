@@ -1,98 +1,194 @@
+---
+title: 文档索引（docs 总入口）
+service: docs
+type: design
+env: [all]
+version: all
+status: active
+owner: 高晨光
+updated: 2026-12-13
+---
+
 # 文档索引（docs/）
 
-本目录按**看问题的角度**分七类共 **39 篇正文**，不按组件平铺。命名规则：`编号-主题` 只用于**目录名**，文件名用中文、以「是什么」而非「哪个组件」命名；跨文档引用统一写 `docs/分类/文件名.md`。
+本目录共 **26 个产品 / 56 篇正文**，结构固定为 `docs/<域>/<产品>/<类型>/<文档>.md`，规范见 [`00-规范/文档归档架构规范.md`](00-规范/文档归档架构规范.md)。
+
+**目录只答「这份文档属于哪个产品」**。要按环境、按文档类型找，用下面三张索引表；表由 `scripts/docs/71-docs-audit.ps1` 校验，与目录不一致会报 ERROR。
 
 > 全部内容来自现场实测（`kubectl` / `systemctl` / 各服务 API / 一次真实发版），不是设计稿。凡标注「不要再试」的，是已经踩过并确认做不通的路。
 >
 > **2026-12-11 做过一次全量整理**：删掉 8 篇描述对象已消失的文档（清单与判据见文末「本轮整理」），修正保留文档里所有过期的规模数字，重写本索引。文档里的数字是**当天快照**，权威现状一律以根 [`README.md`](../README.md) §2 为准。
 
+## 三种查法
+
+### 索引一 · 按服务（26 个产品）
+
+| 产品 | 域 | 文档 | 类型分布 | 入口 |
+|---|---|---|---|---|
+| backup | 10-平台基础 | 1 | 设计1 | [backup/README.md](10-平台基础/backup/README.md) |
+| kubernetes | 10-平台基础 | 2 | 使用1 · 配置1 | [kubernetes/README.md](10-平台基础/kubernetes/README.md) |
+| network | 10-平台基础 | 1 | 设计1 | [network/README.md](10-平台基础/network/README.md) |
+| storage | 10-平台基础 | 2 | 使用2 | [storage/README.md](10-平台基础/storage/README.md) |
+| gateway | 20-入口与安全 | 2 | 使用1 · 设计1 | [gateway/README.md](20-入口与安全/gateway/README.md) |
+| keycloak | 20-入口与安全 | 1 | 设计1 | [keycloak/README.md](20-入口与安全/keycloak/README.md) |
+| openldap | 20-入口与安全 | 2 | 使用1 · 设计1 | [openldap/README.md](20-入口与安全/openldap/README.md) |
+| security | 20-入口与安全 | 2 | 设计2 | [security/README.md](20-入口与安全/security/README.md) |
+| argocd | 30-交付流水线 | 4 | 安装1 · 升级1 · 配置1 · 设计1 | [argocd/README.md](30-交付流水线/argocd/README.md) |
+| artifactory | 30-交付流水线 | 1 | 使用1 | [artifactory/README.md](30-交付流水线/artifactory/README.md) |
+| harbor | 30-交付流水线 | 1 | 设计1 | [harbor/README.md](30-交付流水线/harbor/README.md) |
+| jenkins | 30-交付流水线 | 9 | 安装1 · 配置2 · 设计6 | [jenkins/README.md](30-交付流水线/jenkins/README.md) |
+| nexus | 30-交付流水线 | 1 | 安装1 | [nexus/README.md](30-交付流水线/nexus/README.md) |
+| release | 30-交付流水线 | 3 | 使用2 · 设计1 | [release/README.md](30-交付流水线/release/README.md) |
+| sonarqube | 30-交付流水线 | 1 | 安装1 | [sonarqube/README.md](30-交付流水线/sonarqube/README.md) |
+| alertmanager | 40-可观测 | 3 | 安装1 · 配置2 | [alertmanager/README.md](40-可观测/alertmanager/README.md) |
+| 可观测总览 | 40-可观测 | 3 | 设计3 | [可观测总览/README.md](40-可观测/design/README.md) |
+| elk | 40-可观测 | 2 | 安装1 · 使用1 | [elk/README.md](40-可观测/elk/README.md) |
+| grafana | 40-可观测 | 1 | 设计1 | [grafana/README.md](40-可观测/grafana/README.md) |
+| jaeger | 40-可观测 | 1 | 安装1 | [jaeger/README.md](40-可观测/jaeger/README.md) |
+| otel | 40-可观测 | 3 | 配置1 · 设计2 | [otel/README.md](40-可观测/otel/README.md) |
+| prometheus | 40-可观测 | 2 | 使用1 · 配置1 | [prometheus/README.md](40-可观测/prometheus/README.md) |
+| thanos | 40-可观测 | 1 | 安装1 | [thanos/README.md](40-可观测/thanos/README.md) |
+| openproject | 50-业务与组件 | 1 | 安装1 | [openproject/README.md](50-业务与组件/openproject/README.md) |
+| rancher | 50-业务与组件 | 2 | 安装1 · 使用1 | [rancher/README.md](50-业务与组件/rancher/README.md) |
+| istio | 60-服务网格 | 4 | 安装1 · 使用2 · 配置1 | [istio/README.md](60-服务网格/istio/README.md) |
+
+### 索引二 · 按环境
+
+这个集群是**基础设施单套 + 业务应用分环境**：Jenkins / Harbor / GitLab / ArgoCD / Keycloak / ELK / 监控 这些是全局一套，不存在 dev/test/prod 三份；分环境的只有业务应用，靠命名空间隔离。
+
+| 环境 | 命名空间 | 承载 | 说明 |
+|---|---|---|---|
+| dev | `maven-gitops-dev`、`dev-app` | 业务应用（maven-demo 等） | 开发自测，可随时重建 |
+| test | `maven-gitops-test`、`test-app` | 业务应用 | 提测环境 |
+| prod | `prod-app` | 业务应用 | 生产，发布需审批 |
+| 共用 | `jenkins` `harbor` `nexus` `sonar` `artifactory` `argocd` `keycloak` `openproject` `elk` `monitoring` `istio-system` `gateway` `longhorn-system` `rancher(cattle-system)` | 全部基础设施 | 单套，不做多环境复制 |
+
+> 环境差异只写进各产品 README 的「环境矩阵」表，不要把一篇文档复制成四份。
+
+### 索引三 · 按类型
+
+| 类型 | 篇数 | 含义 | 覆盖的产品 |
+|---|---|---|---|
+| `install` | 11 | 从零到能访问 | alertmanager、argocd、elk、istio、jaeger、jenkins、nexus、openproject、rancher、sonarqube、thanos |
+| `upgrade` | 1 | 原来版本→目标版本 | argocd |
+| `runbook` | 13 | 怎么用、坏了怎么办 | artifactory、elk、gateway、istio、kubernetes、openldap、prometheus、rancher、release、storage |
+| `config` | 9 | 这个开关是干什么的 | alertmanager、argocd、istio、jenkins、kubernetes、otel、prometheus |
+| `design` | 22 | 为什么这么设计 | argocd、backup、design、gateway、grafana、harbor、jenkins、keycloak、network、openldap、otel、release、security |
+| `rollback` | **0** | 出事后往回走 | **全库缺失，见下方缺口** |
+
+**这张表暴露的短板**：`rollback` 全库 **0 篇**——所有产品都能上线，但没有一篇写「出事怎么退回去」。`upgrade` 只有 ArgoCD 一篇，其余组件升级全凭记忆。这两类优先级最高。
+
+---
+
 ## 30 分钟上手顺序
 
 1. 根 [`README.md`](../README.md)「服务全景」+「凭据总表」—— 先知道有哪些系统、谁能登、口令在哪；
-2. [`04-可观测与告警/可观测性.md`](04-可观测与告警/可观测性.md) —— 39 个 target / 12 组 69 条规则 / 13 张看板的家底，以及**当前告警发不出去**的断点在哪；
-3. [`02-流水线与交付/Jenkins主导CI-CD方案.md`](02-流水线与交付/Jenkins主导CI-CD方案.md) —— **现役主链路**：GitLab 拉码 → Jenkins 构建 → Harbor → Helm chart 仓 → ArgoCD 同步；
-4. [`01-入口与网络/CI-CD网络流量.md`](01-入口与网络/CI-CD网络流量.md) 与 [`访问层与证书.md`](01-入口与网络/访问层与证书.md) —— 18 个域名经 `192.168.200.210` 怎么进来、证书谁签；
+2. [`04-可观测与告警/可观测性.md`](40-可观测/design/可观测性.md) —— 41 个 target / 13 组 68 条规则 / 12 张看板的家底，以及**当前告警发不出去**的断点在哪；
+3. [`02-流水线与交付/Jenkins主导CI-CD方案.md`](30-交付流水线/jenkins/design/Jenkins主导CI-CD方案.md) —— **现役主链路**：GitLab 拉码 → Jenkins 构建 → Harbor → Helm chart 仓 → ArgoCD 同步；
+4. [`01-入口与网络/流量走向与故障排查.md`](20-入口与安全/gateway/runbook/流量走向与故障排查.md) —— **全域流量台账 + 六步分层排查法 + 10 个故障剧本**；配 [`访问层与证书.md`](20-入口与安全/gateway/design/访问层与证书.md) 看 19 个域名怎么进来、证书谁签；
 5. 其余按需查。
 
 > **一条重要前提**：老的 GitLab CI 链路（push → GitLab Runner → 写 `deploy` 分支 → ArgoCD）**当前跑不起来** —— GitLab 容器已不存在，宿主机 `podman ps -a` 只剩 `openldap` / `phpldapadmin`。相关的四篇（`CI-CD流水线` / `GitOps与ArgoCD` / `部署与回滚` / `CI-CD网络流量`）保留作设计与历史实测记录，开头都加了运行态提示。ArgoCD 侧仍在工作（`maven-helm-dev` / `maven-helm-test` 均 Synced/Healthy）。
 
+> **2026-12-13 更正**：GitLab 19.6.1 已在 `192.168.200.12` 恢复运行（`https://gitlab.corp.local`，API 可用），GitLab Runner 以 shell 执行器在宿主机工作。新增的 **MR 门禁流水线**就跑在 GitLab CI 原生链路上，见 `02-流水线与交付/合并请求门禁流水线.md`；上面那段「GitLab 容器已不存在」只反映当时状态，现已被这条新链路取代。
+
 ---
 
-## 01-入口与网络（怎么进来、流量怎么走）
+---
+
+## 按主题串讲（旧分类，保留作导读）
+
+以下七节是**同一条链路的串联讲解**，跨产品、按问题顺序组织，不是目录结构。找具体某个产品的文档，回到上面的「索引一」；找「所有回退方案」，看「索引三」。
+## 主题导读 · 入口与网络（怎么进来、流量怎么走）
 
 | 文档 | 一句话 | 什么时候看 |
 | --- | --- | --- |
-| [访问层与证书](01-入口与网络/访问层与证书.md) | MetalLB VIP `192.168.200.210` + 内部 CA 通配符证书 + nginx 边缘网关，**18 个** `*.corp.local` 域名（16 正常 / 2 个 502） | 新机器接不进来、证书报错、要加域名 |
-| [CI-CD网络流量](01-入口与网络/CI-CD网络流量.md) | 主干 9 步链路 + Jenkins 独立链路 + 四层流量（名称解析 / 入口 / 应用 baseURL / 镜像进出）+ 排障五步。**GitLab 侧已下线**，流量模型仍适用 | 问"一次提交到底走到哪了""为什么拉不到镜像" |
+| [流量走向与故障排查](20-入口与安全/gateway/runbook/流量走向与故障排查.md) | **排障主入口**：五层模型（解析/VIP/入口/服务/后端）+ 6 类流量台账（南北向 19 站点、东西向 mesh、CI/CD 16 条边、镜像流、可观测三条管道、出网）+ 六步分层定位 + 20 条症状速查 + 10 个故障剧本 + 一页纸命令卡。**含 2026-12-13 实测的 4 个 P0 断点**（30090/30091/30881 三处死地址 + kaniko 镜像地址） | 出任何故障先翻这篇 |
+| [访问层与证书](20-入口与安全/gateway/design/访问层与证书.md) | MetalLB VIP `192.168.200.210` + 内部 CA 通配符证书 + nginx 边缘网关，19 个 `*.corp.local` 域名 | 新机器接不进来、证书报错、要加域名 |
+| [CI-CD网络流量](10-平台基础/network/design/CI-CD网络流量.md) | **历史版本**（2026-11-27）：主干 9 步 GitLab CI 链路 + Jenkins 独立链路。事实已过期（podinfo/webapp 已删、NodePort 已收敛），仅作设计留档 | 追溯历史设计 |
 
-## 02-流水线与交付（代码怎么变成线上 Pod）
+## 主题导读 · 交付流水线（代码怎么变成线上 Pod）
 
-现役链路是 **Jenkins 主导**（前 5 篇）；末尾几篇是老的 GitLab CI 链路，保留作历史记录。
-
-| 文档 | 一句话 | 什么时候看 |
-| --- | --- | --- |
-| [Jenkins部署](02-流水线与交付/Jenkins部署.md) | Jenkins 2.592 单节点部署、JCasC（目录模式 + reload 零重启）、PVC、OIDC 安全域、GitLab webhook 与 dev/test/main/tag 发布策略 | Jenkins 起不来、改 JCasC、push 不触发、tag 不出构建 |
-| [Jenkins流水线](02-流水线与交付/Jenkins流水线.md) | Pipeline + Shared Library（maven-demo，含 Artifactory 与 Nexus 双制品发布 + 按环境部署 + prod 邮件审批） | 改共享库、加 Jenkins 任务、调审批 |
-| [Helm部署与八阶段流水线](02-流水线与交付/Helm部署与八阶段流水线.md) | Helm 接管部署后的 8 阶段（参数校验/拉码/Nexus 打包/Sonar 门禁/发 jar/取 jar 打镜像/审批/helm 部署），含 adopt、agent 镜像塞 helm、回滚与 9 条报错对照 | 改 chart、发版、helm 报 forbidden/immutable |
-| [Jenkins集成SonarQube](02-流水线与交付/Jenkins集成SonarQube.md) | 插件级接入：JCasC 声明 Sonar 服务 → `/sonarqube-webhook/` 回调 → `waitForQualityGate` 阻断；绿/红/回绿三段实测、8 条报错对照 | 改扫描、门禁不生效、webhook 403 |
-| [Jenkins主导CI-CD方案](02-流水线与交付/Jenkins主导CI-CD方案.md) | **现役方案**：GitLab 拉码 → Jenkins 构建 → 按环境部署，与 GitLab CI 方案的取舍对比 | 想知道"现在到底怎么发版" |
-| [ArgoCD Helm部署](02-流水线与交付/ArgoCD%20Helm部署.md) | ArgoCD 直接读 `demo-maven` 的 chart 渲染部署：`valueFiles` + `parameters` 分层、selfHeal 实测 10 秒拉回副本、复制 harbor-regcred 的双重 base64 坑、AppProject `sourceRepos` 硬限制、`fullnameOverride` 导致 chart 不能复用 | 要让 ArgoCD 管 chart、报 repo not permitted、镜像拉不下来 |
-| [ArgoCD 版本升级](02-流水线与交付/ArgoCD%20版本升级.md) | v3.5.9 → v3.6.6：`install.yaml` 会静默吃掉 `policy.csv`（786 字节 → 0）的坑与剥离方案、必须 `--server-side` 的原因；并用 HTTP 状态码（405/415/404）判定 ApplicationSet **UI 无删除按钮是前端未实现** | 想升级 ArgoCD、升级后 SSO 用户全废、想删 ApplicationSet 找不到按钮 |
-| [流水线安全与构建监控](02-流水线与交付/流水线安全与构建监控.md) | Harbor Trivy 漏洞扫描（含离线库托管到 Harbor）+ Jenkins 构建指标接入 Prometheus / Grafana | 扫描报 Error、构建指标不上图 |
-| [Sonar与Artifactory](02-流水线与交付/Sonar与Artifactory.md) | 代码扫描门禁与制品归档的部署、CI 接入、凭据口径；§11 制品库实际用途盘账、§12 界面中文化方案 | 质量门禁不通过、制品找不到、想把界面变中文 |
-| [JFrog制品库使用手册](02-流水线与交付/JFrog制品库使用手册.md) | 傻瓜式上手：登录、找/下/传、读 build-info、建仓库、权限天花板、命令小抄、8 条故障对照、备份清理 | 第一次用 Artifactory、要取某个版本的包 |
-| [镜像与制品拉取](02-流水线与交付/镜像与制品拉取.md) | 镜像从 Harbor 进集群的两条路（域名 https / IP 名 containerd 别名） | 拉私有镜像失败、`no basic auth credentials` |
-| [CI凭据治理](02-流水线与交付/CI凭据治理.md) | 方案 A 定义、GitLab 变量 / K8s Secret / Jenkins 凭据全量审计、4 项待收敛、轮换 SOP | 加流水线权限、口令轮换 |
-| [OpenProject部署与集成](02-流水线与交付/OpenProject部署与集成.md) | 工单系统 OpenProject 15 社区版：PG+memcached+web/worker/cron、LDAP 登录、Jenkins 回写工单、LDAP 组→项目角色同步（每小时 cron）；并固化 KC SSO/组同步/GitLab 原生集成属企业版的边界 | 要工单系统、要构建结果落到工单、要权限跟着 LDAP 走 |
-| [CI-CD流水线](02-流水线与交付/CI-CD流水线.md) | *（GitLab 侧已下线）* Harbor + GitLab Runner：构建 → 门禁 → 推镜像 → 写 deploy 分支 | 复跑老链路、理解 GitLab CI 写法 |
-| [GitOps与ArgoCD](02-流水线与交付/GitOps与ArgoCD.md) | *（GitLab 侧已下线）* 清单与源码分家（`main` / `deploy`）、四道门禁、ArgoCD 自动同步与回滚 | 理解 GitOps 分支模型、回头看当时的设计 |
-| [部署与回滚](02-流水线与交付/部署与回滚.md) | *（GitLab 侧已下线）* 从裸机到 GitLab×ArgoCD 跑通的第一阶段全记录 | 重建环境、补装组件 |
-
-## 03-身份与账号（一套账号登所有系统）
+现役链路是 **Jenkins 主导**（前 5 篇）；`合并请求门禁流水线` 是反方向的配套（代码进 main 之前用 GitLab CI 挡住）；末尾几篇是老的 GitLab CI 链路，保留作历史记录。
 
 | 文档 | 一句话 | 什么时候看 |
 | --- | --- | --- |
-| [统一身份SSO-Keycloak](03-身份与账号/统一身份SSO-Keycloak.md) | OpenLDAP → Keycloak（realm `corp`）→ 6 个系统 OIDC 对接，含 `redirect_uri` 与"用户已存在"两类故障的完整修法 | SSO 登录报错、加新系统接 SSO |
-| [OpenLDAP目录](03-身份与账号/OpenLDAP目录.md) | `dc=corp,dc=local` 的目录结构、5 个组（platform-admins / devops / developers / qa / users）、overlay 与管理界面 | 改组织架构、查账号归属 |
-| [LDAP新增用户手册](03-身份与账号/LDAP新增用户手册.md) | 加一个用户要动的 5 处（LDAP → Keycloak → GitLab → Jenkins 权限 → 业务系统角色） | 新人入职 |
+| [Jenkins部署](30-交付流水线/jenkins/install/Jenkins部署.md) | Jenkins 2.592 单节点部署、JCasC（目录模式 + reload 零重启）、PVC、OIDC 安全域、GitLab webhook 与 dev/test/main/tag 发布策略 | Jenkins 起不来、改 JCasC、push 不触发、tag 不出构建 |
+| [Jenkins流水线](30-交付流水线/jenkins/design/Jenkins流水线.md) | Pipeline + Shared Library（maven-demo，含 Artifactory 与 Nexus 双制品发布 + 按环境部署 + prod 邮件审批） | 改共享库、加 Jenkins 任务、调审批 |
+| [Helm部署与八阶段流水线](30-交付流水线/jenkins/design/Helm部署与八阶段流水线.md) | Helm 接管部署后的 8 阶段（参数校验/拉码/Nexus 打包/Sonar 门禁/发 jar/取 jar 打镜像/审批/helm 部署），含 adopt、agent 镜像塞 helm、回滚与 9 条报错对照 | 改 chart、发版、helm 报 forbidden/immutable |
+| [Jenkins集成SonarQube](30-交付流水线/jenkins/config/Jenkins集成SonarQube.md) | 插件级接入：JCasC 声明 Sonar 服务 → `/sonarqube-webhook/` 回调 → `waitForQualityGate` 阻断；绿/红/回绿三段实测、8 条报错对照 | 改扫描、门禁不生效、webhook 403 |
+| [Jenkins主导CI-CD方案](30-交付流水线/jenkins/design/Jenkins主导CI-CD方案.md) | **现役方案**：GitLab 拉码 → Jenkins 构建 → 按环境部署，与 GitLab CI 方案的取舍对比 | 想知道"现在到底怎么发版" |
+| [ArgoCD Helm部署](30-交付流水线/argocd/install/ArgoCD-Helm部署.md) | ArgoCD 直接读 `demo-maven` 的 chart 渲染部署：`valueFiles` + `parameters` 分层、selfHeal 实测 10 秒拉回副本、复制 harbor-regcred 的双重 base64 坑、AppProject `sourceRepos` 硬限制、`fullnameOverride` 导致 chart 不能复用 | 要让 ArgoCD 管 chart、报 repo not permitted、镜像拉不下来 |
+| [ArgoCD 版本升级](30-交付流水线/argocd/upgrade/ArgoCD-3.6.6升级.md) | v3.5.9 → v3.6.6：`install.yaml` 会静默吃掉 `policy.csv`（786 字节 → 0）的坑与剥离方案、必须 `--server-side` 的原因；并用 HTTP 状态码（405/415/404）判定 ApplicationSet **UI 无删除按钮是前端未实现** | 想升级 ArgoCD、升级后 SSO 用户全废、想删 ApplicationSet 找不到按钮 |
+| [流水线安全与构建监控](30-交付流水线/jenkins/design/流水线安全与构建监控.md) | Harbor Trivy 漏洞扫描（含离线库托管到 Harbor）+ Jenkins 构建指标接入 Prometheus / Grafana | 扫描报 Error、构建指标不上图 |
+| [Sonar与Artifactory](30-交付流水线/sonarqube/install/Sonar与Artifactory.md) | 代码扫描门禁与制品归档的部署、CI 接入、凭据口径；§11 制品库实际用途盘账、§12 界面中文化方案 | 质量门禁不通过、制品找不到、想把界面变中文 |
+| [JFrog制品库使用手册](30-交付流水线/artifactory/runbook/JFrog制品库使用手册.md) | 傻瓜式上手：登录、找/下/传、读 build-info、建仓库、权限天花板、命令小抄、8 条故障对照、备份清理 | 第一次用 Artifactory、要取某个版本的包 |
+| [镜像与制品拉取](30-交付流水线/harbor/design/镜像与制品拉取.md) | 镜像从 Harbor 进集群的两条路（域名 https / IP 名 containerd 别名） | 拉私有镜像失败、`no basic auth credentials` |
+| [CI凭据治理](30-交付流水线/jenkins/config/CI凭据治理.md) | 方案 A 定义、GitLab 变量 / K8s Secret / Jenkins 凭据全量审计、4 项待收敛、轮换 SOP | 加流水线权限、口令轮换 |
+| [OpenProject部署与集成](50-业务与组件/openproject/install/OpenProject部署与集成.md) | 工单系统 OpenProject 15 社区版：PG+memcached+web/worker/cron、LDAP 登录、Jenkins 回写工单、LDAP 组→项目角色同步（每小时 cron）；并固化 KC SSO/组同步/GitLab 原生集成属企业版的边界 | 要工单系统、要构建结果落到工单、要权限跟着 LDAP 走 |
+| [制品交付与端到端验收](30-交付流水线/release/design/制品交付与端到端验收.md) | **十二阶段全链路实测（#77 / v1.0.9）**：只有 tag push 才触发 → Jenkins → Sonar/Trivy 双门禁 → Harbor → 生产审批 → Helm 部署 → 制品确认 → 组装 release 包 → GitLab Package Registry + Release；版本号 `tag+commit`（无构建号）、下载走 `https://gitlab.corp.local`；含包内目录解剖、四种部署方式入口、下载/验包命令、生产缺口清单、11 个坑的根因与修法 | 想知道"一次打 tag 到底产出了什么"、要复跑全链路、要拿制品包去现场装 |
+| [合并请求门禁流水线](30-交付流水线/jenkins/design/合并请求门禁流水线.md) | **改写进 main 之前的门**：开发提 MR 自动跑 `code-check → unit-test → sonar-scan → mr-summary`，MR 页面直接显示阶段、8 个用例、覆盖率 89.8% 和一条自动维护的汇总评论；`only_allow_merge_if_pipeline_succeeds` 使红着不能合（实测 `ci_must_pass`）；含 CE 没有 External Status Checks 的取舍、podman 跑 Maven + `--add-host` 指 Nexus/Sonar、整体指标门禁（New Code 首扫不判）、6 个坑 | 要加 MR 门禁、门禁不生效、MR 上只看到红叉看不到详情 |
+| [CI-CD流水线](30-交付流水线/jenkins/design/CI-CD流水线.md) | *（GitLab CI 历史路径；GitLab 仍在运行）* Harbor + GitLab Runner：构建 → 门禁 → 推镜像 → 写 deploy 分支 | 复跑老链路、理解 GitLab CI 写法 |
+| [GitOps与ArgoCD](30-交付流水线/argocd/design/GitOps与ArgoCD.md) | *（GitLab CI 历史路径；GitLab 仍在运行）* 清单与源码分家（`main` / `deploy`）、四道门禁、ArgoCD 自动同步与回滚 | 理解 GitOps 分支模型、回头看当时的设计 |
+| [部署与回滚](30-交付流水线/release/runbook/部署与回滚.md) | *（GitLab CI 历史路径；GitLab 仍在运行）* 从裸机到 GitLab×ArgoCD 跑通的第一阶段全记录 | 重建环境、补装组件 |
 
-## 04-可观测与告警（出问题怎么发现、通知给谁）
-
-| 文档 | 一句话 | 什么时候看 |
-| --- | --- | --- |
-| [可观测性](04-可观测与告警/可观测性.md) | Prometheus / ksm / node-exporter / Alertmanager / Grafana / blackbox 总览：**39 个 target（22 job）、12 组 69 条规则、13 张看板**；含"为什么不用 kube-prometheus-stack"与当前告警出口断点 | 加抓取目标、看板空、容量告警 |
-| [告警规则体系](04-可观测与告警/告警规则体系.md) | **12 组 69 条规则全量重建**：三条设计原则、每组管什么、14 条阈值的物理依据、旧版 7 条失效规则怎么清、改规则的 6 步校验 | 加/调规则、规则不触发、告警没进群 |
-| [告警接入](04-可观测与告警/告警接入.md) | 链路设计（规则 → AM 路由/分组/抑制 → bridge → 钉钉+邮件）、钉钉加签 4 步、9 类 errcode 排障 | 要接新通道、查钉钉 errcode |
-| [企业微信告警接入教程](04-可观测与告警/企业微信告警接入教程.md) | 复用 `wechat-bridge`：建机器人 → 写 Secret → 重启桥 → 加 AM 路由 → 端到端验证，附排障与回滚 | 要把 critical 告警接进企业微信群 |
-| [Grafana看板体系](04-可观测与告警/Grafana看板体系.md) | **13 张看板**各自负责什么 + 首页全局筛选（数据源/集群/节点/命名空间四层变量）：节点变量为什么必须 join `node_uname_info`、Loki 为什么不能用 `.*`、741KB 的 CM 为什么不能用 `kubectl apply` | 加看板、筛选不生效、面板 No data |
-| [AI告警研判](04-可观测与告警/AI告警研判.md) | 本机 Ollama + 宿主 systemd 网关：Alertmanager 旁路研判、日志同步研判、模型选型坑与实测数据。**网关当前 inactive** | 要做降噪/日志归因、重启网关、排查空返回 |
-| [Prometheus改造Thanos长期存储](04-可观测与告警/Prometheus改造Thanos长期存储.md) | sidecar→MinIO→store→query→compactor 全链路改造：6 个坑的报错对照、隔离验证、容量与保留策略、回滚 5 分钟 | 要 30 天以上历史、全局查询、对象存储归档 |
-| [OpenTelemetry可观测性](04-可观测与告警/OpenTelemetry可观测性.md) | OTel Collector 0.160 DaemonSet + Loki 3.2.1 单体：指标与日志入库、7 个坑的报错对照、PromQL / LogQL 速查 | 想知道哪个 Pod 吃资源、要检索历史日志、给应用接 OTLP |
-| [OpenTelemetry微服务实战](04-可观测与告警/OpenTelemetry微服务实战.md) | **真实三语言微服务链路**：Go → Java(`-javaagent`) → Python → Redis，一条 trace 14 span / 3 服务 / 7 层；三种埋点范式对照、压测实测（QPS 44.4 / P50 135ms / 5xx=0）、用 402 拒付 trace 演示 30 秒定位故障、9 个真实坑 | 要给应用接埋点、看不懂 trace 瀑布图、面试讲 APM 落地 |
-
-## 05-组件与测试（每个东西是干嘛的、怎么验）
-
-| 文档 | 一句话 | 什么时候看 |
-| --- | --- | --- |
-| [Nexus制品仓库](05-组件与测试/Nexus制品仓库.md) | Maven 依赖源：单副本部署、LDAP 相对 DN 认证、共享库 `publishToNexus`、10 条踩坑对照（EULA 403 / 415 / Invalid mavenPath…） | 加 Maven 依赖源、CI 推制品、Nexus 报错 |
-| [节点磁盘扩容与容器存储迁移](05-组件与测试/节点磁盘扩容与容器存储迁移.md) | 根分区 85% → 55% 的实测：新盘挂 `/var/lib/containerd`、在线预拷+停机切换、pause 镜像本地编译、Harbor 组件镜像被 GC 的循环依赖修法 | 磁盘告警、DiskPressure、节点换盘 |
-| [Rancher部署与汉化](05-组件与测试/Rancher部署与汉化.md) | v2.13.3 装在本集群：Ingress host 不能是 IP → NodePort → `gateway` 反代成 `https://rancher.corp.local`；2.13 起 Dashboard 从 `releases.rancher.com` 动态加载，纯内网会白屏 → 331 个文件同源提供；汉化在 `userpreference.data.locale` 且 i18n 不读浏览器语言；subPath 挂载改了必须重建 Pod | 要装 Rancher、点开白屏转圈、界面改不了中文 |
-| [Rancher使用手册](05-组件与测试/Rancher使用手册.md) | 装好之后怎么用：15 章 + 17 张实测截图。语言坑（cookie `R_LOCALE`）、界面骨架、五分钟实战、三套入口别混（gateway / ingress-nginx / Istio）、权限两层模型、14 条故障对照 | 第一次用 Rancher、要教同事、排查 Pod 异常 |
-| [Jaeger分布式追踪](05-组件与测试/Jaeger分布式追踪.md) | v2.23.0 单副本 + Badger + Longhorn 5Gi：v1 参数在 v2 全失效、`badger.ephemeral` 默认 true 会写 `/tmp`、uid 10001 与卷属主冲突、`Recreate` 策略、distroless 无 sh；空载 8m/70Mi，冷启动 22ms | 要装链路追踪、查慢接口、想打通 trace↔log |
-
-## 06-安全与发布（能不能公开、公开前要做什么）
+## 主题导读 · 身份与账号（一套账号登所有系统）
 
 | 文档 | 一句话 | 什么时候看 |
 | --- | --- | --- |
-| [凭据与泄露审计](06-安全与发布/凭据与泄露审计.md) | 两轮扫描发现的 6 类明文残留与处置、仍然存在的内部信息暴露面、误提交后的清理与轮换优先级 | 上传 GitHub 前、怀疑泄露、轮换口令 |
-| [发布冻结与基线操作手册](06-安全与发布/发布冻结与基线操作手册.md) | 傻瓜式：冻结/解冻/打基线/回到基线 4 条命令 + 4 个脚本；冻结挡回滚的实测证据、例外通道 4 步走、报错对照表 | 大促冻结、值班回滚、交接给新人 |
+| [统一身份SSO-Keycloak](20-入口与安全/keycloak/design/统一身份SSO-Keycloak.md) | OpenLDAP → Keycloak（realm `corp`）→ 6 个系统 OIDC 对接，含 `redirect_uri` 与"用户已存在"两类故障的完整修法 | SSO 登录报错、加新系统接 SSO |
+| [OpenLDAP目录](20-入口与安全/openldap/design/OpenLDAP目录.md) | `dc=corp,dc=local` 的目录结构、5 个组（platform-admins / devops / developers / qa / users）、overlay 与管理界面 | 改组织架构、查账号归属 |
+| [LDAP新增用户手册](20-入口与安全/openldap/runbook/LDAP新增用户手册.md) | 加一个用户要动的 5 处（LDAP → Keycloak → GitLab → Jenkins 权限 → 业务系统角色） | 新人入职 |
 
-## 08-服务网格（流量怎么管、加密怎么强制）
+## 主题导读 · 可观测（出问题怎么发现、通知给谁）
 
 | 文档 | 一句话 | 什么时候看 |
 | --- | --- | --- |
-| [Istio服务网格](08-服务网格/Istio服务网格.md) | Istio 1.31.5 落地：版本为什么从 1.32.1 降下来（IST0142）、注入用删 Pod 不用 rollout restart、STRICT mTLS 三方对照、v1/v2 灰度 80/20→82/18 实测、故障注入/超时/重试的真实行为（重试不换桶）、15 条报错对照 | 装网格、接业务、做灰度、mTLS 打不开 |
-| [Istio服务网格手册](08-服务网格/Istio服务网格手册.md) | **教学型完整手册**（2.6k 行）：原理层讲透控制面/数据面、iptables 劫持、15001/15006/15020、xDS 五类协议、SPIFFE 与 mTLS 握手、路由匹配顺序；安装层讲版本门禁与逐项解读；教程层按场景给完整 YAML + 实测结果，附 22 条报错对照与术语表 | 系统学网格原理、从零装一遍、按场景查配置、给团队培训 |
+| [可观测性](40-可观测/design/可观测性.md) | Prometheus / ksm / node-exporter / Alertmanager / Grafana / blackbox 总览：**41 个 target（23 job）、13 组 68 条规则、12 张看板**；含"为什么不用 kube-prometheus-stack"与当前告警出口断点 | 加抓取目标、看板空、容量告警 |
+| [可观测性现状评估与优化](40-可观测/design/可观测性现状评估与优化.md) | **2026-12-13 全量体检 + 三阶段优化路线**（体检时 42 target，收敛后 41）：体检时 target 全 up 但只"用了一半"——41.6% 序列（65,474 条）花在 apiserver 直方图桶、同一份容器日志被 Filebeat 与 OTel 各读一遍、trace 双写 Tempo+Jaeger、Thanos 归档 3.2G 却没接进 Grafana（只能查 7 天）、Loki 无 ruler（日志告警 0 条）、告警只有钉钉一条通道；给出 13 项按投入产出排序的动作、5 段可直接用的 YAML、验收阈值（序列 157k→<130k）与"明确不做"的三件事 | 想优化监控成本、要 30 天以上历史、想加日志告警/SLO、判断监控是不是"表面在工作" |
+| [一体化可观测平台](40-可观测/design/一体化可观测平台.md) | **指标/日志/链路"一种信号一个栈"的总览**：采集统一（OTel 收 traces、Filebeat 收日志、Prometheus 抓指标）→ 存储分工（Thanos / ES / Jaeger）→ 查询分层（Grafana 2 个数据源、Kibana、Jaeger UI）→ 告警归一（68 条 + ES 3 条全进 AM）。含三条链路逐跳配置、trace_id 关联动线、容量保留矩阵、验收命令、7 项回滚与"明确不做"清单 | 改可观测架构、排跨组件故障、新人接手 |
+| [告警规则体系](40-可观测/prometheus/config/告警规则体系.md) | **13 组 68 条规则**（另 3 条日志规则在 `es-alerts`；12 组 69 条为 2026-12-13 前的基线）：三条设计原则、每组管什么、14 条阈值的物理依据、旧版 7 条失效规则怎么清、改规则的 6 步校验 | 加/调规则、规则不触发、告警没进群 |
+| [告警接入](40-可观测/alertmanager/install/告警接入.md) | 链路设计（规则 → AM 路由/分组/抑制 → bridge → 钉钉+邮件）、钉钉加签 4 步、9 类 errcode 排障 | 要接新通道、查钉钉 errcode |
+| [TargetDown排查手册](40-可观测/prometheus/runbook/TargetDown排查手册.md) | **`istio-mesh` 抓不到 15020 的完整排查法**：按 IP 反查 Pod → 看 Prometheus 的 `lastError` → 查谁选中了它；两类根因（图表 NP 只放业务端口 / Pod 被驱逐重建后首次长出 sidecar）；`podSelector: {}` 会误伤无策略组件；附全量审计脚本 `audit-sidecar-scrape.py` 与本轮 argocd 驱逐链路实测 | 又收到 TargetDown、宿主机 curl 200 但 Prometheus 抓不到、告警 IP 老在变 |
+| [企业微信告警接入教程](40-可观测/alertmanager/config/企业微信告警接入教程.md) | 复用 `wechat-bridge`：建机器人 → 写 Secret → 重启桥 → 加 AM 路由 → 端到端验证，附排障与回滚 | 要把 critical 告警接进企业微信群 |
+| [磁盘容量治理](10-平台基础/storage/runbook/磁盘容量治理.md) | **`/` 90% → 67% 实录（释放 14G）**：podman 未用镜像 9.5G、Harbor Trivy 的 `.bak` 备份 3.3G、离线库传输副本 2.5G 各自怎么清；明确列出 Longhorn / Harbor blob / etcd 等**不能碰**的路径；三个增长源与每周维护 cron；kubelet 驱逐阈值实测点 | 盘满了、Pod 被驱逐、要清镜像、纠结哪些目录能删 |
+| [Grafana看板体系](40-可观测/grafana/design/Grafana看板体系.md) | **12 张看板**各自负责什么 + 首页全局筛选（数据源/集群/节点/命名空间四层变量）：节点变量为什么必须 join `node_uname_info`、Loki 为什么不能用 `.*`、741KB 的 CM 为什么不能用 `kubectl apply` | 加看板、筛选不生效、面板 No data |
+| [AI告警研判](40-可观测/alertmanager/config/AI告警研判.md) | 本机 Ollama + 宿主 systemd 网关：Alertmanager 旁路研判、日志同步研判、模型选型坑与实测数据。**网关当前 inactive** | 要做降噪/日志归因、重启网关、排查空返回 |
+| [Prometheus改造Thanos长期存储](40-可观测/thanos/install/Prometheus改造Thanos长期存储.md) | sidecar→MinIO→store→query→compactor 全链路改造：6 个坑的报错对照、隔离验证、容量与保留策略、回滚 5 分钟 | 要 30 天以上历史、全局查询、对象存储归档 |
+| [OpenTelemetry可观测性](40-可观测/otel/design/OpenTelemetry可观测性.md) | OTel Collector 0.160 DaemonSet + Loki 3.2.1 单体：指标与日志入库、7 个坑的报错对照、PromQL / LogQL 速查 | 想知道哪个 Pod 吃资源、要检索历史日志、给应用接 OTLP |
+| [OpenTelemetry微服务实战](40-可观测/otel/design/OpenTelemetry微服务实战.md) | **真实三语言微服务链路**：Go → Java(`-javaagent`) → Python → Redis，一条 trace 14 span / 3 服务 / 7 层；三种埋点范式对照、压测实测（QPS 44.4 / P50 135ms / 5xx=0）、用 402 拒付 trace 演示 30 秒定位故障、9 个真实坑 | 要给应用接埋点、看不懂 trace 瀑布图、面试讲 APM 落地 |
+| [ELK日志平台K8s部署与使用](40-可观测/elk/install/ELK日志平台K8s部署与使用.md) | **ES/Kibana/Logstash/Filebeat 8.15.3 全链路落地**：green 集群 39 主分片、80.7 万条日志 / 10 个日索引、五层验收判据、KQL 常用查询、ILM 7 天保留、与 Loki 的分工取舍；含镜像源不可达、Longhorn 阈值、ES 目录权限、元数据丢失、text/keyword 映射、`ignore_older` 踩软链等 **12 个坑**的报错对照；含 **6.7 经统一网关访问**（`https://kibana.corp.local` + Basic Auth，NodePort 30601 收回） | 要全文检索日志、按命名空间做聚合审计、部署 ELK 时报调度失败或查不到日志 |
+| [ELK使用手册](40-可观测/elk/runbook/ELK使用手册.md) | **傻瓜式操作手册（9 章）**：日志文件在哪、Filebeat/Logstash/ES/Kibana 每个配置项干什么、20 个真实查询场景、text 与 keyword 的实测差异、10 个常见任务配方（加采集/多行合并/grok/脱敏/改保留）、五步排障法与一页速查卡 | 第一次接手这套 ELK、要加一路采集、要改解析规则、查不到日志 |
+
+## 主题导读 · 组件与测试（每个东西是干嘛的、怎么验）
+
+| 文档 | 一句话 | 什么时候看 |
+| --- | --- | --- |
+| [Nexus制品仓库](30-交付流水线/nexus/install/Nexus制品仓库.md) | Maven 依赖源：单副本部署、LDAP 相对 DN 认证、共享库 `publishToNexus`、10 条踩坑对照（EULA 403 / 415 / Invalid mavenPath…） | 加 Maven 依赖源、CI 推制品、Nexus 报错 |
+| [节点磁盘扩容与容器存储迁移](10-平台基础/storage/runbook/节点磁盘扩容与容器存储迁移.md) | 根分区 85% → 55% 的实测：新盘挂 `/var/lib/containerd`、在线预拷+停机切换、pause 镜像本地编译、Harbor 组件镜像被 GC 的循环依赖修法 | 磁盘告警、DiskPressure、节点换盘 |
+| [Rancher部署与汉化](50-业务与组件/rancher/install/Rancher部署与汉化.md) | v2.13.3 装在本集群：Ingress host 不能是 IP → NodePort → `gateway` 反代成 `https://rancher.corp.local`；2.13 起 Dashboard 从 `releases.rancher.com` 动态加载，纯内网会白屏 → 331 个文件同源提供；汉化在 `userpreference.data.locale` 且 i18n 不读浏览器语言；subPath 挂载改了必须重建 Pod | 要装 Rancher、点开白屏转圈、界面改不了中文 |
+| [Rancher使用手册](50-业务与组件/rancher/runbook/Rancher使用手册.md) | 装好之后怎么用：15 章 + 17 张实测截图。语言坑（cookie `R_LOCALE`）、界面骨架、五分钟实战、三套入口别混（gateway / ingress-nginx / Istio）、权限两层模型、14 条故障对照 | 第一次用 Rancher、要教同事、排查 Pod 异常 |
+| [Jaeger分布式追踪](40-可观测/jaeger/install/Jaeger分布式追踪.md) | v2.23.0 单副本 + Badger + Longhorn 5Gi：v1 参数在 v2 全失效、`badger.ephemeral` 默认 true 会写 `/tmp`、uid 10001 与卷属主冲突、`Recreate` 策略、distroless 无 sh；空载 8m/70Mi，冷启动 22ms | 要装链路追踪、查慢接口、想打通 trace↔log |
+| [HPA自动扩缩容](10-平台基础/kubernetes/config/HPA自动扩缩容.md) | **HPA 不用装、装的是 metrics-server**：本集群 v0.7.2 + 四个关键参数、`autoscaling/v2` 逐字段与计算公式、两轮实测（演示 1→5→1；真实应用 1→3 遇 `exceeded quota` 卡住的完整排查）、9 条坑（request 太小、limit 封顶、GitOps 改回副本）与上线清单 | 要配自动扩缩、HPA 显示 unknown、扩了但 Pod 起不来 |
+
+## 主题导读 · 安全与发布（能不能公开、公开前要做什么）
+
+| 文档 | 一句话 | 什么时候看 |
+| --- | --- | --- |
+| [全域安全防护方案](20-入口与安全/security/design/全域安全防护方案.md) | **34 个组件的安全总账 + 加固手册**：三个攻击者视角实测「现在能打到什么」（ES 匿名可删索引、igw 直通业务、无防火墙 + SSH 允许 root 密码）、六层防护架构与可演示判据、逐组件现状→风险→动作→验证、P0 八项带命令、六维巡检脚本评分 **5/120**、四个应急剧本、面试讲法 | 做安全评审、要堵洞、准备安全岗面试 |
+| [全栈备份与恢复方案](10-平台基础/backup/design/全栈备份与恢复方案.md) | **15 个有状态组件的 RPO/RTO 总账 + 可跑脚本**：分层备份（每日 110M / 每周 2G / 镜像层硬链接增量 572K）、6 个恢复场景、3-2-1 落地与容量账、13 个实测坑、季度演练 | 备份从 0 到 1、盘要坏了、准备灾难恢复 |
+| [凭据与泄露审计](20-入口与安全/security/design/凭据与泄露审计.md) | 两轮扫描发现的 6 类明文残留与处置、仍然存在的内部信息暴露面、误提交后的清理与轮换优先级 | 上传 GitHub 前、怀疑泄露、轮换口令 |
+| [发布冻结与基线操作手册](30-交付流水线/release/runbook/发布冻结与基线操作手册.md) | 傻瓜式：冻结/解冻/打基线/回到基线 4 条命令 + 4 个脚本；冻结挡回滚的实测证据、例外通道 4 步走、报错对照表 | 大促冻结、值班回滚、交接给新人 |
+| [环境体检与容量基线](10-平台基础/kubernetes/runbook/环境体检与容量基线.md) | **一键只读体检**（`scripts/healthcheck/60-full-check.sh`）+ 2026-12-13 实测 OK12/WARN6/FAIL0：内存 82% 且 limits 超卖 172%、swap 已用 985Mi、无周期性备份、ES 无快照无副本、MinIO 92%、6 个 ns 缺 `harbor-regcred`（已修）、Longhorn 双卷 degraded（已修）、JobFailed 假告警（已修）；**纠正磁盘错觉**：containerd 在独立盘 sdb（47G）、备份在 sde（`/backup` 95G），根盘 68% 的真凶是 `/data` 23G（Harbor 14G + Thanos 3.5G） | 例行巡检、容量告警、怀疑"到处都不对"时先跑它 |
+
+## 主题导读 · 服务网格（流量怎么管、加密怎么强制）
+
+| 文档 | 一句话 | 什么时候看 |
+| --- | --- | --- |
+| [Istio服务网格](60-服务网格/istio/install/Istio服务网格.md) | Istio 1.31.5 落地：版本为什么从 1.32.1 降下来（IST0142）、注入用删 Pod 不用 rollout restart、STRICT mTLS 三方对照、v1/v2 灰度 80/20→82/18 实测、故障注入/超时/重试的真实行为（重试不换桶）、15 条报错对照 | 装网格、接业务、做灰度、mTLS 打不开 |
+| [Istio服务网格手册](60-服务网格/istio/runbook/Istio服务网格手册.md) | **教学型完整手册**（2.6k 行）：原理层讲透控制面/数据面、iptables 劫持、15001/15006/15020、xDS 五类协议、SPIFFE 与 mTLS 握手、路由匹配顺序；安装层讲版本门禁与逐项解读；教程层按场景给完整 YAML + 实测结果，附 22 条报错对照与术语表 | 系统学网格原理、从零装一遍、按场景查配置、给团队培训 |
+| [Kiali服务网格UI](60-服务网格/istio/runbook/Kiali服务网格UI.md) | Istio 官配 Web UI（v2.36.0）落地：镜像转存 Harbor、`istio-system` 补 regcred、`internal_url`/`external_url` 新参数、网关 Basic Auth 代认证；**两个 `Loading...` 卡死坑**（地址栏带凭据 / 关掉 clustering）；拓扑图、配置校验、Envoy 下钻与三项验证实测（47 ns / 0.73 RPS / 100%） | 想用页面看网格、拓扑图空白、Kiali 一直转圈 |
+| [注入范围治理](60-服务网格/istio/config/注入范围治理.md) | **全域注入的复盘与收敛**：49 ns 全打了 injection、实际只有 14 个 Pod 带 sidecar（99 个是「重启才长出来」的定时炸弹）；7 类后果各有实证——6.4G 内存缺口、CronJob 永不结束（主容器 exit 0 但 sidecar 常驻）、NP 挡 15020、kube-system DNS、cert-manager webhook、longhorn iSCSI、网关双重代理；处置为 11 个业务 ns 保留 / 39 个关闭，附三条后续规范 | 要开注入、Job 一直不停、PodNotReady 不消失、纠结要不要全集群上网格 |
 
 ---
 
@@ -119,23 +215,25 @@
 
 | 项目 | 旧写法 | 现值（2026-12-11 实测） |
 | --- | --- | --- |
-| 文档篇数 | 45 篇 / 八类 | **39 篇 / 七类** |
+| 文档篇数 | 45 篇 / 八类 | **41 篇 / 七类** |
 | 机器规格 | `8C/16G`、`8C/22G`、`8C/31.5G`、`8C 32.9GB` | **16 核 / 31 GiB** |
 | 根盘 | 64G 用 52G（82%） | **64G 用 44G（69%）**，容器层已迁独立 100G 盘 |
-| Prometheus target | 13 / 21 / 25 / 26 / 30（多处不一致） | **39 个 target / 22 个 job，全 up** |
-| 告警规则 | 27 条 6 组 / 32 条 7 组 | **12 组 69 条** |
-| Grafana 看板 | 4 张官方看板；CM 531KB | **13 张；CM 741KB** |
-| Pod 数 | 49 个 | **104 个**（上限 110，密度 96%） |
-| 入口域名 | 14 个（部分写 13 / 15 / 16） | **18 个**（16 正常 / 2 个 502） |
-| 黑盒探测 | 13 / 14 混用 | **13 条** |
+| Prometheus target | 13 / 21 / 25 / 26 / 30（多处不一致） | **41 个 target / 23 个 job，全 up** |
+| 告警规则 | 27 条 6 组 / 32 条 7 组 | **13 组 68 条** |
+| Grafana 看板 | 4 张官方看板；CM 531KB | **12 张；数据源 2 个（thanos-main / es-main）** |
+| Pod 数 | 49 个 | **113 个**（运行中实测） |
+| 入口域名 | 14 个（部分写 13 / 15 / 16） | **21 个已登记 DNS**：19 个走 gateway（`.210`，443+80，200/302/401/403）+ 2 个 `maven-demo-*` 走 istio（`.200`，仅 80） |
+| 黑盒探测 | 13 / 14 混用 | **12 条** |
 
 `82% / 18%`（Istio 灰度权重）不是过期数字，是那次实测的流量比例，保留。
 
-### 仍然悬着、需要决策的三件事
+### 曾经悬着、现已结案的五件事
 
-1. **告警出口断了**：Alertmanager 的 `route.receiver=aiops` 指向 `192.168.200.12:8095`，网关 `inactive`、端口无监听，当前 5 条告警（含 2 条 critical）发不出去。三个选择：拉起 `aiops-gateway`、切 `wechat-ops`、切 `email-ops`。
-2. **两个 502 域名**：`podinfo.corp.local` / `webapp.corp.local` 后端工作负载已删，网关与证书里还留着。是修服务还是从网关摘掉，未定。
-3. **网关配置漂移**：`manifests/gateway/20-nginx-config.yaml` 是 14 段，集群 CM 是 18 段，仓库没跟上集群。
+1. ~~**告警出口断了**~~ **已修（2026-12-12）**：`route.receiver` 原指向 `192.168.200.12:8095`（无监听），已切到 `dingtalk-ops` → `dingtalk-bridge`，钉钉与邮件双通道实测可达。
+2. ~~**两个 502 域名**~~ **已清理（2026-12-12）**：`podinfo.corp.local` / `webapp.corp.local` 的网关路由、证书 SAN、探测目标全部移除。
+3. ~~**网关配置漂移**~~ **已回灌（2026-12-13）**：以集群为准重生成 `manifests/gateway/20-nginx-config.yaml`（374 行 / 22 个 `server_name` / 17,608 字节），`kubectl diff` **输出为空**即仓库与集群一致。漂移机制仍在（手改 CM 不回写就会再漂），每次改入口前先跑 `kubectl diff`，见 [`流量走向与故障排查.md`](20-入口与安全/gateway/runbook/流量走向与故障排查.md) §8。
+4. ~~**CI 死地址**~~ **已修（2026-12-13）**：唯一真实断点是 JCasC Pod 模板的 `kaniko.image=192.168.200.12:30090`（NodePort 已删），已改为 `harbor.corp.local/library/kaniko-executor:v1.23.2-shell` 并热重载；Jenkinsfile 与共享库在 GitLab `main` 上早已使用域名/集群内地址（本地旧副本已同步）。#89 实测镜像推送成功（`sha256:f8533017…`），详见 [`流量走向与故障排查.md`](20-入口与安全/gateway/runbook/流量走向与故障排查.md) §4.3。
+5. ~~**DNS 三处缺口**~~ **已补齐（2026-12-13）**：宿主 `/etc/hosts`、CoreDNS `coredns-corp-hosts`、Windows hosts 统一为 **21 条**（19 个 gateway 站点 → `192.168.200.210`，`maven-demo-dev/prod` → `192.168.200.200` 仅 80），并清掉残留的 `podinfo` / `webapp`。三处 × 21 域名实测全部命中，详见 [`流量走向与故障排查.md`](20-入口与安全/gateway/runbook/流量走向与故障排查.md) §4.4。
 
 ---
 
@@ -146,7 +244,7 @@
 | 新增文档 | 先归到已有 7 类；确实开新类再用新编号，不要建"其他 / misc" |
 | 命名 | 中文、说清"是什么"，不超过 12 个字；不要用版本号或日期做文件名 |
 | 引用 | 一律写 `docs/分类/文件名.md`（正斜杠），不要写绝对路径 |
-| 数字 | 改完清单/脚本，同步改对应文档的"现状"行。**当前硬指标：18 域名 / 39 target / 12 组 69 条 / 13 张看板 / 104 Pod / 16 核 31 GiB**，别留旧值 |
+| 数字 | 改完清单/脚本，同步改对应文档的"现状"行。**当前硬指标：21 域名（19 gateway + 2 istio）/ 41 target / 13 组 68 条 / 12 张看板 / 16 核 36 GiB**，别留旧值 |
 | 删文档 | 删之前先确认"对象是否还存在"（`kubectl get`、`podman ps`、`systemctl status`），并把判据写进下面的审计记录 |
 | 凭据 | **一律不写明文**：文档写 `${VAR}`、清单写 `${VAR}`（envsubst）、脚本写 `__VAR__`（`python scripts/secrets/render.py` 渲染）；真实值只放根目录 `.env`（不入库），新增变量同步补到 `.env.example` |
 | 截图与日志 | 只贴可复现的命令与关键输出，不贴整屏截图 |
@@ -195,3 +293,26 @@
 | 2026-12-10 | 部署 Jaeger v2.23.0，补齐链路追踪 | **版本选 v2.23.0**：v1 已停止演进，v2 本质是预装了 `jaeger_storage`/`jaeger_query` 扩展的 OTel Collector 发行版，v1 的 `--storage.type=badger --badger.directory-key=` 那套参数在 v2 全部失效，配置改成 yaml（`extensions.jaeger_storage` + `exporters.jaeger_storage_exporter`）；Jaeger Operator 已 EOL，故走裸 Deployment 单副本 all-in-one（Badger 是嵌入式库单写者，拆三组件也共享不了存储）。镜像转存 Harbor `library/jaeger:2.23.0`（123MB，digest `d8dac2a2`），`crictl pull` 验证 containerd 可拉。**四个实测坑**：①`badger.ephemeral` 默认 `true`，会把数据 `MkdirTemp` 到 `/tmp/badger<随机数>`，重启即丢且日志无异常 —— 显式 `ephemeral: false` 后日志才出现 `"Dir":"/badger/keys"`；②镜像 `Config.User=10001:10001` 而 Longhorn 新卷属主 root → `Cannot write pid file "/badger/keys/LOCK" err: permission denied`，initContainer chown + `fsGroup: 10001` 双保险；③Badger 用 `LOCK` 文件独占，`RollingUpdate` 新 Pod 抢锁必崩（`Cannot acquire directory lock`），`strategy` 必须 `Recreate`；④`otel/opentelemetry-collector-contrib` 是 distroless **没有 sh**，所有 `kubectl exec` 验证手段失效，只能从宿主机打 hostNetwork 的 4318。**接现有 Collector**：pipelines 补 `traces: [otlp] → [memory_limiter,k8sattributes,batch] → [otlp/jaeger]`，`tls.insecure` 必写、`sending_queue.queue_size=5000` 兜住 Jaeger 重启窗口；接之前先起临时 Pod 跑 `otelcol validate`，但临时 Pod 必须照抄 `/hostfs`、`/var/log/pods` 挂载和 `K8S_NODE_NAME` 环境变量，否则 `invalid root_path` 和 `Either field "value" must be specified` 两类假错会拦住你（另记一笔：未加引号的 heredoc 里写 `${env:...}` 会被 shell 展开，`set -u` 下直接 `env: unbound variable`）。**资源**：节点 CPU requests 已 90%，压到 requests `200m/512Mi`、limits `500m/1Gi`，实测空载 **8m / 70Mi**，部署后节点 92%。**持久化实证**：`rollout restart` 后原 trace 仍可查，冷启动到 `Everything is ready` 仅 **22ms**（LSM 只回放 WAL）。**入口**：主 Service 走 ClusterIP（避免 NodePort 把 6 个内部端口捅到宿主机），另拆 `jaeger-ui` 只暴露 `30686`；域名 `https://jaeger.corp.local` 走 gateway，`nginx -t` 自检 Pod 必须挂齐 conf/tls/auth 三个卷否则报证书文件不存在。**已知限制**：Badger 不提供 dependency store，System Architecture 页恒为 `No service dependencies found`（`/api/dependencies` 返 200 但 `data:[]`），要拓扑得换 ES/Cassandra。新增 `manifests/tracing/00~20`、`scripts/tracing/631`（check/install/verify/status/uninstall）、`scripts/gateway/632`、`scripts/tracing/633`（apply/verify/rollback）、`634`（check/apply/verify/rollback）与《Jaeger分布式追踪》；篇数 43→44 |
 | 2026-12-10 | 建真实三语言微服务打通 OTel 链路 | **不再是灌假 span，而是真项目**：Go `api-gateway`（otelhttp 中间件 + 手工 span）→ Java `order-service`（`-javaagent` 零代码）→ Python `payment-service`（自动 instrumentation + 手工 span）→ Redis，一条 trace **14 span / 3 服务 / Depth 7**，三种语言各自贡献可辨认的颜色块。**选三语言而非单语言**，是因为三种埋点范式正好覆盖"新写/存量/脚本"三类接入诉求，单语言证明不了 OTel 的跨语言价值。**CPU 是硬约束**：节点 requests 已 92%，MySQL 装不下，改用 Redis 兼做订单存储与幂等键（`GET`/`SETEX` 在 trace 里同样是清晰的 DB 类 span，教学效果一致），四组件 requests 合计仅 **400m/896Mi**。**踩到的九个坑**：①Go `ctx, span := tracer.Start(ctx,...)` 后 ctx 未再使用 → `declared and not used: ctx` 编译失败；②**三语言 endpoint 格式不一致**，Go 的 `WithEndpoint` 不能带 `http://`（`too many colons in address`），Python/Java 必须带；③javaagent 的 `OTEL_METRICS_EXPORTER`/`OTEL_LOGS_EXPORTER` 默认会另推一份指标日志，与现成 Prometheus/Loki 重复，必须显式 `none`；④**Jaeger v2 的 `/api/v3/traces` 返回 OTLP JSON**（`{"result":{"resourceSpans":[]}}`），用 v1 的 `.data|length` 得 0，极易误判成"链路没通"；⑤v1 搜索接口 `/api/traces?service=` 直接 404，只有 `/api/traces/<id>` 可用；⑥NodePort 30080 被 argocd-server 占，且**apply 失败时 Deployment 已建成、只有 Service 失败**，Pod Running 不代表能访问；⑦CRLF 会毁掉 Dockerfile 续行，而 `grep -lU $'\r'` 经 PowerShell 转义后会误报全部命中，改用 `file` 判断；⑧**最隐蔽的一个**——压测固定 user_id 会命中 order-service 的 5 分钟幂等缓存，链路从 14 span 缩到 8 span，必须随机 user_id 才压得出深度链路；⑨jq 不支持 `\xNN` 转义。**验证数据**：150 请求 / QPS 44.4 / 90% 成功 / 8% 402 拒付（代码 `DECLINE_RATE=0.10`）/ P50 135ms / P99 235ms / **5xx=0**；首单 1588ms 是 JVM 冷启动+连接池建连，做基线必须丢弃前 N 个。**最有价值的一节是用 402 trace 演示 30 秒定位**：Duration 30.7ms 异常地快 + 少两条 `SETEX`（拒付不落库）+ 红圈从 `bank.gateway_call` 逐层上传播，点开看到 `bank.decline_reason=card_expired` —— 全程没登服务器没 grep 日志。镜像 **22.3MB（Go 静态二进制）/ 167MB / 273MB**。新增 `apps/otel-demo/`（21 文件）、`scripts/otel-demo/`（压测+CDP 截图）、5 张实测截图与《OpenTelemetry微服务实战》；篇数 44→45 |
 | 2026-12-11 | docs 全量整理：删 8 篇、修过时数字、重写索引 | **删除判据是「对象已消失」**，逐项核实过：`podman ps -a` 只剩 openldap / phpldapadmin → 删 Gerrit；`kubectl get ns mysql-ha` 为 NotFound 且 mysql 相关 PV 为 0 → 删 `07-mysql/` 三篇；ArgoCD 实测 AppProject 只剩 `default`、无 ApplicationSet、无 Rollout → 删四环境隔离篇；`生产架构与改造路线`（P0~P3 已完成）、`组件清单`（七套→实际 20+）、`验收测试用例`（podinfo 链路已断）内容已被根 README 覆盖。**保留并修数字的 11 篇**：`可观测性`（13 处：target 25→39、规则 32/7→12/69、看板 4→13、Pod 49→104、盘 82%→69%、CM 531KB→741KB）、`部署与回滚`（3 处）、`告警接入`（§2 旧规则总表 90 行整节替换为指向 `告警规则体系` 的说明 + 5 处数字）、`OpenTelemetry可观测性`、`Prometheus改造Thanos长期存储`、`流水线安全与构建监控`、`AI告警研判`（+ aiops inactive 提示）、`Grafana看板体系`（删 mysql-ha 待办行、修重复的 `## 1.` 标题、验收预期 down 2→0）、`访问层与证书`、`凭据与泄露审计`、`Rancher部署与汉化`、`Istio服务网格`。**四篇 GitLab CI 文档**（`CI-CD流水线`/`GitOps与ArgoCD`/`部署与回滚`/`CI-CD网络流量`）开头统一加运行态提示：GitLab 容器已不在，链路跑不起来，ArgoCD 侧仍 Synced/Healthy。索引重写：篇数 45→39、修 5 条死链、修审计表与「凭据占位约定」错位、维护约定的硬指标换成 18 域名 / 39 target / 12 组 69 条 / 13 看板 / 104 Pod |
+| 2026-12-11 | **纠正误判**：GitLab 从未下线；docs 篇数 39→40 | 上一行写的"GitLab 容器已不在、链路跑不起来"**是错的**，当天复核：`gitlab-ctl status` 八个组件（gitaly/workhorse/nginx/postgresql/puma/redis/sidekiq/logrotate）全部 `run`，`gitlab-runner` 服务 `active`（v19.6.1），`GET /api/v4/runners/all` 返回 runner `podinfo-shell-podman` `online=true`。误判来源是只看了 `podman ps -a`（容器化组件）而漏掉 RPM 安装的主体。四篇文档开头提示已全部改写为准确表述 |
+| 2026-12-11 | 打通"tag → 12 阶段 → 制品包上传 GitLab"全链路 | **流水线从 8 阶段扩到 12 阶段**：新增 ⑥b 镜像漏洞门禁（轮询 Harbor Trivy `scan_overview`，等 `Success` 再按 severity 判，`Critical=0 High=9 Medium=6 Low=9` 放行）、⑨ 制品确认（`input` + 30 分钟超时按 `BUILD_RELEASE` 兜底）、⑩ 组装 release 包（jar + chart + docs + scripts + deploy → `VERSION`/`manifest.txt`/`md5sum.txt`）、⑪ 上传 Generic Package Registry 并建 Release。**#73 全绿**：制品 `maven-demo-1.0.73-73e98b6a77cd.tar.gz` 36966 字节 / 32 文件 / md5 `ea1bfd48…`，下载回读 sha256 一致，包内 `md5sum -c` 31 条全 OK；镜像 digest `0800bb1b…`；Helm `revision=7`、`/healthz`=200、业务 `total=71.09`。**七个真坑**：①`String.eachLine` 在 CPS 下 method-mismatch（改 `split` 索引循环）；②Groovy `"""` 吃掉反斜杠导致 grep pattern 错位、门禁"假绿"（改 `tr -d '\042'` 拆 JSON）；③`gitlab-pat` 是 usernamePassword 不能当 string；④`\${name}` 触发 `set -u` 退出码 2；⑤Jenkins 全局库缓存 + GitLab 提交可见性延迟导致"落后一版"（提交后等 60~90 秒再打 tag）；⑥`kubectl create cm --from-file` 误删另两个 key（从运行中 Pod 的 `casc/..data/` 抢救）；⑦Release 422 `tag does not exist`（制品 tag 是流水线自造的，先 `GET /tags` 探测再补建）。新增 `vars/checkImageScan`、`vars/buildReleasePackage`、`vars/publishReleaseToGitLab` 与《制品交付与端到端验收》；篇数 39→40 |
+| 2026-12-11 | 三条改造落地并跑通 **#77（v1.0.9）**：只有 tag 触发 / 版本号去构建号 / 下载域名化 / 确认提示醒目 | **①只允许 tag push 触发**：GitLab webhook（`hooks/3`）改 `push_events=false`、`tag_push_events=true`、`merge_requests_events=false`；job SCM `branchSpec` 只留 `refs/tags/*`（删 `*/main`）；`<triggers>` 里本就无 cron（`<spec></spec>` 为空），无定时构建。**②版本号 `tag+commit`**：`1.0.9-c18fa270bb5e`，彻底去掉 `BUILD_NUMBER`（手动构建退化 `snapshot-<sha8>`），镜像/包名/`VERSION`/Helm tag/Release 名五处同串，重跑同 tag 幂等。**③下载地址域名化**：`https://gitlab.corp.local/api/v4/projects/4/packages/generic/...`，共享库四处 curl 统一带 `-k`（证书 `CN=gateway.corp.local`，SAN 无该域名，不带 `-k` 直接 HTTP 000）。**④⑨ 确认醒目化**：阶段名带 `⏸`、`currentBuild.description` 四态流转（`⏸ 等待制品确认` → `📦 正在生成` / `⏭ 已跳过` → `✅ 制品已上传｜<包名>（<md5>）`）、`emailext` 主题 `【待确认·制品包】`、控制台框线大字 + `ok: '✅ 确认：生成并上传制品包'`。**#77 实测**：129.9 s，`Tests run: 8`，`Critical=0 High=9`，`revision=9`，`health=200`，制品 `maven-demo-1.0.9-c18fa270bb5e.tar.gz` **36977 字节 / 32 文件 / md5 `e5d3e0b4…` / sha256 `aae11922…`**，域名下载 `http=200`、`md5sum -c` 31 条全 OK，Release 挂真 tag `v1.0.9`。**三个新坑**：⑧自触发循环（⑪ 造 tag 建 Release → 被 `tag_push_events` 再拉起，改「用触发 tag 原名 + 空则跳过 + ① 拦截 `^v?\d+(\.\d+)+-[0-9a-f]{7,40}$`」三层）；⑨**lightweight checkout 在 `refs/tags/*` 下 NPE**（`findRef` 拿到通配符 → null，`GitSCMFileSystem:118`），改 `lightweight=false`；⑩改 job 配置只有 script console 可行（python urllib 500 / curl 无 crumb 403 / 带 crumb 仍 500 / console `setLightweight(false)` 200），另记 `GitSCM` 无 `setBranches()`、`branchFilterName` 不持久化。新增 `scripts/jenkins/410~419` 诊断脚本；篇数不变，`制品交付与端到端验收` 按 #77 全量重写（8 坑 → 11 坑） |
+| 2026-12-13 | 给 Istio 装上 Kiali（官方 Web UI）并接进门 | Kiali 2.36.0 / 镜像 `harbor.corp.local/apps/kiali:v2.36.0`（podman 从 quay.io 转存）/ `istio-system` 单副本；`istio-system` 原本缺 `harbor-regcred` 需从 `test-app` 复制；2.36 起 `in_cluster_url`/`url` 废弃改 `internal_url`/`external_url`；认证 `anonymous` + 网关 Basic Auth（`monitoring`），网关加 `kiali.corp.local`（backend ClusterIP `10.100.193.35:20001`）、`expected-status.tsv` 加 `kiali 401` 基线（19 站点）、CoreDNS `corp.hosts` 补域名。**两个 `Loading...` 卡死坑**：①地址栏带 `user:pass@` → 浏览器把凭据带进 `location`，前端 `fetch()` 抛 `Request cannot be constructed from a URL that includes credentials`；②`kiali_feature_flags.clustering.enabled=false` 会让前端读不到 `status.clusters`。实测：`/api/status` 200（K8s 1.32.13 / Prom 2.55.1 / Jaeger 2.23.0）、47 命名空间、`test-app` 图 2 节点 1 边 / 0.73 RPS / 100% 成功率、`maven-demo` 延迟 47.51ms；token 模式下 Bearer 直连 API 一律 401（只认 cookie）。新增 `manifests/istio/kiali-values.yaml`、`scripts/istio/01~04,09`、《Kiali服务网格UI》；篇数 45→46 |
+| 2026-12-13 | 可观测性全量体检（新增 1 篇，篇数 52→53） | 体检范围：Prometheus 22 job / 42 target / 157,351 序列 / 5,150 样本每秒 / TSDB 1.7G、Alertmanager 8 条抑制且只有钉钉一条通道、69 条规则 12 组、Grafana 3 数据源 13 看板、Loki 72h 且**无 ruler 段**、Tempo `block_retention` **24h** 与 Jaeger 双写、ELK 8.15.3 ILM **delete 365d**、OTel Collector **110m CPU**（全命名空间第一）、Thanos compactor raw 30d / 5m 90d / 1h 永久、MinIO 3.2G。**四条硬结论**：①Grafana 没有 Thanos 数据源，30/90 天归档在 UI 上查不到；②apiserver 系直方图桶占 65,474 条序列 = 41.6%；③同一份 `/var/log/pods` 被 Filebeat 与 OTel filelog 各采一遍；④trace 同时写 Tempo + Jaeger，两边保留都只有 1 天。路线：阶段一 A~E（约 2 小时，Grafana 接 Thanos / 裁直方图桶 / Loki ruler 三条日志告警 / 第二通道 / Watchdog 心跳）、阶段二 F~I（日志分工、trace 单栈、控制面指标、入口 RED）、阶段三 J~M（SLO、事件采集、TSDB 备份、看板补齐），验收阈值序列 157k→<130k |
+| 2026-12-13 | **阶段一 A~E 全部落地（Grafana 接 Thanos / 裁桶 / Loki 日志告警 / 双通道 / Watchdog）** | 按体检报告执行并逐项实测：**A** `grafana-datasource` 加 `thanos.yaml`（uid `thanos-main` → `thanos-query:10902`），数据源 3→4；**B** `kube-apiserver` job 加三条 `metric_relabel_configs` 丢 16 个 `le`，桶 24→**8**，`apiserver_request_duration_seconds_bucket` 18,408→6,136、`etcd_request_duration_seconds_bucket` 18,744→6,248，live 序列 157,351→**121,033（-23%）**（`prometheus_tsdb_head_series` 仍 158k 是因为 stale series 要等 2h head 截断）；**C** `loki-config` 加 `ruler`（本地目录 `/etc/loki/rules`、`alertmanager_url` 指 AM）+ 新 CM `loki-rules`（key 不能带斜杠，用 items 映射 `fake/corp-logs.yml`），3 条规则 `ContainerOOMKilled`/`AppPanicBurst`/`UpstreamConnRefused`，`/loki/api/v1/rules` 可见；**D** 路由 `Watchdog`、`critical` 均 `dingtalk-ops(continue)+wechat-ops`，`wechat-webhook` Secret 不存在时 bridge 打日志返回 200（不产生失败计数但不真送），真送达仍是 `dingtalk-bridge` 的钉钉+QQ 邮件双发；**E** 新增第 13 组 `corp-heartbeat`（`Watchdog: vector(1)`），规则 **13 组 70 条**、42 target 全 up、通知失败率 0。顺手修掉仓库 `40-alertmanager.yaml` 里过期的 `receiver: aiops`。新增 `scripts/observability/50~52`、清单 5 个文件同步，文档加 §9 执行记录 |
+| 2026-12-13 | **阶段二：按"一种信号一个栈"重构 → 指标/日志/链路一体化** | 用户拍板：日志只走 ELK、Prometheus 只抓取+算规则、Thanos 做唯一指标源、OTel/Jaeger 只做链路。落地：**①** 删 `prom-main`/`loki.yaml`/`tempo.yaml`，Grafana 只剩 `thanos-main`(默认)+`es-main`——实测 thanos-query 走 sidecar remote-read 能读到 head，`count(up)` 两个源同刻都是 42、近 15 分钟 query_range 15 个点齐全，所以"实时也得留 Prometheus 源"是伪需求。**②** OTel Collector 由 4 类信号砍到只 traces（删 filelog/hostmetrics/kubeletstats/loki/prometheus 出口），CPU 110m→**1m**、内存 159→**49Mi**；自监控改 `service.telemetry.metrics.readers` 绑 `0.0.0.0:8889`（默认 127.0.0.1:8888 在 hostNetwork 下抓不到，且探针打 8889 会反复重启）。**③** Loki/Tempo 副本置 0、Service 删除（PVC/CM 保留），释放 **747Mi**；Prometheus 删 loki/tempo job、retention 7d→**3d**（长期在 Thanos），规则 70→**68 条**（删 LokiDown/TempoDown），target 42→**40 全 up**。**④** Kibana basic 版无告警，新增 `es-alerts`（60 行 Python，14Mi）轮询 ES `_count` 推 AM：实测打 15 行 `connection refused` → `push UpstreamConnRefused firing=True value=11` → AM 出现该告警走钉钉。**⑤** ES ILM delete 365d→**90d**；删 `otel-infrastructure` 看板（依赖已停采的 hostmetrics），首页日志面板 Loki→ES，看板 13→**12**。**⑥** 链路验证：`61-otel-smoke-test.py` 发 OTLP/HTTP span → `accepted_spans=1`/`sent_spans{otlp/jaeger}=1` → Jaeger `/api/v3/traces/<id>` 200。**三个坑**：`kubectl apply` 是合并语义删不掉 CM 里的 key（改 `replace`）、`grafana-dashboards` 撞 256KB annotation 上限（同上）、Jaeger v2 删了 v1 API 所以 Grafana 不能挂 Jaeger 数据源。新增《一体化可观测平台》1 篇 + `scripts/observability/60~62` |
+| 2026-12-13 | **阶段二补丁：spanmetrics + 首页日志面板** | 阶段二把 Tempo 关掉后，4 个面板（app-red 3 个 + otel-service-map 1 个 + 首页 1 个）查的 `traces_spanmetrics_*` 彻底没数据；首页日志面板只换了数据源、查询仍是 LogQL，也是空的。**①** OTel Collector 加官方 `spanmetrics` connector（trace→指标），导出本机 `:8890`，Prometheus 加 `otel-spanmetrics` job（41 target 全 up）；实测新指标名为 `traces_calls_total` / `traces_duration_milliseconds_bucket`、维度标签 `service_name`，与 Tempo 那套完全不同，6 处表达式已按真实名改完。**②** 实测 Grafana 11.3 的 ES 插件：纯 date_histogram ✅、纯 terms ✅、两级桶组合 frames=0 ❌；于是把首页一个空面板拆成「日志行速率（全集群）」+「日志量 Top 命名空间」，集群内打 `/api/ds/query` 验证 frames=1 / sum≈14.8 万。**③** 大 CM（看板 460KB）必须 `apply --server-side`；CM 卷热更新有 30~90s 延迟，否则 promtool 校验的是旧文件。文档：新增《一体化可观测平台》§5.4 + 评估报告 §10.9 |
+| 2026-12-13 | **阶段三：看板数据空修复（780 条表达式 758 有数）** | 12 张看板全量体检，空/报错 655+1 → **22+0**。五个真根因：**①** 面板数据源硬编码 `prom-main`（阶段二已删）→ 12 张全迁 `thanos-main`，4 个变量 `current` 同步，`logs_ds` 保持 `es-main`；**②** KSM 2.14 把 `kube_hpa_*` 改名 `kube_horizontalpodautoscaler_*`、`*_labels` 改 `*_created` → 全量改名；**③** KSM `--resources` 白名单缺 endpoints/ingresses/secrets/networkpolicies，官方看板 7 个「资源数量」查询永远 0 → 白名单补齐（实测 `kube_endpoint_info`/`kube_ingress_info`/`kube_secret_info` 全部出现）；**④** Collector 加官方 `servicegraph` connector（`_request_total{failed="true"}` 形态，无独立 `_failed_total`），服务拓扑 5 处复活；**⑤** node-exporter 打开 `processes/tcpstat/systemd/interrupts`（systemd 必须挂 `/run/systemd` + `/run/dbus`，否则 `couldn't get dbus connection`）。另外 22 个 VM 不可能有数据的面板（PSI/hwmon/EDAC/电源/变频/限频）从 1860 删除。验收：Grafana API 侧 12 张看板、`prom-main` 残留 0、面板 283；`/api/ds/query` 实测 CPU 13.02%、probe_success=1、Pod 113。文档：《一体化可观测平台》新增 §10.1，脚本 `scripts/observability/85~90` |
+| 2026-12-13 | **新增《流量走向与故障排查》；修正 kaniko 镜像地址并跑通 #89** | 全域取证（三层入口 TCP / 11 站点 HTTP / 集群内 14 条 URL / JNLP 隧道 / 三个旧 NodePort）：`192.168.200.{210,200,201}` 全部连通，11 站点 200/302/401 均正常，集群内 gitlab·sonar·sonarqube.sonar.svc·jenkins-metrics·ES·kibana·thanos-query·jaeger 全通，Prometheus `count(up)=41` / `sum(up==0)=0`。**真断点只有一个**：JCasC `10-core.yaml` 的 `kaniko.image=192.168.200.12:30090/...`（NodePort 已删）→ 已改 `harbor.corp.local/library/kaniko-executor:v1.23.2-shell`，CM `replace` + JCasC 热重载，template id `2faa4e89`→`6b08f153`、**Pod 未重启**；Pod 内 CM 挂载 32s 刷新（K8s 卷同步延迟，别立刻 reload）。**一处误判已纠正**：仓库里的本地 `jenkins-pipeline/demo-maven/Jenkinsfile` 是过期副本（8 阶段、写死 30090/30091/30881），GitLab `main` 的 12 阶段版与共享库默认值**早已改好**，本地已同步（12,709B → 24,770B），`docs` 与回复中的"三处死地址"结论据此更正。**#89 验证**（tag v1.2.7 / commit 162efd2b）：`Tests run: 8` 零失败；Sonar `projectStatus=OK`；kaniko 实际镜像 `harbor.corp.local/library/kaniko-executor:v1.23.2-shell`；`Pushed harbor.corp.local/apps/maven-demo@sha256:f8533017...`（tag `1.2.7-162efd2bf74b`）；Trivy `Critical=0 High=9 Medium=6 Low=9`；40 秒到 ⑦ 生产审批挂起（未代替人点审批）。另记 P1：`manifests/gateway/20-nginx-config.yaml` 18 段 vs 集群 CM 22 段，直接 apply 会删 4 站点；宿主 `/etc/hosts` 与 CoreDNS `coredns-corp-hosts` 均缺 `jaeger/longhorn/kiali/maven-demo-*` 且残留已删的 `podinfo/webapp`。文档含五层模型、6 类流量台账（CI/CD 拆成 16 条边）、六步分层定位、20 条症状速查、10 个故障剧本、一页纸命令卡；旧 `CI-CD网络流量.md` 标注为历史留档 |
+| 2026-12-13 | **补齐两处遗留：gateway 回灌 + DNS 三处对齐** | **① gateway 配置漂移**：以集群 CM `gateway-nginx-conf` 为源重生成 `manifests/gateway/20-nginx-config.yaml`（374 行 / 22 个 `server_name` / 17,608 字节，原 18 段），`kubectl diff -f` **输出为空** = 幂等，现在 apply 仓库文件不会再删站点；漂移机制仍在，改入口前先 diff。**② DNS**：三处统一为 21 条——宿主 `/etc/hosts`（原 16 条 + 1 行重复，缺 jaeger/longhorn/kiali/maven-demo-*）、CoreDNS `coredns-corp-hosts`（原 16 条，缺 longhorn/jaeger/rancher/openproject/nexus，残留 podinfo/webapp）、Windows hosts（原 21 条但含 podinfo/webapp，缺 maven-demo-*）。分流规则：19 个 gateway 站点 → `192.168.200.210`（443+80），`maven-demo-dev/prod` → `192.168.200.200`（**仅 80，无 443**）。实测：宿主 `getent` 全命中；CoreDNS `replace` 后 **20 秒** Pod 内生效（hosts 插件按 mtime 自动重载，无需重启 CoreDNS）；Windows `curl https://podinfo.corp.local` → `000`（残留确已清除）；服务器侧 19 站点 `200/302/401/403` 全符合预期、`http://maven-demo-prod.corp.local` → 200。文档：`流量走向与故障排查.md` 新增 §4.4「DNS 三处一致性」+ 更新 §4.2 表格与 §8 漂移警告；README 悬案全部结案 |
+| 2026-12-13 | **全域环境体检：修 4 类隐患，发现 3 个结构性问题** | 新增 `scripts/healthcheck/60-full-check.sh`（只读，8 组检查，退出码 1=有 FAIL），实跑 **OK12 / WARN6 / FAIL0**。**已修**：① 6 个 ns 缺 `harbor-regcred`（`maven-gitops-dev/test`、`hpa-demo`、`monitoring`、`openproject`、`otel-demo`）——Pod 当时 Running 只因镜像本地已有，重新调度必 `ImagePullBackOff`；② Longhorn 两卷 `numberOfReplicas=3` 在单节点永远 degraded → 改 1，实测 `healthy`；③ `JobFailed` 用 `kube_job_status_failed > 0` 对已完成 Job 永久触发（5 条里 4 条是 Helm hook/DB init 这类），改 `unless on(namespace,job_name) kube_job_status_succeeded > 0`，`promtool` 68 条通过、热加载后 0 alerts；④ 规则仓库/集群不一致 → `kubectl replace` 回灌，`kubectl diff` 0 行。**结构性问题（待决策）**：内存 82%/36G、limits 超卖 172%、swap 985Mi，12-12 03:47 有 fleet/gitjob/helmops/filebeat/logstash/kibana 同时 `exitCode 255`（无内核 OOM 记录 = 容器级 cgroup OOM）；`130-backup.sh` 存在但 **crontab 里没有**，且同一份备份在 `/backup`、`/home/backup`（md5 完全相同，1397 文件）各存一份；ES 单节点无副本无快照仓库（`{}`）、MinIO 471/512Mi 是唯一活跃告警。**纠正两个磁盘误判**：containerd 在独立盘 sdb（47G/100G，镜像 content 11G），备份已在 sde 的 `/backup`（16G/95G），根盘 43G 里 `/data` 占 23G（harbor 14G + thanos 3.5G + prometheus 1.6G）——之前把 `du /` 的跨挂载统计当成根盘占用是错的。另记：4 个空壳 ns、podman 里仍在跑 openldap/phpldapadmin（Keycloak LDAP 依赖，但镜像源写的是已删的 `30090`） |
+| 2026-12-13 | **目录重构：56 篇全部迁入「域 / 产品 / 类型」三层结构** | 原按主题建的 `01-入口与网络`…`08-服务网格` 七个平铺目录，一篇文档同时讲三四个组件，按服务找无从下手。新结构固定四段 `docs/<域>/<产品>/<类型>/<文档>.md`（类型只有 install / upgrade / rollback / design / runbook / config 六类），域为 `00-规范`、`10-平台基础`、`20-入口与安全`、`30-交付流水线`、`40-可观测`、`50-业务与组件`、`60-服务网格`。**三种检索维度只让目录承担"归属"一种**：按环境用本文件「索引二」的环境矩阵（基础设施单套、业务按 ns 隔离，复制四份没有意义），按类型用类型子目录 + 「索引三」汇总表；强行做环境维度会得到 4×N 个空壳目录。**执行**：`scripts/docs/70-migrate-docs.ps1`（`-Plan` 只读 / `-Execute` 落地，先在本机副本演练到 0 ERROR 才动真目录），56 篇迁移、16 个文件的相对链接重写、7 个旧域目录清理，文件总数 95→95 无丢失；`72-inject-frontmatter.ps1` 给 56 篇补 `service/type/env/version/owner/updated`；26 个产品 README 含快速信息表 + 环境矩阵 + 按类型分组的文档索引 + 缺口清单。**校验**：`scripts/docs/71-docs-audit.ps1` 做 8 组检查（front-matter、status 与位置一致性、类型目录合规、README 存在、install/rollback 缺口、死链、过期、命名），结果 **ERROR 0 / WARN 11**，11 条全部是"有 install 无 rollback"的内容缺口，不是结构问题。**两条踩过的坑**：①审计和迁移一度把代码块里的正则 `[a-z0-9.-]{0,51}` 当成 Markdown 链接，加剥离围栏/行内代码的处理才干净；②按"文档里出现次数最多的域名"抓入口会把 jenkins 抓成 `sonar.corp.local`，改成只认同名候选 `jenkins.corp.local` / `kubectl -n jenkins`，命中才填。规范见 [`00-规范/文档归档架构规范.md`](00-规范/文档归档架构规范.md)，模板见 [`00-规范/templates/文档模板.md`](00-规范/templates/文档模板.md)。迁移前完整备份在 `.tmp/docs-backup-20261213-223502/docs` |
+
+
+
+
+
+
+
+
+
+

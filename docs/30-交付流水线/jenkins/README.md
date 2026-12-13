@@ -1,0 +1,59 @@
+---
+title: jenkins 总览
+service: jenkins
+type: design
+env: [all]
+version: all
+status: active
+owner: 高晨光
+updated: 2026-12-13
+---
+
+# jenkins
+
+入口：**待填**　｜　命名空间：**待填**
+
+## 快速信息
+
+| 项 | 值 |
+|---|---|
+| 当前版本 | 待填（对照 `manifests/` 里的镜像 tag） |
+| 部署清单 | `manifests/jenkins/` 待确认 |
+| 依赖 | 待填 |
+| 备份覆盖 | 见 `10-平台基础/backup/design/全栈备份与恢复方案.md` |
+
+## 环境矩阵
+
+| 环境 | 部署清单 | 入口 | 备注 |
+|---|---|---|---|
+| dev | 待填 | | |
+| test | 待填 | | |
+| prod | 待填 | | |
+
+> 环境差异只写进本表，不要把同一篇文档复制成四份。
+
+## 文档索引
+
+### 安装部署（install/）
+
+- [Jenkins部署](install/Jenkins部署.md) — 浏览器 ──► NodePort 30088 ──► Service jenkins ──► Pod (jenkins ns)
+
+### 配置说明（config/）
+
+- [CI凭据治理](config/CI凭据治理.md) — 已在任务描述里写死定位（实测写入成功）：
+- [Jenkins集成SonarQube](config/Jenkins集成SonarQube.md) — 开发者 push → Jenkins 拉代码 → mvn clean verify（编译+单测）
+
+### 设计文档（design/）
+
+- [合并请求门禁流水线](design/合并请求门禁流水线.md) — 开发 push 分支 → 提 MR
+- [流水线安全与构建监控](design/流水线安全与构建监控.md) — helm list -A | grep harbor          # harbor 1.19.4 / 2.15.4, ns harbor
+- [CI-CD流水线](design/CI-CD流水线.md) — 本文前 8 节记录 Harbor / Runner / 清单这套底座怎么搭起来（这部分至今未变），第 4、6、8 节已按当前 4 stage 流…
+- [Helm部署与八阶段流水线](design/Helm部署与八阶段流水线.md) — 冒烟响应体（398-verify-helm-deploy.sh 集群内实测）：
+- [Jenkins流水线](design/Jenkins流水线.md) — 一次成功构建的实际产出（build #6）：
+- [Jenkins主导CI-CD方案](design/Jenkins主导CI-CD方案.md) — 映射写死在共享库 deployService.groovy 的 envMap 里：传错值直接报错，避免"手滑把测试包打到生产"。
+
+## 缺口
+
+- 无 `rollback/`：出问题没有回退路径
+- 无 `runbook/`：日常操作和排障没有依据
+
