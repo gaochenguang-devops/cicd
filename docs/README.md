@@ -11,7 +11,7 @@ updated: 2026-12-13
 
 # 文档索引（docs/）
 
-本目录共 **26 个产品 / 123 篇正文**，结构固定为 `docs/<域>/<产品>/<类型>/<文档>.md`，规范见 [`00-规范/文档归档架构规范.md`](00-规范/文档归档架构规范.md)。
+本目录共 **27 个文档单元 / 160 篇正文**（26 个产品 + 1 个跨产品域 `70-关联与对接`），结构固定为 `docs/<域>/<产品>/<类型>/<文档>.md`，规范见 [`00-规范/文档归档架构规范.md`](00-规范/文档归档架构规范.md)。
 
 **目录只答「这份文档属于哪个产品」**。要按环境、按文档类型找，用下面三张索引表；表由 `scripts/docs/71-docs-audit.ps1` 校验，与目录不一致会报 ERROR。
 
@@ -25,32 +25,33 @@ updated: 2026-12-13
 
 | 产品 | 域 | 文档 | 类型分布 | 入口 |
 |---|---|---|---|---|
-| backup | 10-平台基础 | 3 | guide1 · usage1 · design1 | [backup/README.md](10-平台基础/backup/README.md) |
-| kubernetes | 10-平台基础 | 4 | guide1 · usage1 · runbook1 · config1 | [kubernetes/README.md](10-平台基础/kubernetes/README.md) |
-| network | 10-平台基础 | 3 | guide1 · usage1 · design1 | [network/README.md](10-平台基础/network/README.md) |
-| storage | 10-平台基础 | 4 | guide1 · usage1 · runbook2 | [storage/README.md](10-平台基础/storage/README.md) |
-| gateway | 20-入口与安全 | 4 | guide1 · usage1 · runbook1 · design1 | [gateway/README.md](20-入口与安全/gateway/README.md) |
-| keycloak | 20-入口与安全 | 3 | guide1 · usage1 · design1 | [keycloak/README.md](20-入口与安全/keycloak/README.md) |
-| openldap | 20-入口与安全 | 4 | guide1 · usage1 · runbook1 · design1 | [openldap/README.md](20-入口与安全/openldap/README.md) |
-| security | 20-入口与安全 | 4 | guide1 · usage1 · design2 | [security/README.md](20-入口与安全/security/README.md) |
-| argocd | 30-交付流水线 | 7 | guide1 · install1 · usage1 · upgrade1 · rollback1 · config1 · design1 | [argocd/README.md](30-交付流水线/argocd/README.md) |
-| artifactory | 30-交付流水线 | 3 | guide1 · usage1 · runbook1 | [artifactory/README.md](30-交付流水线/artifactory/README.md) |
-| harbor | 30-交付流水线 | 3 | guide1 · usage1 · design1 | [harbor/README.md](30-交付流水线/harbor/README.md) |
-| jenkins | 30-交付流水线 | 13 | guide1 · install1 · usage1 · upgrade1 · rollback1 · config2 · design6 | [jenkins/README.md](30-交付流水线/jenkins/README.md) |
-| nexus | 30-交付流水线 | 4 | guide1 · install1 · usage1 · rollback1 | [nexus/README.md](30-交付流水线/nexus/README.md) |
-| release | 30-交付流水线 | 5 | guide1 · usage1 · runbook2 · design1 | [release/README.md](30-交付流水线/release/README.md) |
-| sonarqube | 30-交付流水线 | 4 | guide1 · install1 · usage1 · rollback1 | [sonarqube/README.md](30-交付流水线/sonarqube/README.md) |
-| alertmanager | 40-可观测 | 6 | guide1 · install1 · usage1 · rollback1 · config2 | [alertmanager/README.md](40-可观测/alertmanager/README.md) |
-| 可观测总览 | 40-可观测 | 5 | guide1 · usage1 · design3 | [design/README.md](40-可观测/design/README.md) |
-| elk | 40-可观测 | 6 | guide1 · install1 · usage1 · upgrade1 · rollback1 · runbook1 | [elk/README.md](40-可观测/elk/README.md) |
-| grafana | 40-可观测 | 3 | guide1 · usage1 · design1 | [grafana/README.md](40-可观测/grafana/README.md) |
-| jaeger | 40-可观测 | 4 | guide1 · install1 · usage1 · rollback1 | [jaeger/README.md](40-可观测/jaeger/README.md) |
-| otel | 40-可观测 | 5 | guide1 · usage1 · config1 · design2 | [otel/README.md](40-可观测/otel/README.md) |
-| prometheus | 40-可观测 | 4 | guide1 · usage1 · runbook1 · config1 | [prometheus/README.md](40-可观测/prometheus/README.md) |
-| thanos | 40-可观测 | 4 | guide1 · install1 · usage1 · rollback1 | [thanos/README.md](40-可观测/thanos/README.md) |
-| openproject | 50-业务与组件 | 5 | guide1 · install1 · usage1 · upgrade1 · rollback1 | [openproject/README.md](50-业务与组件/openproject/README.md) |
-| rancher | 50-业务与组件 | 6 | guide1 · install1 · usage1 · upgrade1 · rollback1 · runbook1 | [rancher/README.md](50-业务与组件/rancher/README.md) |
-| istio | 60-服务网格 | 7 | guide1 · install1 · usage1 · rollback1 · runbook2 · config1 | [istio/README.md](60-服务网格/istio/README.md) |
+| backup | 10-平台基础 | 4 | guide1 · usage1 · design1 · interop1 | [backup/README.md](10-平台基础/backup/README.md) |
+| kubernetes | 10-平台基础 | 5 | guide1 · usage1 · runbook1 · config1 · interop1 | [kubernetes/README.md](10-平台基础/kubernetes/README.md) |
+| network | 10-平台基础 | 4 | guide1 · usage1 · design1 · interop1 | [network/README.md](10-平台基础/network/README.md) |
+| storage | 10-平台基础 | 5 | guide1 · usage1 · runbook2 · interop1 | [storage/README.md](10-平台基础/storage/README.md) |
+| gateway | 20-入口与安全 | 5 | guide1 · usage1 · runbook1 · design1 · interop1 | [gateway/README.md](20-入口与安全/gateway/README.md) |
+| keycloak | 20-入口与安全 | 4 | guide1 · usage1 · design1 · interop1 | [keycloak/README.md](20-入口与安全/keycloak/README.md) |
+| openldap | 20-入口与安全 | 5 | guide1 · usage1 · runbook1 · design1 · interop1 | [openldap/README.md](20-入口与安全/openldap/README.md) |
+| security | 20-入口与安全 | 5 | guide1 · usage1 · design2 · interop1 | [security/README.md](20-入口与安全/security/README.md) |
+| argocd | 30-交付流水线 | 8 | guide1 · install1 · usage1 · upgrade1 · rollback1 · config1 · design1 · interop1 | [argocd/README.md](30-交付流水线/argocd/README.md) |
+| artifactory | 30-交付流水线 | 4 | guide1 · usage1 · runbook1 · interop1 | [artifactory/README.md](30-交付流水线/artifactory/README.md) |
+| harbor | 30-交付流水线 | 4 | guide1 · usage1 · design1 · interop1 | [harbor/README.md](30-交付流水线/harbor/README.md) |
+| jenkins | 30-交付流水线 | 14 | guide1 · install1 · usage1 · upgrade1 · rollback1 · config2 · design6 · interop1 | [jenkins/README.md](30-交付流水线/jenkins/README.md) |
+| nexus | 30-交付流水线 | 5 | guide1 · install1 · usage1 · rollback1 · interop1 | [nexus/README.md](30-交付流水线/nexus/README.md) |
+| release | 30-交付流水线 | 6 | guide1 · usage1 · runbook2 · design1 · interop1 | [release/README.md](30-交付流水线/release/README.md) |
+| sonarqube | 30-交付流水线 | 5 | guide1 · install1 · usage1 · rollback1 · interop1 | [sonarqube/README.md](30-交付流水线/sonarqube/README.md) |
+| alertmanager | 40-可观测 | 7 | guide1 · install1 · usage1 · rollback1 · config2 · interop1 | [alertmanager/README.md](40-可观测/alertmanager/README.md) |
+| 可观测总览 | 40-可观测 | 6 | guide1 · usage1 · design3 · interop1 | [design/README.md](40-可观测/design/README.md) |
+| elk | 40-可观测 | 7 | guide1 · install1 · usage1 · upgrade1 · rollback1 · runbook1 · interop1 | [elk/README.md](40-可观测/elk/README.md) |
+| grafana | 40-可观测 | 4 | guide1 · usage1 · design1 · interop1 | [grafana/README.md](40-可观测/grafana/README.md) |
+| jaeger | 40-可观测 | 5 | guide1 · install1 · usage1 · rollback1 · interop1 | [jaeger/README.md](40-可观测/jaeger/README.md) |
+| otel | 40-可观测 | 6 | guide1 · usage1 · config1 · design2 · interop1 | [otel/README.md](40-可观测/otel/README.md) |
+| prometheus | 40-可观测 | 5 | guide1 · usage1 · runbook1 · config1 · interop1 | [prometheus/README.md](40-可观测/prometheus/README.md) |
+| thanos | 40-可观测 | 5 | guide1 · install1 · usage1 · rollback1 · interop1 | [thanos/README.md](40-可观测/thanos/README.md) |
+| openproject | 50-业务与组件 | 6 | guide1 · install1 · usage1 · upgrade1 · rollback1 · interop1 | [openproject/README.md](50-业务与组件/openproject/README.md) |
+| rancher | 50-业务与组件 | 7 | guide1 · install1 · usage1 · upgrade1 · rollback1 · runbook1 · interop1 | [rancher/README.md](50-业务与组件/rancher/README.md) |
+| istio | 60-服务网格 | 8 | guide1 · install1 · usage1 · rollback1 · runbook2 · config1 · interop1 | [istio/README.md](60-服务网格/istio/README.md) |
+| interop | 70-关联与对接 | 11 | guide1 · usage1 · runbook1 · config7 · design1 | [interop/README.md](70-关联与对接/interop/README.md) |
 
 ### 索引二 · 按环境
 
@@ -69,14 +70,15 @@ updated: 2026-12-13
 
 | 类型 | 篇数 | 含义 | 覆盖的产品 |
 |---|---|---|---|
-| `guide` | 26 | 3 分钟看懂它是什么、边界在哪 | alertmanager、argocd、artifactory、backup、design、elk、gateway、grafana、harbor、istio、jaeger、jenkins、keycloak、kubernetes、network、nexus、openldap、openproject、otel、prometheus、rancher、release、security、sonarqube、storage、thanos |
+| `guide` | 27 | 3 分钟看懂它是什么、边界在哪 | alertmanager、argocd、artifactory、backup、design、elk、gateway、grafana、harbor、interop、istio、jaeger、jenkins、keycloak、kubernetes、network、nexus、openldap、openproject、otel、prometheus、rancher、release、security、sonarqube、storage、thanos |
 | `install` | 11 | 从零到能访问 | alertmanager、argocd、elk、istio、jaeger、jenkins、nexus、openproject、rancher、sonarqube、thanos |
-| `usage` | 26 | 傻瓜式日常操作与排障 | alertmanager、argocd、artifactory、backup、design、elk、gateway、grafana、harbor、istio、jaeger、jenkins、keycloak、kubernetes、network、nexus、openldap、openproject、otel、prometheus、rancher、release、security、sonarqube、storage、thanos |
+| `usage` | 27 | 傻瓜式日常操作与排障 | alertmanager、argocd、artifactory、backup、design、elk、gateway、grafana、harbor、interop、istio、jaeger、jenkins、keycloak、kubernetes、network、nexus、openldap、openproject、otel、prometheus、rancher、release、security、sonarqube、storage、thanos |
 | `upgrade` | 5 | 原来版本→目标版本 | argocd、elk、jenkins、openproject、rancher |
 | `rollback` | 11 | 出事后往回走 | alertmanager、argocd、elk、istio、jaeger、jenkins、nexus、openproject、rancher、sonarqube、thanos |
-| `runbook` | 13 | 专题排障与演练 | artifactory、elk、gateway、istio、kubernetes、openldap、prometheus、rancher、release、storage |
-| `config` | 9 | 这个开关是干什么的 | alertmanager、argocd、istio、jenkins、kubernetes、otel、prometheus |
-| `design` | 22 | 为什么这么设计 | argocd、backup、design、gateway、grafana、harbor、jenkins、keycloak、network、openldap、otel、release、security |
+| `runbook` | 14 | 专题排障与演练 | artifactory、elk、gateway、interop、istio、kubernetes、openldap、prometheus、rancher、release、storage |
+| `config` | 16 | 这个开关是干什么的 | alertmanager、argocd、interop、istio、jenkins、kubernetes、otel、prometheus |
+| `design` | 23 | 为什么这么设计 | argocd、backup、design、gateway、grafana、harbor、interop、jenkins、keycloak、network、openldap、otel、release、security |
+| `interop` | 26 | 跨产品对接：上下游、对端配置、自检命令 | 26 个产品各 1 篇；跨产品域 `70-关联与对接` 下的 7 篇链路配置归入 `config`、1 篇总览归 `guide` |
 
 **2026-12-13 补齐了全部 11 篇 `rollback`**，每篇都写清了「可回退 / 不可回退」的分界：
 `nexus`、`sonarqube`、`openproject`、`rancher`、`elk` 属于**只能恢复备份或前滚**（DB/索引格式单向），
@@ -109,6 +111,7 @@ updated: 2026-12-13
 ## 按主题串讲（旧分类，保留作导读）
 
 以下七节是**同一条链路的串联讲解**，跨产品、按问题顺序组织，不是目录结构。找具体某个产品的文档，回到上面的「索引一」；找「所有回退方案」，看「索引三」。
+
 ## 主题导读 · 入口与网络（怎么进来、流量怎么走）
 
 | 文档 | 一句话 | 什么时候看 |

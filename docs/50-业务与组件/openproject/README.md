@@ -47,9 +47,14 @@ updated: 2026-12-13
 ### 版本升级（04-upgrade/）
 
 - [OpenProject-15.0.x升级](04-upgrade/OpenProject-15.0.x升级.md) — 本质是一次 db:migrate + ssets:precompile；迁移不可逆，回退 = 恢复 PG 备份；assets 属主 999
+
 ### 回退方案（05-rollback/）
 
 - [OpenProject-回退](05-rollback/OpenProject-回退.md) — Rails migration 单向，回退=恢复 pg_dump + assets + 同一镜像 tag，三个业务组件必须同版本
+
+### 关联与对接（09-interop/）
+
+- [openproject-对接](09-interop/openproject-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
 
 ## 缺口
 

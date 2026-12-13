@@ -49,6 +49,10 @@ updated: 2026-12-13
 - [OpenTelemetry可观测性](08-design/OpenTelemetry可观测性.md) — 一个具体对比：改造前想知道"哪个 Pod 占内存最多"，只能 kubectl top pod 看当下快照，看不了趋势；改造后一条 PromQL …
 - [OpenTelemetry微服务实战](08-design/OpenTelemetry微服务实战.md) — 前面两项已经装好了后端（Jaeger 存 trace、Collector 收数据），但一直在用 curl 手工往 4318 灌假 span 来验…
 
+### 关联与对接（09-interop/）
+
+- [otel-对接](09-interop/otel-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
 ## 缺口
 
 - 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）

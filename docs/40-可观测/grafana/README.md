@@ -44,6 +44,10 @@ updated: 2026-12-13
 
 - [Grafana看板体系](08-design/Grafana看板体系.md) — 整理前的真实状态：8 个看板，其中 1 个（kube-state-metrics-v2）有 30 个面板在 Grafana 11 里直接报 "P…
 
+### 关联与对接（09-interop/）
+
+- [grafana-对接](09-interop/grafana-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
 ## 缺口
 
 - 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）

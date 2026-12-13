@@ -22,7 +22,13 @@ function E([string]$m) { $script:Err++;  Write-Host "  ERROR $m" -ForegroundColo
 function W([string]$m) { $script:Warn++; Write-Host "  WARN  $m" -ForegroundColor Yellow }
 function S([string]$m) { if (-not $Brief) { Write-Host "`n== $m ==" -ForegroundColor Cyan } }
 
-$Types = @('install','upgrade','rollback','design','runbook','config')
+# 类型语义名（front-matter 的 type 值）与目录名（带两位序号前缀）
+$Types = @('guide','install','usage','upgrade','rollback','runbook','config','design','interop')
+$TypeDirMap = [ordered]@{
+    '01-guide'='guide'; '02-install'='install'; '03-usage'='usage'; '04-upgrade'='upgrade'
+    '05-rollback'='rollback'; '06-runbook'='runbook'; '07-config'='config'; '08-design'='design'
+    '09-interop'='interop'
+}
 $allMd = Get-ChildItem -Path $DocsRoot -Recurse -Filter *.md -File
 $rel = { param($f) $f.FullName.Substring($DocsRoot.Length + 1) -replace '\\','/' }
 
@@ -86,14 +92,14 @@ foreach ($f in $allMd) {
     if ($r -eq 'README.md') { continue }
     $segs = $r.Split('/')
     if ($segs.Count -lt 3) { W "$r 不在 <域>/<服务>/<类型>/ 结构里"; continue }
-    if ($segs[1] -eq 'design') { continue }   # <域>/design/*.md 是域级设计，规范允许的三段例外
     if ($f.Name -eq 'README.md') { continue }  # <域>/<产品>/README.md 是产品入口，只有三段
     $typeSeg = $segs[2]
-    if ($Types -notcontains $typeSeg) { W "$r 第 3 层是 '$typeSeg'，不是合法类型目录" }
+    if (-not $TypeDirMap.Contains($typeSeg)) { W "$r 第 3 层是 '$typeSeg'，不是合法类型目录（须为 01-guide~08-design）" }
     else {
         $fm = Get-FrontMatter $f.FullName
-        if ($fm -and $fm['type'] -and $fm['type'] -ne $typeSeg) {
-            E "$r 所在目录 type=$typeSeg，但 front-matter type=$($fm['type'])"
+        $want = $TypeDirMap[$typeSeg]
+        if ($fm -and $fm['type'] -and $fm['type'] -ne $want) {
+            E "$r 所在目录 type=$want，但 front-matter type=$($fm['type'])"
         }
     }
     if ($segs.Count -gt 4) { W "$r 超过四层（允许的例外只有 middleware/<组件>）" }
@@ -116,8 +122,8 @@ foreach ($d in $serviceDirs) {
 # ---------- 5 install/rollback 缺口 ----------
 S "5 有安装无回退（上线裸奔）"
 foreach ($d in $serviceDirs) {
-    $hasInstall = Get-ChildItem -Path $d.FullName -Recurse -Directory -Filter 'install' -ErrorAction SilentlyContinue
-    $hasRollback = Get-ChildItem -Path $d.FullName -Recurse -Directory -Filter 'rollback' -ErrorAction SilentlyContinue
+    $hasInstall = Get-ChildItem -Path $d.FullName -Recurse -Directory -Filter '02-install' -ErrorAction SilentlyContinue
+    $hasRollback = Get-ChildItem -Path $d.FullName -Recurse -Directory -Filter '05-rollback' -ErrorAction SilentlyContinue
     if ($hasInstall -and -not $hasRollback) {
         $script:Warn++
         Write-Host "  WARN  $(($d.FullName.Substring($DocsRoot.Length + 1)) -replace '\\','/') 有 install 无 rollback" -ForegroundColor Yellow
@@ -175,7 +181,7 @@ foreach ($f in $allMd) {
     if ($n -match '(最终|副本|新建|（1）|\(1\))') { E "$r 含禁用状态词" }
     if ($n -match '\d{8}') { W "$r 文件名含日期，日期应进 front-matter updated" }
     if ($n -match '\s') { W "$r 文件名含空格" }
-    if ($f.Directory.Name -eq 'upgrade' -and $n -notmatch '\d+\.\d+') {
+    if ($f.Directory.Name -like '*upgrade' -and $n -notmatch '\d+\.\d+') {
         W "$r 在 upgrade/ 下但不带目标版本号"
     }
 }

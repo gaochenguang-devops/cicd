@@ -48,6 +48,10 @@ updated: 2026-12-13
 
 - [OpenLDAP目录](08-design/OpenLDAP目录.md) — 一套 LDAP 目录给全部业务系统提供认证与组级权限来源：4 个组、12 个账号，组内角色决定 GitLab/Harbor/ArgoCD/Son…
 
+### 关联与对接（09-interop/）
+
+- [openldap-对接](09-interop/openldap-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
 ## 缺口
 
 - 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）

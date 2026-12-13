@@ -53,6 +53,10 @@ updated: 2026-12-13
 
 - [Alertmanager-回退](05-rollback/Alertmanager-回退.md) — 全栈最容易回退的组件：无状态、秒切镜像；代价是 silences 丢失需手工重建
 
+### 关联与对接（09-interop/）
+
+- [alertmanager-对接](09-interop/alertmanager-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
 ## 缺口
 
 - 无 `runbook/`：日常操作和排障没有依据

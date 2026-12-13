@@ -48,6 +48,10 @@ updated: 2026-12-13
 
 - [SonarQube-回退](05-rollback/SonarQube-回退.md) — DB migration 与 ES 索引都是单向，只能整体恢复到备份点；恢复顺序必须先 PG 后 ES
 
+### 关联与对接（09-interop/）
+
+- [sonarqube-对接](09-interop/sonarqube-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
 ## 缺口
 
 - 无 `runbook/`：日常操作和排障没有依据

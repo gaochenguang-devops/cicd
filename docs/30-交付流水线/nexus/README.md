@@ -48,6 +48,10 @@ updated: 2026-12-13
 
 - [Nexus-回退](05-rollback/Nexus-回退.md) — 镜像用 latest 没有版本锚点，官方又不支持降级；只能按 digest 回镜像，或恢复 nexus-data 快照
 
+### 关联与对接（09-interop/）
+
+- [nexus-对接](09-interop/nexus-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
 ## 缺口
 
 - 无 `runbook/`：日常操作和排障没有依据

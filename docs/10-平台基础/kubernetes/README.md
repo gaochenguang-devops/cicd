@@ -48,6 +48,10 @@ updated: 2026-12-13
 
 - [HPA自动扩缩容](07-config/HPA自动扩缩容.md) — 实测结果：
 
+### 关联与对接（09-interop/）
+
+- [kubernetes-对接](09-interop/kubernetes-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
 ## 缺口
 
 - 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）

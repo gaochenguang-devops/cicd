@@ -51,9 +51,14 @@ updated: 2026-12-13
 ### 版本升级（04-upgrade/）
 
 - [Rancher-2.13.x升级](04-upgrade/Rancher-2.13.x升级.md) — helm upgrade + 禁用 --reuse-values；官方不支持降级，唯一退路是 etcd 快照
+
 ### 回退方案（05-rollback/）
 
 - [Rancher-回退](05-rollback/Rancher-回退.md) — 官方不支持降级；分两档：chart 回退与 etcd 快照恢复（后者会回滚整个集群）
+
+### 关联与对接（09-interop/）
+
+- [rancher-对接](09-interop/rancher-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
 
 ## 缺口
 

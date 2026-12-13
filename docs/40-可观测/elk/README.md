@@ -51,9 +51,14 @@ updated: 2026-12-13
 ### 版本升级（04-upgrade/）
 
 - [ELK-8.15.x升级](04-upgrade/ELK-8.15.x升级.md) — ES/Kibana/Logstash/Filebeat 四件必须齐平；单节点无滚动，冷停 + 卷快照；无 snapshot 仓库只能卷级备份
+
 ### 回退方案（05-rollback/）
 
 - [ELK-回退](05-rollback/ELK-回退.md) — 日志数据可弃，回退优先保可用：回镜像 + 删除不兼容索引；Kibana saved objects 导出导入
+
+### 关联与对接（09-interop/）
+
+- [elk-对接](09-interop/elk-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
 
 ## 缺口
 

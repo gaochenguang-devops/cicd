@@ -48,6 +48,10 @@ updated: 2026-12-13
 
 - [Thanos-回退](05-rollback/Thanos-回退.md) — 对象存储只追加，回退相对安全；风险在 compactor 单实例与 Prometheus tsdb 不可降级
 
+### 关联与对接（09-interop/）
+
+- [thanos-对接](09-interop/thanos-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
 ## 缺口
 
 - 无 `runbook/`：日常操作和排障没有依据

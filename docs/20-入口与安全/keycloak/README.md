@@ -44,6 +44,10 @@ updated: 2026-12-13
 
 - [统一身份SSO-Keycloak](08-design/统一身份SSO-Keycloak.md) — OpenLDAP (dc=corp,dc=local, 389)
 
+### 关联与对接（09-interop/）
+
+- [keycloak-对接](09-interop/keycloak-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
 ## 缺口
 
 - 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）

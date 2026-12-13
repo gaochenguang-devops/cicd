@@ -44,6 +44,10 @@ updated: 2026-12-13
 
 - [CI-CD网络流量](08-design/CI-CD网络流量.md) — 开发者 git push ──► GitLab(宿主 systemd, :80) ──► GitLab Runner(宿主 shell exec…
 
+### 关联与对接（09-interop/）
+
+- [network-对接](09-interop/network-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
 ## 缺口
 
 - 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）

@@ -45,6 +45,10 @@ updated: 2026-12-13
 - [磁盘容量治理](06-runbook/磁盘容量治理.md) — 清理后 NodeDiskUsageHigh 立即归零（Prometheus ALERTS{alertname="NodeDiskUsageHig…
 - [节点磁盘扩容与容器存储迁移](06-runbook/节点磁盘扩容与容器存储迁移.md) — mkfs.xfs -f -L ctrdata /dev/sdb
 
+### 关联与对接（09-interop/）
+
+- [storage-对接](09-interop/storage-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
 ## 缺口
 
 - 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）

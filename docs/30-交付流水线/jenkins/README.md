@@ -61,9 +61,14 @@ updated: 2026-12-13
 ### 版本升级（04-upgrade/）
 
 - [Jenkins-2.592.x升级](04-upgrade/Jenkins-2.592.x升级.md) — 线内 patch 升级；Recreate 单副本必停机，plugins/ 在 PVC 上不随镜像走，回退要镜像+插件同批退
+
 ### 回退方案（05-rollback/）
 
 - [Jenkins-回退](05-rollback/Jenkins-回退.md) — 难点在 JENKINS_HOME：插件升级单向，回退必须镜像+插件+配置同批回；含 /data/jenkins 备份与恢复命令
+
+### 关联与对接（09-interop/）
+
+- [jenkins-对接](09-interop/jenkins-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
 
 ## 缺口
 

@@ -57,6 +57,10 @@ updated: 2026-12-13
 
 - [Istio-回退](05-rollback/Istio-回退.md) — 控制面可回、数据面允许差一个 minor；跨大版本必须逐版本退，CRD 不回退
 
+### 关联与对接（09-interop/）
+
+- [istio-对接](09-interop/istio-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
 ## 缺口
 
 

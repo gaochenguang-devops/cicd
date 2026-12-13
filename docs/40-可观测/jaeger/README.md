@@ -48,6 +48,10 @@ updated: 2026-12-13
 
 - [Jaeger-回退](05-rollback/Jaeger-回退.md) — badger 内嵌存储无快照机制：同版本保留卷、跨版本换空卷；含 LOCK 文件残留的处理
 
+### 关联与对接（09-interop/）
+
+- [jaeger-对接](09-interop/jaeger-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
 ## 缺口
 
 - 无 `runbook/`：日常操作和排障没有依据
