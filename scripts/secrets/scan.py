@@ -112,9 +112,27 @@ def load_env():
                 continue
             k, v = s.split("=", 1)
             v = v.strip().strip('"').strip("'")
-            if (len(v) >= 8 and v.lower() not in ("admin", "root", "password", "true")
-                    and re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", k.strip())):
-                vals[k.strip()] = v
+            if len(v) < 8 or v.lower() in ("admin", "root", "password", "true"):
+                continue
+            # .env 里写的是变量引用而不是值（KIALI_PASS=${GATEWAY_BASIC_PASS}）：
+            # 这不是明文，而且 ${...} 恰恰是文档里该出现的占位符形态，当敏感值匹配必然误报
+            if re.match(r"^\$(?:\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)$", v):
+                continue
+            if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", k.strip()):
+                continue
+            # 值本身就能判定「不是凭据」的三类，直接跳过——否则任何文档里写到这个
+            # 命名空间名/镜像仓库域名都会被判成泄露（docs 迁移时误报过 280 处）：
+            #   maven-demo、cattle-system      → 纯小写标识（K8s 对象名），不含数字
+            #   harbor.corp.local              → 纯小写域名，同上
+            #   https://gitlab.corp.local      → URL 且不带 user:pass@
+            #   192.168.200.210                → IP
+            # 含数字/大写/符号的值仍照常入库匹配（平台令牌、含符号的口令、32 位 hex）
+            if (re.match(r"^[a-z][a-z.-]*$", v)                          # maven-demo / harbor.corp.local
+                    or re.match(r"^https?://[^@]*$", v)                  # 不带 user:pass@ 的 URL
+                    or re.match(r"^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$", v)  # IP / IP:port
+                    or re.match(r"^(?:[a-z0-9-]+\.)+[a-z0-9-]+(?::\d+)?$", v)):  # host[:port]
+                continue
+            vals[k.strip()] = v
     return vals
 
 
@@ -162,7 +180,14 @@ def main():
     skip_suffix = ("_USER", "_HOST", "_PORT", "_DN", "_NAME",
                    # 连接地址 / 模型名 / 桶名等：是配置，不是凭据
                    "_MODEL", "_URL", "_ENDPOINT", "_REGION", "_BUCKET", "_IMAGE", "_TAG",
-                   "_VERSION", "_PATH", "_DIR", "_FILE", "_TIMEOUT", "_INTERVAL", "_LIMIT")
+                   "_VERSION", "_PATH", "_DIR", "_FILE", "_TIMEOUT", "_INTERVAL", "_LIMIT",
+                   # K8s 对象名 / 拓扑位置：会大量出现在文档正文里，不是凭据
+                   "_IP", "_NAMESPACE", "_NS", "_RELEASE", "_REALM", "_JOB", "_LABEL",
+                   "_PROJECT", "_DOMAIN", "_CLUSTER", "_NODE", "_SERVICE", "_DEPLOYMENT",
+                   # LDAP 目录结构（ou=people,dc=corp,dc=local）是组织结构，不是凭据
+                   "_OU", "_BASE", "_FILTER",
+                   # Sonar 项目 key（com.corp:maven-demo）/ LDAP DN 模板（uid={0},ou=...）
+                   "_PROJECT_KEY", "_TEMPLATE")
     for k, v in env.items():
         # 主机/端口/用户名/DN 是连接信息，不是凭据，不做真值匹配
         if k.endswith(skip_suffix) or k.startswith("SSH_"):

@@ -20,7 +20,9 @@ ok()   { printf '  \033[32m[OK]\033[0m %s\n' "$1"; }
 echo "[pre-commit] 检查暂存内容..."
 
 # ---------- 1) .env 及其变体不能入库 ----------
-staged=$(git diff --cached --name-only --diff-filter=ACMR)
+# core.quotepath=false：否则中文路径会输出成 "\346\226..."，后面的 git show 取不到内容，
+# 中文文件名的文档会被静默跳过（等于没扫）。这个坑在 docs 全量迁移时暴露过。
+staged=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR)
 if [ -n "$staged" ] && printf '%s\n' "$staged" | grep -qE '(^|/)\.env$|(^|/)\.env\.(local|dev|test|prod|staging|secret|bak|old|save)$'; then
   note ".env / .env.* 变体被暂存了（真实凭据不能入库）"
   printf '%s\n' "$staged" | grep -E '(^|/)\.env$|(^|/)\.env\.' | sed 's/^/     /'
