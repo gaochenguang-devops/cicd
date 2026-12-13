@@ -20,7 +20,7 @@ updated: 2026-12-13
 | 当前版本 | 10.7-community + postgres:16 |
 | 部署清单 | `manifests/sonar/` |
 | 依赖 | PostgreSQL（PVC 5Gi）、PVC `sonar-data` 10Gi、`sonar-plugins` 1Gi |
-| 备份覆盖 | 见 `10-平台基础/backup/design/全栈备份与恢复方案.md` |
+| 备份覆盖 | 见 `10-平台基础/backup/08-design/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
@@ -32,13 +32,21 @@ updated: 2026-12-13
 
 ## 文档索引
 
+### 说明（01-guide/）
+
+- [sonarqube-说明](01-guide/sonarqube-说明.md) — 质量门禁、New Code 口径、Community 版的三条限制
+
+### 使用（03-usage/）
+
+- [sonarqube-使用手册](03-usage/sonarqube-使用手册.md) — 跑扫描、读门禁条件、定位到文件行、改阈值
+
 ### 安装部署（install/）
 
-- [Sonar与Artifactory](install/Sonar与Artifactory.md) — 远端脚本统一用本机 ssh_exec.py 执行（含引号的复杂命令一定写成 .sh 再 --script，否则 argparse 会炸）：
+- [Sonar与Artifactory](02-install/Sonar与Artifactory.md) — 远端脚本统一用本机 ssh_exec.py 执行（含引号的复杂命令一定写成 .sh 再 --script，否则 argparse 会炸）：
 
 ### 回退方案（rollback/）
 
-- [SonarQube-回退](rollback/SonarQube-回退.md) — DB migration 与 ES 索引都是单向，只能整体恢复到备份点；恢复顺序必须先 PG 后 ES
+- [SonarQube-回退](05-rollback/SonarQube-回退.md) — DB migration 与 ES 索引都是单向，只能整体恢复到备份点；恢复顺序必须先 PG 后 ES
 
 ## 缺口
 

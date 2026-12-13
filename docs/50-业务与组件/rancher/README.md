@@ -20,7 +20,7 @@ updated: 2026-12-13
 | 当前版本 | v2.13.3（chart `rancher-2.13.3`） |
 | 部署清单 | `manifests/rancher/`、`scripts/rancher/` |
 | 依赖 | cert-manager、ingress-nginx、内置 fleet/turtles |
-| 备份覆盖 | 见 `10-平台基础/backup/design/全栈备份与恢复方案.md` |
+| 备份覆盖 | 见 `10-平台基础/backup/08-design/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
@@ -32,20 +32,28 @@ updated: 2026-12-13
 
 ## 文档索引
 
+### 说明（01-guide/）
+
+- [rancher-说明](01-guide/rancher-说明.md) — 图形化管 K8s，rancher-webhook 是它的命门
+
+### 使用（03-usage/）
+
+- [rancher-使用手册](03-usage/rancher-使用手册.md) — 看日志、进容器、改副本、webhook 挂了怎么救
+
 ### 安装部署（install/）
 
-- [Rancher部署与汉化](install/Rancher部署与汉化.md) — Rancher 对 K8s 小版本卡得很死，装错大版本会直接不兼容。查支持矩阵后只剩一条线：
+- [Rancher部署与汉化](02-install/Rancher部署与汉化.md) — Rancher 对 K8s 小版本卡得很死，装错大版本会直接不兼容。查支持矩阵后只剩一条线：
 
 ### 使用与排障（runbook/）
 
-- [Rancher使用手册](runbook/Rancher使用手册.md) — 浏览器输 https://rancher.corp.local。打不开按这个顺序查：
+- [Rancher使用手册](06-runbook/Rancher使用手册.md) — 浏览器输 https://rancher.corp.local。打不开按这个顺序查：
 
 ### 版本升级（upgrade/）
 
-- [Rancher-2.13.x升级](upgrade/Rancher-2.13.x升级.md) — helm upgrade + 禁用 --reuse-values；官方不支持降级，唯一退路是 etcd 快照
+- [Rancher-2.13.x升级](04-upgrade/Rancher-2.13.x升级.md) — helm upgrade + 禁用 --reuse-values；官方不支持降级，唯一退路是 etcd 快照
 ### 回退方案（rollback/）
 
-- [Rancher-回退](rollback/Rancher-回退.md) — 官方不支持降级；分两档：chart 回退与 etcd 快照恢复（后者会回滚整个集群）
+- [Rancher-回退](05-rollback/Rancher-回退.md) — 官方不支持降级；分两档：chart 回退与 etcd 快照恢复（后者会回滚整个集群）
 
 ## 缺口
 

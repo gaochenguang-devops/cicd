@@ -20,7 +20,7 @@ updated: 2026-12-13
 | 当前版本 | 规范类（制品包结构 `release/`） |
 | 部署清单 | `release/`、`jenkins-pipeline/` |
 | 依赖 | GitLab Package Registry、Harbor |
-| 备份覆盖 | 见 `10-平台基础/backup/design/全栈备份与恢复方案.md` |
+| 备份覆盖 | 见 `10-平台基础/backup/08-design/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
@@ -32,17 +32,25 @@ updated: 2026-12-13
 
 ## 文档索引
 
+### 说明（01-guide/）
+
+- [release-说明](01-guide/release-说明.md) — 制品包契约（bin/docs/manifest/md5）与四种部署方式
+
+### 使用（03-usage/）
+
+- [release-使用手册](03-usage/release-使用手册.md) — 取包、验 md5、二进制/Docker/K8s/Helm 装、升级与回退
+
 ### 使用与排障（runbook/）
 
-- [部署与回滚](runbook/部署与回滚.md) — ┌───────────────────── 192.168.200.12 (pxe-boot-test-1, 16G / 已用 12G) ──…
-- [发布冻结与基线操作手册](runbook/发布冻结与基线操作手册.md) — bash scripts/gitops/freeze.sh
+- [部署与回滚](06-runbook/部署与回滚.md) — ┌───────────────────── 192.168.200.12 (pxe-boot-test-1, 16G / 已用 12G) ──…
+- [发布冻结与基线操作手册](06-runbook/发布冻结与基线操作手册.md) — bash scripts/gitops/freeze.sh
 
 ### 设计文档（design/）
 
-- [制品交付与端到端验收](design/制品交付与端到端验收.md) — 一条 git tag 命令，最终在 GitLab 上留下四样可下载/可追溯的东西：
+- [制品交付与端到端验收](08-design/制品交付与端到端验收.md) — 一条 git tag 命令，最终在 GitLab 上留下四样可下载/可追溯的东西：
 
 ## 缺口
 
-- 无 `install/`：新环境无法从零搭起来
+- 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）
 - 无 `rollback/`：出问题没有回退路径
 

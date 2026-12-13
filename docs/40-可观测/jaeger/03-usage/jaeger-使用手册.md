@@ -1,0 +1,269 @@
+---
+title: Jaeger 使用手册
+service: jaeger
+type: usage
+env: [dev, test, prod]
+version: 2.23.0
+status: active
+owner: 高晨光
+updated: 2026-12-13
+paths: manifests/tracing/
+---
+
+# Jaeger 使用手册
+
+> 一条主线：**「接口慢了/报错了」→ 找到那条 trace → 看出是哪一跳**。
+
+## 1. 开始之前
+
+```bash
+kubectl -n tracing get pod                        # jaeger 各组件 Running
+curl -sk -o /dev/null -w '%{http_code}\n' https://jaeger.corp.local/api/services    # 200
+curl -sk https://jaeger.corp.local/api/services | jq -r '.data[]'                   # 服务列表
+```
+
+**判据**：`/api/services` 返回服务名列表（如 `api-gateway`、`order-service`）。返回空数组说明一条数据都没进来。
+
+**打不开时**（`ERR_INVALID_RESPONSE`）：
+
+```bash
+# ① Jaeger 自身是否正常
+kubectl -n tracing port-forward svc/jaeger-query 16686:16686 &
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost:16686/
+```
+
+**判据**：本地 port-forward 能开 → 问题在 gateway，不在 Jaeger。这一步能立刻把范围砍一半。
+
+## 2. 第一次上手：查一条慢请求（6 分钟）
+
+### 第 1 步：确认有数据
+
+```bash
+curl -sk "https://jaeger.corp.local/api/services" | jq -r '.data[]'
+```
+
+**看到什么**：
+
+```
+api-gateway
+order-service
+payment-service
+istio-ingressgateway
+```
+
+**判据**：列表里有你要查的服务。
+
+### 第 2 步：按服务 + 耗时筛
+
+```bash
+# 最近 1 小时，order-service 里耗时 > 500ms 的 trace
+curl -sk --get "https://jaeger.corp.local/api/traces" \
+  --data-urlencode 'service=order-service' \
+  --data-urlencode 'lookback=1h' \
+  --data-urlencode 'limit=20' \
+  --data-urlencode 'minDuration=500ms' \
+  | jq -r '.data[] | "\(.traceID)\t\(.spans|length) spans\t\(.spans[0].duration/1000)ms"'
+```
+
+**输出示例**：
+
+```
+a1b2c3d4e5f60718	12 spans	1832ms
+```
+
+**判据**：能拿到 `traceID`。
+
+**注意 `minDuration` 的单位**：写 `500ms`、`2s`。写成 `500` 会被当成微秒（几乎不过滤）。
+
+### 第 3 步：看这条 trace 的调用树
+
+```bash
+curl -sk "https://jaeger.corp.local/api/traces/a1b2c3d4e5f60718" \
+  | jq -r '.data[0].spans[] | "\(.startTime/1000|floor)\t\(.duration/1000)ms\t\(.operationName)\t\(.process.serviceName)\t\(.tags[]? | select(.key=="http.status_code") | .value // "")"' | sort -n
+```
+
+**输出示例**：
+
+```
+...  12ms   GET /api/orders      api-gateway     200
+...  1790ms  POST /order/create  order-service   200
+...  1750ms  SET order:123       redis
+```
+
+**判据**：一眼看出 `order-service` 占了 1790ms，其中 1750ms 在 redis。
+
+**这一步就是链路的全部价值**——不用猜，直接指到那一跳。
+
+### 第 4 步：UI 里看更直观
+
+`https://jaeger.corp.local` → `Service: order-service` → `Min Duration: 500ms` → `Find Traces` → 点一条。
+
+**看到什么**：
+
+| 区域 | 内容 |
+|---|---|
+| 顶部 | Trace 总耗时、span 数、服务数 |
+| 中间瀑布图 | 每个 span 一条横条，长度 = 耗时，缩进 = 调用层级 |
+| 右侧 | 选中 span 的 `Tags`（状态码/URL）、`Logs`（异常栈） |
+| 底部 | `Trace Timeline` 按时间排的事件 |
+
+**红色/橙色 span = 有错误**，点开 `Logs` 能看到异常信息。
+
+## 3. 日常任务
+
+### 任务 A：从 traceID 反查日志（和 ELK 联动）
+
+拿到 traceID 后：
+
+```bash
+kubectl -n elk exec elasticsearch-0 -- curl -s -u elastic:$ELASTIC_PASSWORD \
+  'localhost:9200/logs-app-*/_search?pretty' -H 'Content-Type: application/json' -d '{
+  "size": 100, "sort": [{"@timestamp":"asc"}],
+  "query": {"match_phrase": {"message": "a1b2c3d4e5f60718"}}
+}' | jq -r '.hits.hits[]._source | "\(.["@timestamp"]) \(.kubernetes.pod.name) \(.message)"'
+```
+
+**前提**：应用日志里打了 traceID。OTel 的 MDC/日志集成会自动注入 `trace_id` 字段——检查一条日志里有没有 `trace_id`。
+
+**为什么这一步重要**：链路告诉你「哪一跳慢」，日志告诉你「那一跳具体报了什么」。两者用 traceID 串起来就是完整证据链。
+
+### 任务 B：看服务依赖拓扑
+
+```bash
+curl -sk "https://jaeger.corp.local/api/dependencies?endTs=$(date +%s000)&lookback=3600000" | jq -r '.data[] | "\(.parent) -> \(.child) (\(.callCount))"'
+```
+
+**输出示例**：
+
+```
+api-gateway -> order-service (312)
+order-service -> payment-service (298)
+order-service -> redis (312)
+```
+
+**用途**：新服务上线后确认「有没有真的被调用到」；故障时确认「影响面有多大」。
+
+### 任务 C：确认某个服务到底有没有接 OTel
+
+```bash
+# ① Jaeger 里有没有它的 span
+curl -sk "https://jaeger.corp.local/api/services" | jq -r '.data[]' | grep <服务名>
+
+# ② Pod 里有没有注入的环境变量
+kubectl -n prod-app get deploy maven-demo -o jsonpath='{.spec.template.spec.containers[0].env}' | grep -i otel
+
+# ③ Collector 有没有收到并转发
+kubectl -n otel-sidecar logs ds/otel-collector --tail=50 | grep -i <服务名>
+```
+
+| 断在哪 | 原因 |
+|---|---|
+| ① 无 | 数据没到 Jaeger |
+| ② 无 `OTEL_*` | 没注入（见 otel 的 sidecar 接入文档） |
+| ③ 无 | 应用没发 OTLP（SDK 没初始化 / endpoint 错） |
+
+### 任务 D：调采样率（数据太多或太少）
+
+采样在 **Collector** 里配，不在 Jaeger：
+
+```bash
+kubectl -n otel-sidecar get cm otel-collector-config -o yaml > /tmp/oc.yaml
+# processors 里改：
+#   probabilistic_sampler:
+#     sampling_percentage: 10      # 10% 采样
+kubectl -n otel-sidecar apply -f /tmp/oc.yaml
+kubectl -n otel-sidecar rollout restart ds/otel-collector
+```
+
+| 采样率 | 适合 |
+|---|---|
+| 100 | 测试环境，要全部 trace |
+| 10 | 生产，量大时降到 1~10 |
+| 0 | 关掉（不要用，等于没装） |
+
+**注意**：采样率改低后，「某个报错请求查不到 trace」会变常见。**错误请求建议全采**（用 `tail_sampling` 按 `status_code=ERROR` 保留）。
+
+### 任务 E：存储满了
+
+```bash
+kubectl -n tracing exec deploy/jaeger -- du -sh /badger
+kubectl -n tracing get pvc jaeger-badger
+```
+
+**三个处理方向**：
+
+1. 扩 PVC（longhorn 支持在线扩）
+2. 降采样（任务 D）
+3. 缩短保留（Jaeger 2.x 用 `--badger.ephemeral=false --badger.span-store-ttl`，或靠 Collector 侧限流）
+
+**不要手删 badger 目录里的文件**——那是 LSM 结构，手删会损坏整个库。
+
+### 任务 F：`ERR_INVALID_RESPONSE` 怎么修（本环境真实案例）
+
+现象：浏览器打开 `https://jaeger.corp.local/` 报 `ERR_INVALID_RESPONSE`，但 `curl` 可能也失败或返回乱码。
+
+**根因**：gateway（nginx）的 `jaeger.corp.local` server 块里 `proxy_pass` 指了 `https://` 上游，但上游是 http，或没配 `proxy_ssl_server_name`，nginx 直接把非 HTTP 数据回给了浏览器。
+
+**诊断**：
+
+```bash
+kubectl -n gateway exec deploy/gateway -- cat /etc/nginx/conf.d/jaeger.conf
+kubectl -n gateway exec deploy/gateway -- nginx -t
+kubectl -n gateway logs deploy/gateway --tail=30 | grep -i jaeger
+```
+
+**正确写法**：
+
+```nginx
+server {
+  listen 443 ssl;
+  server_name jaeger.corp.local;
+  ssl_certificate     /etc/nginx/certs/tls.crt;
+  ssl_certificate_key /etc/nginx/certs/tls.key;
+
+  location / {
+    proxy_pass http://jaeger-query.tracing.svc:16686;      # 注意是 http
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 300s;                                # 查大 trace 会慢
+  }
+}
+```
+
+**改完生效**（不中断业务）：
+
+```bash
+kubectl -n gateway exec deploy/gateway -- nginx -t && \
+kubectl -n gateway exec deploy/gateway -- nginx -s reload
+```
+
+**判据**：`curl -sk -o /dev/null -w '%{http_code}\n' https://jaeger.corp.local/` 返回 `200`。
+
+**注意**：`nginx -s reload` 是平滑的，不断连接。**但 `nginx -t` 必须在前**——配置有错时 reload 会失败但旧配置继续跑，你会以为改了没生效。
+
+## 4. 权限与角色
+
+Jaeger **没有认证**，靠 gateway Basic Auth（`monitoring` / `GATEWAY_BASIC_PASS`）。
+
+**风险**：trace 里有 URL、参数、有时还有 token。别把入口开放到公网。
+
+## 5. 三条红线
+
+1. **不要手删 badger 数据目录**。LSM 结构，手删文件会让整个库不可读，只能清空重来（历史 trace 全丢）。
+2. **不要在 gateway 里给 Jaeger 配 `proxy_pass https://`**。Jaeger 的 query 是 http 端口，配 https 就是 `ERR_INVALID_RESPONSE` 的直接原因。
+3. **不要把 `minDuration` 当毫秒用**。不带单位时 Jaeger 按微秒算，`500` 等于 0.5ms，等于没过滤。
+
+## 6. 我卡住了去哪查
+
+| 症状 | 命令 | 原因 |
+|---|---|---|
+| `ERR_INVALID_RESPONSE` | `port-forward` 本地测 | gateway 的 `proxy_pass` 协议错 |
+| `/api/services` 空 | `logs ds/otel-collector` | 没数据进来 |
+| 服务有但没 trace | 看 Pod 的 `OTEL_*` env | 没注入 SDK |
+| trace 断成两段 | 查 header 传递 | 某跳丢了 `traceparent` |
+| 查询超时 | 缩小 `lookback` | badger 单机数据多 |
+| 存储不写 | `du -sh /badger` | 5Gi 满 |
+
+数据怎么进来的完整链路见 [`../otel/07-config/OpenTelemetry-Sidecar接入.md`](../../otel/07-config/OpenTelemetry-Sidecar接入.md)。

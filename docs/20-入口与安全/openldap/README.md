@@ -20,7 +20,7 @@ updated: 2026-12-13
 | 当前版本 | openldap 1.5.0；phpLDAPadmin 0.9.0 |
 | 部署清单 | `scripts/ldap/` |
 | 依赖 | 宿主机 podman、`/data/openldap` |
-| 备份覆盖 | 见 `10-平台基础/backup/design/全栈备份与恢复方案.md` |
+| 备份覆盖 | 见 `10-平台基础/backup/08-design/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
@@ -32,16 +32,24 @@ updated: 2026-12-13
 
 ## 文档索引
 
+### 说明（01-guide/）
+
+- [openldap-说明](01-guide/openldap-说明.md) — Base DN dc=corp,dc=local、OU 结构、podman 部署、只读同步给 Keycloak
+
+### 使用（03-usage/）
+
+- [openldap-使用手册](03-usage/openldap-使用手册.md) — 加人、改密码、加组、phpLDAPadmin 操作
+
 ### 使用与排障（runbook/）
 
-- [LDAP新增用户手册](runbook/LDAP新增用户手册.md) — ① 在 phpLDAPadmin 建人（ou=people，DN 必须是 uid=…）   →   ② 把人塞进一个组（ou=groups）
+- [LDAP新增用户手册](06-runbook/LDAP新增用户手册.md) — ① 在 phpLDAPadmin 建人（ou=people，DN 必须是 uid=…）   →   ② 把人塞进一个组（ou=groups）
 
 ### 设计文档（design/）
 
-- [OpenLDAP目录](design/OpenLDAP目录.md) — 一套 LDAP 目录给全部业务系统提供认证与组级权限来源：4 个组、12 个账号，组内角色决定 GitLab/Harbor/ArgoCD/Son…
+- [OpenLDAP目录](08-design/OpenLDAP目录.md) — 一套 LDAP 目录给全部业务系统提供认证与组级权限来源：4 个组、12 个账号，组内角色决定 GitLab/Harbor/ArgoCD/Son…
 
 ## 缺口
 
-- 无 `install/`：新环境无法从零搭起来
+- 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）
 - 无 `rollback/`：出问题没有回退路径
 

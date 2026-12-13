@@ -20,7 +20,7 @@ updated: 2026-12-13
 | 当前版本 | 7.104.7（`artifactory-oss`）+ postgres:16 |
 | 部署清单 | `manifests/artifactory/` |
 | 依赖 | PostgreSQL（PVC 5Gi）、PVC `artifactory-data` 20Gi |
-| 备份覆盖 | 见 `10-平台基础/backup/design/全栈备份与恢复方案.md` |
+| 备份覆盖 | 见 `10-平台基础/backup/08-design/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
@@ -32,12 +32,20 @@ updated: 2026-12-13
 
 ## 文档索引
 
+### 说明（01-guide/）
+
+- [artifactory-说明](01-guide/artifactory-说明.md) — 构建产物归档，以及与 Nexus 的分工边界
+
+### 使用（03-usage/）
+
+- [artifactory-使用手册](03-usage/artifactory-使用手册.md) — 上传、取回核 md5、AQL 查旧版、删除后跑 GC
+
 ### 使用与排障（runbook/）
 
-- [JFrog制品库使用手册](runbook/JFrog制品库使用手册.md) — 把它想成公司内部的软件包网盘：CI 每构建一次，就往里放一个"这次交付了什么"的证据包（jar + 校验文件 + 说明），以后要回滚、要审计、要…
+- [JFrog制品库使用手册](06-runbook/JFrog制品库使用手册.md) — 把它想成公司内部的软件包网盘：CI 每构建一次，就往里放一个"这次交付了什么"的证据包（jar + 校验文件 + 说明），以后要回滚、要审计、要…
 
 ## 缺口
 
-- 无 `install/`：新环境无法从零搭起来
+- 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）
 - 无 `rollback/`：出问题没有回退路径
 

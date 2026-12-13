@@ -20,7 +20,7 @@ updated: 2026-12-13
 | 当前版本 | v2.15.4（chart `harbor-1.19.4`） |
 | 部署清单 | `manifests/harbor/` |
 | 依赖 | 内置 PostgreSQL、Valkey、Trivy（均为 StatefulSet）；PVC `harbor-registry-pvc` 30Gi |
-| 备份覆盖 | 见 `10-平台基础/backup/design/全栈备份与恢复方案.md` |
+| 备份覆盖 | 见 `10-平台基础/backup/08-design/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
@@ -32,13 +32,21 @@ updated: 2026-12-13
 
 ## 文档索引
 
+### 说明（01-guide/）
+
+- [harbor-说明](01-guide/harbor-说明.md) — 镜像仓库 + Trivy 扫描、项目/robot 权限模型
+
+### 使用（03-usage/）
+
+- [harbor-使用手册](03-usage/harbor-使用手册.md) — 推镜像、读扫描结果、清空间、配 imagePullSecret
+
 ### 设计文档（design/）
 
-- [镜像与制品拉取](design/镜像与制品拉取.md) — 流水线一次成功构建会把同一个交付物放到三个地方，拉取方式完全不同：
+- [镜像与制品拉取](08-design/镜像与制品拉取.md) — 流水线一次成功构建会把同一个交付物放到三个地方，拉取方式完全不同：
 
 ## 缺口
 
-- 无 `install/`：新环境无法从零搭起来
+- 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）
 - 无 `rollback/`：出问题没有回退路径
 - 无 `runbook/`：日常操作和排障没有依据
 

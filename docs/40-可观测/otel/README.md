@@ -20,7 +20,7 @@ updated: 2026-12-13
 | 当前版本 | Collector 随 Jaeger 2.23.0；otel-demo 1.0.0/1.0.1 |
 | 部署清单 | `manifests/otel-sidecar/` |
 | 依赖 | Jaeger（:4317 OTLP）、Prometheus |
-| 备份覆盖 | 见 `10-平台基础/backup/design/全栈备份与恢复方案.md` |
+| 备份覆盖 | 见 `10-平台基础/backup/08-design/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
@@ -32,18 +32,26 @@ updated: 2026-12-13
 
 ## 文档索引
 
+### 说明（01-guide/）
+
+- [otel-说明](01-guide/otel-说明.md) — 采集层：三种信号、sidecar 无代码侵入的原理
+
+### 使用（03-usage/）
+
+- [otel-使用手册](03-usage/otel-使用手册.md) — 接入新服务、四步验证、调采样与 memory_limiter
+
 ### 配置说明（config/）
 
-- [OpenTelemetry-Sidecar接入](config/OpenTelemetry-Sidecar接入.md) — 改造前的链路是：
+- [OpenTelemetry-Sidecar接入](07-config/OpenTelemetry-Sidecar接入.md) — 改造前的链路是：
 
 ### 设计文档（design/）
 
-- [OpenTelemetry可观测性](design/OpenTelemetry可观测性.md) — 一个具体对比：改造前想知道"哪个 Pod 占内存最多"，只能 kubectl top pod 看当下快照，看不了趋势；改造后一条 PromQL …
-- [OpenTelemetry微服务实战](design/OpenTelemetry微服务实战.md) — 前面两项已经装好了后端（Jaeger 存 trace、Collector 收数据），但一直在用 curl 手工往 4318 灌假 span 来验…
+- [OpenTelemetry可观测性](08-design/OpenTelemetry可观测性.md) — 一个具体对比：改造前想知道"哪个 Pod 占内存最多"，只能 kubectl top pod 看当下快照，看不了趋势；改造后一条 PromQL …
+- [OpenTelemetry微服务实战](08-design/OpenTelemetry微服务实战.md) — 前面两项已经装好了后端（Jaeger 存 trace、Collector 收数据），但一直在用 curl 手工往 4318 灌假 span 来验…
 
 ## 缺口
 
-- 无 `install/`：新环境无法从零搭起来
+- 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）
 - 无 `rollback/`：出问题没有回退路径
 - 无 `runbook/`：日常操作和排障没有依据
 

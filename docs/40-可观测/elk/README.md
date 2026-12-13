@@ -20,7 +20,7 @@ updated: 2026-12-13
 | 当前版本 | 8.15.3（ES/Kibana/Logstash/Filebeat 同版本） |
 | 部署清单 | `manifests/elk/` |
 | 依赖 | Longhorn（PVC `data-elasticsearch-0` 10Gi）、Filebeat DaemonSet |
-| 备份覆盖 | 见 `10-平台基础/backup/design/全栈备份与恢复方案.md` |
+| 备份覆盖 | 见 `10-平台基础/backup/08-design/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
@@ -32,20 +32,28 @@ updated: 2026-12-13
 
 ## 文档索引
 
+### 说明（01-guide/）
+
+- [elk-说明](01-guide/elk-说明.md) — Filebeat→Logstash→ES→Kibana 四层结构与版本齐平要求
+
+### 使用（03-usage/）
+
+- [elk-使用手册](03-usage/elk-使用手册.md) — 搜日志、逐层配置详解、磁盘满导致只读怎么救
+
 ### 安装部署（install/）
 
-- [ELK日志平台K8s部署与使用](install/ELK日志平台K8s部署与使用.md) — 集群里原本已经有一套 Loki + OTel Collector（monitoring 命名空间），它不是被替换掉的。两者定位不同，本方案是并行…
+- [ELK日志平台K8s部署与使用](02-install/ELK日志平台K8s部署与使用.md) — 集群里原本已经有一套 Loki + OTel Collector（monitoring 命名空间），它不是被替换掉的。两者定位不同，本方案是并行…
 
 ### 使用与排障（runbook/）
 
-- [ELK使用手册](runbook/ELK使用手册.md) — 一句话记住分工：Filebeat 决定采什么，Logstash 决定长什么样，ES 决定怎么存和怎么查，Kibana 决定怎么看。
+- [ELK使用手册](06-runbook/ELK使用手册.md) — 一句话记住分工：Filebeat 决定采什么，Logstash 决定长什么样，ES 决定怎么存和怎么查，Kibana 决定怎么看。
 
 ### 版本升级（upgrade/）
 
-- [ELK-8.15.x升级](upgrade/ELK-8.15.x升级.md) — ES/Kibana/Logstash/Filebeat 四件必须齐平；单节点无滚动，冷停 + 卷快照；无 snapshot 仓库只能卷级备份
+- [ELK-8.15.x升级](04-upgrade/ELK-8.15.x升级.md) — ES/Kibana/Logstash/Filebeat 四件必须齐平；单节点无滚动，冷停 + 卷快照；无 snapshot 仓库只能卷级备份
 ### 回退方案（rollback/）
 
-- [ELK-回退](rollback/ELK-回退.md) — 日志数据可弃，回退优先保可用：回镜像 + 删除不兼容索引；Kibana saved objects 导出导入
+- [ELK-回退](05-rollback/ELK-回退.md) — 日志数据可弃，回退优先保可用：回镜像 + 删除不兼容索引；Kibana saved objects 导出导入
 
 ## 缺口
 

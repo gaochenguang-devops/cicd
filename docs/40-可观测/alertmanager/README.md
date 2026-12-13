@@ -20,7 +20,7 @@ updated: 2026-12-13
 | 当前版本 | v0.27.0 |
 | 部署清单 | `manifests/monitoring/` |
 | 依赖 | Prometheus（规则来源）、`dingtalk-bridge`、`es-alerts`（通知出口） |
-| 备份覆盖 | 见 `10-平台基础/backup/design/全栈备份与恢复方案.md` |
+| 备份覆盖 | 见 `10-平台基础/backup/08-design/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
@@ -32,18 +32,26 @@ updated: 2026-12-13
 
 ## 文档索引
 
+### 说明（01-guide/）
+
+- [alertmanager-说明](01-guide/alertmanager-说明.md) — 分组/抑制/静默，以及告警反复触发的两个源头
+
+### 使用（03-usage/）
+
+- [alertmanager-使用手册](03-usage/alertmanager-使用手册.md) — 看告警详情、静默、治反复 firing、彻底删告警
+
 ### 安装部署（install/）
 
-- [告警接入](install/告警接入.md) — 指标采集                   规则判定                     路由/抑制                AI …
+- [告警接入](02-install/告警接入.md) — 指标采集                   规则判定                     路由/抑制                AI …
 
 ### 配置说明（config/）
 
-- [企业微信告警接入教程](config/企业微信告警接入教程.md) — 目标：让 Alertmanager 的 critical 告警同时进企业微信群和钉钉群，warning 仍只进钉钉。全程复用集群里已经在跑的 w…
-- [AI告警研判](config/AI告警研判.md) — 用本机 Ollama 上的大模型给 Alertmanager 告警和现场日志做结构化研判：告警进来先看是不是噪声、紧急度多高、下一步查什么；日志…
+- [企业微信告警接入教程](07-config/企业微信告警接入教程.md) — 目标：让 Alertmanager 的 critical 告警同时进企业微信群和钉钉群，warning 仍只进钉钉。全程复用集群里已经在跑的 w…
+- [AI告警研判](07-config/AI告警研判.md) — 用本机 Ollama 上的大模型给 Alertmanager 告警和现场日志做结构化研判：告警进来先看是不是噪声、紧急度多高、下一步查什么；日志…
 
 ### 回退方案（rollback/）
 
-- [Alertmanager-回退](rollback/Alertmanager-回退.md) — 全栈最容易回退的组件：无状态、秒切镜像；代价是 silences 丢失需手工重建
+- [Alertmanager-回退](05-rollback/Alertmanager-回退.md) — 全栈最容易回退的组件：无状态、秒切镜像；代价是 silences 丢失需手工重建
 
 ## 缺口
 
