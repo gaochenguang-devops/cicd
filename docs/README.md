@@ -11,7 +11,7 @@ updated: 2026-12-13
 
 # 文档索引（docs/）
 
-本目录共 **26 个产品 / 56 篇正文**，结构固定为 `docs/<域>/<产品>/<类型>/<文档>.md`，规范见 [`00-规范/文档归档架构规范.md`](00-规范/文档归档架构规范.md)。
+本目录共 **26 个产品 / 67 篇正文**，结构固定为 `docs/<域>/<产品>/<类型>/<文档>.md`，规范见 [`00-规范/文档归档架构规范.md`](00-规范/文档归档架构规范.md)。
 
 **目录只答「这份文档属于哪个产品」**。要按环境、按文档类型找，用下面三张索引表；表由 `scripts/docs/71-docs-audit.ps1` 校验，与目录不一致会报 ERROR。
 
@@ -74,9 +74,12 @@ updated: 2026-12-13
 | `runbook` | 13 | 怎么用、坏了怎么办 | artifactory、elk、gateway、istio、kubernetes、openldap、prometheus、rancher、release、storage |
 | `config` | 9 | 这个开关是干什么的 | alertmanager、argocd、istio、jenkins、kubernetes、otel、prometheus |
 | `design` | 22 | 为什么这么设计 | argocd、backup、design、gateway、grafana、harbor、jenkins、keycloak、network、openldap、otel、release、security |
-| `rollback` | **0** | 出事后往回走 | **全库缺失，见下方缺口** |
+| `rollback` | 11 | 出事后往回走 | alertmanager、argocd、elk、istio、jaeger、jenkins、nexus、openproject、rancher、sonarqube、thanos |
 
-**这张表暴露的短板**：`rollback` 全库 **0 篇**——所有产品都能上线，但没有一篇写「出事怎么退回去」。`upgrade` 只有 ArgoCD 一篇，其余组件升级全凭记忆。这两类优先级最高。
+**2026-12-13 补齐了全部 11 篇 `rollback`**，每篇都写清了「可回退 / 不可回退」的分界：
+`nexus`、`sonarqube`、`openproject`、`rancher`、`elk` 属于**只能恢复备份或前滚**（DB/索引格式单向），
+`jenkins` 的坑在插件不随镜像降级，`thanos` 的风险集中在 compactor 单实例。
+下一块短板是 `upgrade` 仍只有 ArgoCD 一篇，其余组件升级没有书面路径。
 
 ---
 

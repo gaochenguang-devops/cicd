@@ -38,8 +38,11 @@ updated: 2026-12-13
 
 - [Jaeger分布式追踪](install/Jaeger分布式追踪.md) — 前面已经把这套环境的指标（Prometheus + Grafana + Thanos）和日志（Loki + OTel Collector）都拉起…
 
+### 回退方案（rollback/）
+
+- [Jaeger-回退](rollback/Jaeger-回退.md) — badger 内嵌存储无快照机制：同版本保留卷、跨版本换空卷；含 LOCK 文件残留的处理
+
 ## 缺口
 
-- 无 `rollback/`：出问题没有回退路径
 - 无 `runbook/`：日常操作和排障没有依据
 

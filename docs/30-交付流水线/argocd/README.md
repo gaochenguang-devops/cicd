@@ -50,8 +50,11 @@ updated: 2026-12-13
 
 - [GitOps与ArgoCD](design/GitOps与ArgoCD.md) — 顺带纠正一个常见误判："镜像没建好 ArgoCD 就同步了"在这条链路上不会发生。旧顺序是 build → push → 写清单，清单落地时镜像…
 
+### 回退方案（rollback/）
+
+- [ArgoCD-回退](rollback/ArgoCD-回退.md) — 原生 manifest 部署，没有 helm rollback；三条路：rollout undo、固定旧镜像、git revert。重点写清 CRD 不回退、selfHeal 会覆盖回退结果
+
 ## 缺口
 
-- 无 `rollback/`：出问题没有回退路径
 - 无 `runbook/`：日常操作和排障没有依据
 

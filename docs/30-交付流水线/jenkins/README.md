@@ -52,8 +52,11 @@ updated: 2026-12-13
 - [Jenkins流水线](design/Jenkins流水线.md) — 一次成功构建的实际产出（build #6）：
 - [Jenkins主导CI-CD方案](design/Jenkins主导CI-CD方案.md) — 映射写死在共享库 deployService.groovy 的 envMap 里：传错值直接报错，避免"手滑把测试包打到生产"。
 
+### 回退方案（rollback/）
+
+- [Jenkins-回退](rollback/Jenkins-回退.md) — 难点在 JENKINS_HOME：插件升级单向，回退必须镜像+插件+配置同批回；含 /data/jenkins 备份与恢复命令
+
 ## 缺口
 
-- 无 `rollback/`：出问题没有回退路径
 - 无 `runbook/`：日常操作和排障没有依据
 

@@ -38,8 +38,11 @@ updated: 2026-12-13
 
 - [OpenProject部署与集成](install/OpenProject部署与集成.md) — 最后更新：2026-12-01
 
+### 回退方案（rollback/）
+
+- [OpenProject-回退](rollback/OpenProject-回退.md) — Rails migration 单向，回退=恢复 pg_dump + assets + 同一镜像 tag，三个业务组件必须同版本
+
 ## 缺口
 
-- 无 `rollback/`：出问题没有回退路径
 - 无 `runbook/`：日常操作和排障没有依据
 

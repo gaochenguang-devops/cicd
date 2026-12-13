@@ -38,8 +38,11 @@ updated: 2026-12-13
 
 - [Nexus制品仓库](install/Nexus制品仓库.md) — 清单与脚本：manifests/nexus/00-base.yaml、manifests/nexus/10-deploy.yaml、script…
 
+### 回退方案（rollback/）
+
+- [Nexus-回退](rollback/Nexus-回退.md) — 镜像用 latest 没有版本锚点，官方又不支持降级；只能按 digest 回镜像，或恢复 nexus-data 快照
+
 ## 缺口
 
-- 无 `rollback/`：出问题没有回退路径
 - 无 `runbook/`：日常操作和排障没有依据
 

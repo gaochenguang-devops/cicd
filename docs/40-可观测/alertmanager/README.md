@@ -43,8 +43,11 @@ updated: 2026-12-13
 - [企业微信告警接入教程](config/企业微信告警接入教程.md) — 目标：让 Alertmanager 的 critical 告警同时进企业微信群和钉钉群，warning 仍只进钉钉。全程复用集群里已经在跑的 w…
 - [AI告警研判](config/AI告警研判.md) — 用本机 Ollama 上的大模型给 Alertmanager 告警和现场日志做结构化研判：告警进来先看是不是噪声、紧急度多高、下一步查什么；日志…
 
+### 回退方案（rollback/）
+
+- [Alertmanager-回退](rollback/Alertmanager-回退.md) — 全栈最容易回退的组件：无状态、秒切镜像；代价是 silences 丢失需手工重建
+
 ## 缺口
 
-- 无 `rollback/`：出问题没有回退路径
 - 无 `runbook/`：日常操作和排障没有依据
 

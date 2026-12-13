@@ -42,7 +42,10 @@ updated: 2026-12-13
 
 - [ELK使用手册](runbook/ELK使用手册.md) — 一句话记住分工：Filebeat 决定采什么，Logstash 决定长什么样，ES 决定怎么存和怎么查，Kibana 决定怎么看。
 
+### 回退方案（rollback/）
+
+- [ELK-回退](rollback/ELK-回退.md) — 日志数据可弃，回退优先保可用：回镜像 + 删除不兼容索引；Kibana saved objects 导出导入
+
 ## 缺口
 
-- 无 `rollback/`：出问题没有回退路径
 

@@ -38,8 +38,11 @@ updated: 2026-12-13
 
 - [Prometheus改造Thanos长期存储](install/Prometheus改造Thanos长期存储.md) — ┌──────────────────────── Pod: prometheus (2/2) ───────────────────────┐
 
+### 回退方案（rollback/）
+
+- [Thanos-回退](rollback/Thanos-回退.md) — 对象存储只追加，回退相对安全；风险在 compactor 单实例与 Prometheus tsdb 不可降级
+
 ## 缺口
 
-- 无 `rollback/`：出问题没有回退路径
 - 无 `runbook/`：日常操作和排障没有依据
 

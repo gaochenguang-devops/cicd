@@ -42,7 +42,10 @@ updated: 2026-12-13
 
 - [Rancher使用手册](runbook/Rancher使用手册.md) — 浏览器输 https://rancher.corp.local。打不开按这个顺序查：
 
+### 回退方案（rollback/）
+
+- [Rancher-回退](rollback/Rancher-回退.md) — 官方不支持降级；分两档：chart 回退与 etcd 快照恢复（后者会回滚整个集群）
+
 ## 缺口
 
-- 无 `rollback/`：出问题没有回退路径
 
