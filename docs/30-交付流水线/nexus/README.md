@@ -40,11 +40,11 @@ updated: 2026-12-13
 
 - [nexus-使用手册](03-usage/nexus-使用手册.md) — 配 mirrorOf=*、验证缓存命中、清缓存腾空间
 
-### 安装部署（install/）
+### 安装部署（02-install/）
 
 - [Nexus制品仓库](02-install/Nexus制品仓库.md) — 清单与脚本：manifests/nexus/00-base.yaml、manifests/nexus/10-deploy.yaml、script…
 
-### 回退方案（rollback/）
+### 回退方案（05-rollback/）
 
 - [Nexus-回退](05-rollback/Nexus-回退.md) — 镜像用 latest 没有版本锚点，官方又不支持降级；只能按 digest 回镜像，或恢复 nexus-data 快照
 

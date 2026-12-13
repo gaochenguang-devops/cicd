@@ -40,16 +40,16 @@ updated: 2026-12-13
 
 - [alertmanager-使用手册](03-usage/alertmanager-使用手册.md) — 看告警详情、静默、治反复 firing、彻底删告警
 
-### 安装部署（install/）
+### 安装部署（02-install/）
 
 - [告警接入](02-install/告警接入.md) — 指标采集                   规则判定                     路由/抑制                AI …
 
-### 配置说明（config/）
+### 配置说明（07-config/）
 
 - [企业微信告警接入教程](07-config/企业微信告警接入教程.md) — 目标：让 Alertmanager 的 critical 告警同时进企业微信群和钉钉群，warning 仍只进钉钉。全程复用集群里已经在跑的 w…
 - [AI告警研判](07-config/AI告警研判.md) — 用本机 Ollama 上的大模型给 Alertmanager 告警和现场日志做结构化研判：告警进来先看是不是噪声、紧急度多高、下一步查什么；日志…
 
-### 回退方案（rollback/）
+### 回退方案（05-rollback/）
 
 - [Alertmanager-回退](05-rollback/Alertmanager-回退.md) — 全栈最容易回退的组件：无状态、秒切镜像；代价是 silences 丢失需手工重建
 

@@ -40,11 +40,11 @@ updated: 2026-12-13
 
 - [thanos-使用手册](03-usage/thanos-使用手册.md) — 查跨月历史、看 /stores、清老块
 
-### 安装部署（install/）
+### 安装部署（02-install/）
 
 - [Prometheus改造Thanos长期存储](02-install/Prometheus改造Thanos长期存储.md) — ┌──────────────────────── Pod: prometheus (2/2) ───────────────────────┐
 
-### 回退方案（rollback/）
+### 回退方案（05-rollback/）
 
 - [Thanos-回退](05-rollback/Thanos-回退.md) — 对象存储只追加，回退相对安全；风险在 compactor 单实例与 Prometheus tsdb 不可降级
 

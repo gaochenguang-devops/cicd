@@ -40,12 +40,12 @@ updated: 2026-12-13
 
 - [release-使用手册](03-usage/release-使用手册.md) — 取包、验 md5、二进制/Docker/K8s/Helm 装、升级与回退
 
-### 使用与排障（runbook/）
+### 使用与排障（06-runbook/）
 
 - [部署与回滚](06-runbook/部署与回滚.md) — ┌───────────────────── 192.168.200.12 (pxe-boot-test-1, 16G / 已用 12G) ──…
 - [发布冻结与基线操作手册](06-runbook/发布冻结与基线操作手册.md) — bash scripts/gitops/freeze.sh
 
-### 设计文档（design/）
+### 设计文档（08-design/）
 
 - [制品交付与端到端验收](08-design/制品交付与端到端验收.md) — 一条 git tag 命令，最终在 GitLab 上留下四样可下载/可追溯的东西：
 

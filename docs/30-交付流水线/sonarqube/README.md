@@ -40,11 +40,11 @@ updated: 2026-12-13
 
 - [sonarqube-使用手册](03-usage/sonarqube-使用手册.md) — 跑扫描、读门禁条件、定位到文件行、改阈值
 
-### 安装部署（install/）
+### 安装部署（02-install/）
 
 - [Sonar与Artifactory](02-install/Sonar与Artifactory.md) — 远端脚本统一用本机 ssh_exec.py 执行（含引号的复杂命令一定写成 .sh 再 --script，否则 argparse 会炸）：
 
-### 回退方案（rollback/）
+### 回退方案（05-rollback/）
 
 - [SonarQube-回退](05-rollback/SonarQube-回退.md) — DB migration 与 ES 索引都是单向，只能整体恢复到备份点；恢复顺序必须先 PG 后 ES
 

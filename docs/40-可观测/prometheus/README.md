@@ -40,11 +40,11 @@ updated: 2026-12-13
 
 - [prometheus-使用手册](03-usage/prometheus-使用手册.md) — 查指标、加 target、无损 reload、改告警规则
 
-### 使用与排障（runbook/）
+### 使用与排障（06-runbook/）
 
 - [TargetDown排查手册](06-runbook/TargetDown排查手册.md) — kubectl get pods -A -o json | python3 -c '
 
-### 配置说明（config/）
+### 配置说明（07-config/）
 
 - [告警规则体系](07-config/告警规则体系.md) — 写规则最容易犯的错不是写错表达式，而是写了一堆永远不会触发的规则。所以这次重建按三条硬约束来：
 

@@ -40,7 +40,7 @@ updated: 2026-12-13
 
 - [可观测性-使用手册](03-usage/可观测性-使用手册.md) — 四套剧本：收到告警 / 接口慢 / 接口错 / 三处对不上
 
-### 设计文档（design/）
+### 设计文档（08-design/）
 
 - [可观测性](08-design/可观测性.md) — 对外入口（均经网关 192.168.200.210）：
 - [可观测性现状评估与优化](08-design/可观测性现状评估与优化.md) — 证据：grafana-datasource 只有 prom-main（http://prometheus...:9090）、loki-main、…

@@ -40,7 +40,7 @@ updated: 2026-12-13
 
 - [storage-使用手册](03-usage/storage-使用手册.md) — 扩 PVC、看卷状态、磁盘满怎么腾、卷卡 attach 怎么修
 
-### 使用与排障（runbook/）
+### 使用与排障（06-runbook/）
 
 - [磁盘容量治理](06-runbook/磁盘容量治理.md) — 清理后 NodeDiskUsageHigh 立即归零（Prometheus ALERTS{alertname="NodeDiskUsageHig…
 - [节点磁盘扩容与容器存储迁移](06-runbook/节点磁盘扩容与容器存储迁移.md) — mkfs.xfs -f -L ctrdata /dev/sdb

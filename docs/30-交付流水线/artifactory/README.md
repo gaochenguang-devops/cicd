@@ -40,7 +40,7 @@ updated: 2026-12-13
 
 - [artifactory-使用手册](03-usage/artifactory-使用手册.md) — 上传、取回核 md5、AQL 查旧版、删除后跑 GC
 
-### 使用与排障（runbook/）
+### 使用与排障（06-runbook/）
 
 - [JFrog制品库使用手册](06-runbook/JFrog制品库使用手册.md) — 把它想成公司内部的软件包网盘：CI 每构建一次，就往里放一个"这次交付了什么"的证据包（jar + 校验文件 + 说明），以后要回滚、要审计、要…
 

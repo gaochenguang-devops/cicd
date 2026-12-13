@@ -40,14 +40,14 @@ updated: 2026-12-13
 
 - [openproject-使用手册](03-usage/openproject-使用手册.md) — 建项目、加成员、建工作包、记工时、邮件不通
 
-### 安装部署（install/）
+### 安装部署（02-install/）
 
 - [OpenProject部署与集成](02-install/OpenProject部署与集成.md) — 最后更新：2026-12-01
 
-### 版本升级（upgrade/）
+### 版本升级（04-upgrade/）
 
 - [OpenProject-15.0.x升级](04-upgrade/OpenProject-15.0.x升级.md) — 本质是一次 db:migrate + ssets:precompile；迁移不可逆，回退 = 恢复 PG 备份；assets 属主 999
-### 回退方案（rollback/）
+### 回退方案（05-rollback/）
 
 - [OpenProject-回退](05-rollback/OpenProject-回退.md) — Rails migration 单向，回退=恢复 pg_dump + assets + 同一镜像 tag，三个业务组件必须同版本
 

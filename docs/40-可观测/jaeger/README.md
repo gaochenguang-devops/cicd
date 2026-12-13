@@ -40,11 +40,11 @@ updated: 2026-12-13
 
 - [jaeger-使用手册](03-usage/jaeger-使用手册.md) — 查慢请求、读调用树、修 ERR_INVALID_RESPONSE
 
-### 安装部署（install/）
+### 安装部署（02-install/）
 
 - [Jaeger分布式追踪](02-install/Jaeger分布式追踪.md) — 前面已经把这套环境的指标（Prometheus + Grafana + Thanos）和日志（Loki + OTel Collector）都拉起…
 
-### 回退方案（rollback/）
+### 回退方案（05-rollback/）
 
 - [Jaeger-回退](05-rollback/Jaeger-回退.md) — badger 内嵌存储无快照机制：同版本保留卷、跨版本换空卷；含 LOCK 文件残留的处理
 

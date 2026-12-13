@@ -40,7 +40,7 @@ updated: 2026-12-13
 
 - [keycloak-使用手册](03-usage/keycloak-使用手册.md) — 加 client、改回调、排登录 500 与无限跳转
 
-### 设计文档（design/）
+### 设计文档（08-design/）
 
 - [统一身份SSO-Keycloak](08-design/统一身份SSO-Keycloak.md) — OpenLDAP (dc=corp,dc=local, 389)
 

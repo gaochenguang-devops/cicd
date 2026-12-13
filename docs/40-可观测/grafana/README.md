@@ -40,7 +40,7 @@ updated: 2026-12-13
 
 - [grafana-使用手册](03-usage/grafana-使用手册.md) — 面板空了四步定位、修磁盘/inode 面板、新建看板
 
-### 设计文档（design/）
+### 设计文档（08-design/）
 
 - [Grafana看板体系](08-design/Grafana看板体系.md) — 整理前的真实状态：8 个看板，其中 1 个（kube-state-metrics-v2）有 30 个面板在 Grafana 11 里直接报 "P…
 

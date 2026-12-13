@@ -40,23 +40,23 @@ updated: 2026-12-13
 
 - [argocd-使用手册](03-usage/argocd-使用手册.md) — 同步与回滚、看 OutOfSync、忽略副本数避免与 HPA 冲突
 
-### 安装部署（install/）
+### 安装部署（02-install/）
 
 - [ArgoCD-Helm部署](02-install/ArgoCD-Helm部署.md) — 本环境其实有两条并行的部署链路，先分清楚，否则容易改错地方：
 
-### 版本升级（upgrade/）
+### 版本升级（04-upgrade/）
 
 - [ArgoCD-版本升级](04-upgrade/ArgoCD-3.6.6升级.md) — ArgoCD 的 ApplicationSets 界面在 v3.5.0 引入，标注为 alpha。官方给出的能力清单只有四项：
 
-### 配置说明（config/）
+### 配置说明（07-config/）
 
 - [ArgoCD忽略字段与HPA](07-config/ArgoCD忽略字段与HPA.md) — 在 Application 上加两段，缺一不可：
 
-### 设计文档（design/）
+### 设计文档（08-design/）
 
 - [GitOps与ArgoCD](08-design/GitOps与ArgoCD.md) — 顺带纠正一个常见误判："镜像没建好 ArgoCD 就同步了"在这条链路上不会发生。旧顺序是 build → push → 写清单，清单落地时镜像…
 
-### 回退方案（rollback/）
+### 回退方案（05-rollback/）
 
 - [ArgoCD-回退](05-rollback/ArgoCD-回退.md) — 原生 manifest 部署，没有 helm rollback；三条路：rollout undo、固定旧镜像、git revert。重点写清 CRD 不回退、selfHeal 会覆盖回退结果
 

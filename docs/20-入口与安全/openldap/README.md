@@ -40,11 +40,11 @@ updated: 2026-12-13
 
 - [openldap-使用手册](03-usage/openldap-使用手册.md) — 加人、改密码、加组、phpLDAPadmin 操作
 
-### 使用与排障（runbook/）
+### 使用与排障（06-runbook/）
 
 - [LDAP新增用户手册](06-runbook/LDAP新增用户手册.md) — ① 在 phpLDAPadmin 建人（ou=people，DN 必须是 uid=…）   →   ② 把人塞进一个组（ou=groups）
 
-### 设计文档（design/）
+### 设计文档（08-design/）
 
 - [OpenLDAP目录](08-design/OpenLDAP目录.md) — 一套 LDAP 目录给全部业务系统提供认证与组级权限来源：4 个组、12 个账号，组内角色决定 GitLab/Harbor/ArgoCD/Son…
 

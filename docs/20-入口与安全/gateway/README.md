@@ -40,11 +40,11 @@ updated: 2026-12-13
 
 - [gateway-使用手册](03-usage/gateway-使用手册.md) — 加一个域名、改 upstream、nginx -t + reload 不中断
 
-### 使用与排障（runbook/）
+### 使用与排障（06-runbook/）
 
 - [流量走向与故障排查](06-runbook/流量走向与故障排查.md) — 出问题时不要从中间猜，按顺序做三件事：
 
-### 设计文档（design/）
+### 设计文档（08-design/）
 
 - [访问层与证书](08-design/访问层与证书.md) — 这是本方案里最需要解释的一条：
 

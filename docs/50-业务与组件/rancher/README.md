@@ -40,18 +40,18 @@ updated: 2026-12-13
 
 - [rancher-使用手册](03-usage/rancher-使用手册.md) — 看日志、进容器、改副本、webhook 挂了怎么救
 
-### 安装部署（install/）
+### 安装部署（02-install/）
 
 - [Rancher部署与汉化](02-install/Rancher部署与汉化.md) — Rancher 对 K8s 小版本卡得很死，装错大版本会直接不兼容。查支持矩阵后只剩一条线：
 
-### 使用与排障（runbook/）
+### 使用与排障（06-runbook/）
 
 - [Rancher使用手册](06-runbook/Rancher使用手册.md) — 浏览器输 https://rancher.corp.local。打不开按这个顺序查：
 
-### 版本升级（upgrade/）
+### 版本升级（04-upgrade/）
 
 - [Rancher-2.13.x升级](04-upgrade/Rancher-2.13.x升级.md) — helm upgrade + 禁用 --reuse-values；官方不支持降级，唯一退路是 etcd 快照
-### 回退方案（rollback/）
+### 回退方案（05-rollback/）
 
 - [Rancher-回退](05-rollback/Rancher-回退.md) — 官方不支持降级；分两档：chart 回退与 etcd 快照恢复（后者会回滚整个集群）
 

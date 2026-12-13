@@ -40,7 +40,7 @@ updated: 2026-12-13
 
 - [network-使用手册](03-usage/network-使用手册.md) — 查 IP 规划、验证 DNS、找 LB 地址、按层排连通性
 
-### 设计文档（design/）
+### 设计文档（08-design/）
 
 - [CI-CD网络流量](08-design/CI-CD网络流量.md) — 开发者 git push ──► GitLab(宿主 systemd, :80) ──► GitLab Runner(宿主 shell exec…
 
