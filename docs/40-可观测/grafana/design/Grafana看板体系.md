@@ -2,8 +2,8 @@
 title: Grafana 看板体系：从'有数据'到'能值班'
 service: grafana
 type: design
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 11.3.0
 status: active
 owner: 高晨光
 updated: 2026-12-13

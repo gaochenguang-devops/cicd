@@ -2,8 +2,8 @@
 title: Rancher 用户使用手册
 service: rancher
 type: runbook
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 2.13.3
 status: active
 owner: 高晨光
 updated: 2026-12-13

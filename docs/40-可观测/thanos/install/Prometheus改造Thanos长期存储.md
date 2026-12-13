@@ -2,8 +2,8 @@
 title: Prometheus 改造 Thanos 长期存储与全局查询
 service: thanos
 type: install
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 0.36.1
 status: active
 owner: 高晨光
 updated: 2026-12-13

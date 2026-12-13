@@ -2,8 +2,8 @@
 title: SonarQube + JFrog Artifactory 部署与 CI 接入手册
 service: sonarqube
 type: install
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 10.7
 status: active
 owner: 高晨光
 updated: 2026-12-11

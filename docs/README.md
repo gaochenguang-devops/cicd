@@ -11,7 +11,7 @@ updated: 2026-12-13
 
 # 文档索引（docs/）
 
-本目录共 **26 个产品 / 67 篇正文**，结构固定为 `docs/<域>/<产品>/<类型>/<文档>.md`，规范见 [`00-规范/文档归档架构规范.md`](00-规范/文档归档架构规范.md)。
+本目录共 **26 个产品 / 71 篇正文**，结构固定为 `docs/<域>/<产品>/<类型>/<文档>.md`，规范见 [`00-规范/文档归档架构规范.md`](00-规范/文档归档架构规范.md)。
 
 **目录只答「这份文档属于哪个产品」**。要按环境、按文档类型找，用下面三张索引表；表由 `scripts/docs/71-docs-audit.ps1` 校验，与目录不一致会报 ERROR。
 
@@ -70,7 +70,7 @@ updated: 2026-12-13
 | 类型 | 篇数 | 含义 | 覆盖的产品 |
 |---|---|---|---|
 | `install` | 11 | 从零到能访问 | alertmanager、argocd、elk、istio、jaeger、jenkins、nexus、openproject、rancher、sonarqube、thanos |
-| `upgrade` | 1 | 原来版本→目标版本 | argocd |
+| `upgrade` | 5 | 原来版本→目标版本 | argocd、elk、jenkins、openproject、rancher |
 | `runbook` | 13 | 怎么用、坏了怎么办 | artifactory、elk、gateway、istio、kubernetes、openldap、prometheus、rancher、release、storage |
 | `config` | 9 | 这个开关是干什么的 | alertmanager、argocd、istio、jenkins、kubernetes、otel、prometheus |
 | `design` | 22 | 为什么这么设计 | argocd、backup、design、gateway、grafana、harbor、jenkins、keycloak、network、openldap、otel、release、security |
@@ -79,7 +79,7 @@ updated: 2026-12-13
 **2026-12-13 补齐了全部 11 篇 `rollback`**，每篇都写清了「可回退 / 不可回退」的分界：
 `nexus`、`sonarqube`、`openproject`、`rancher`、`elk` 属于**只能恢复备份或前滚**（DB/索引格式单向），
 `jenkins` 的坑在插件不随镜像降级，`thanos` 的风险集中在 compactor 单实例。
-下一块短板是 `upgrade` 仍只有 ArgoCD 一篇，其余组件升级没有书面路径。
+**2026-12-13 补了 4 篇 `upgrade`**，选的是"升级最容易翻车"的四个（`jenkins` 插件单向、`elk` 四件必须齐平、`openproject` 迁移不可逆、`rancher` 不支持降级），每篇都写清「退路是什么、什么条件下必须停手」。`upgrade` 现在覆盖 5 个产品，剩下一批组件的升级路径仍是空缺。
 
 ---
 

@@ -2,8 +2,8 @@
 title: Jenkins 部署说明（192.168.200.12）
 service: jenkins
 type: install
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 2.592
 status: active
 owner: 高晨光
 updated: 2026-12-01

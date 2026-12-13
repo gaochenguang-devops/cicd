@@ -2,8 +2,8 @@
 title: ArgoCD 用 Helm Chart 部署应用
 service: argocd
 type: install
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 3.6.6
 status: active
 owner: 高晨光
 updated: 2026-12-10

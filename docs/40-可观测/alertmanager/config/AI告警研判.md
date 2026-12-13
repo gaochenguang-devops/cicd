@@ -2,8 +2,8 @@
 title: AI 告警研判与日志研判
 service: alertmanager
 type: config
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 0.27.0
 status: active
 owner: 高晨光
 updated: 2026-12-12

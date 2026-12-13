@@ -2,8 +2,8 @@
 title: Istio 服务网格：原理、安装与使用手册
 service: istio
 type: runbook
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 1.31.5
 status: active
 owner: 高晨光
 updated: 2026-12-11

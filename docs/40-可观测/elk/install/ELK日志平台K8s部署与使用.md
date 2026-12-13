@@ -2,8 +2,8 @@
 title: ELK 日志平台：K8s 部署、验收与使用
 service: elk
 type: install
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 8.15.3
 status: active
 owner: 高晨光
 updated: 2026-12-13

@@ -2,8 +2,8 @@
 title: CI/CD 逻辑与网络流量走向（现网实测版）
 service: network
 type: design
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 0.14.9
 status: active
 owner: 高晨光
 updated: 2026-12-13

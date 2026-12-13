@@ -2,8 +2,8 @@
 title: TargetDown 排查手册（istio-mesh 抓不到 15020）
 service: prometheus
 type: runbook
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 2.55.1
 status: active
 owner: 高晨光
 updated: 2026-12-13

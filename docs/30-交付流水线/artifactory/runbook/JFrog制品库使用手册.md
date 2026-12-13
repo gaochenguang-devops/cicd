@@ -2,8 +2,8 @@
 title: JFrog Artifactory 傻瓜式使用手册（本环境 192.168.200.12：30092）
 service: artifactory
 type: runbook
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 7.104.7
 status: active
 owner: 高晨光
 updated: 2026-12-11

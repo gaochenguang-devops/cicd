@@ -3,7 +3,7 @@ title: rancher 总览
 service: rancher
 type: design
 env: [all]
-version: all
+version: 2.13.3
 status: active
 owner: 高晨光
 updated: 2026-12-13
@@ -11,26 +11,24 @@ updated: 2026-12-13
 
 # rancher
 
-入口：**待填**　｜　命名空间：**待填**
+入口：`https://rancher.corp.local`　｜　命名空间：`cattle-system`
 
 ## 快速信息
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | 待填（对照 `manifests/` 里的镜像 tag） |
-| 部署清单 | `manifests/rancher/` 待确认 |
-| 依赖 | 待填 |
+| 当前版本 | v2.13.3（chart `rancher-2.13.3`） |
+| 部署清单 | `manifests/rancher/`、`scripts/rancher/` |
+| 依赖 | cert-manager、ingress-nginx、内置 fleet/turtles |
 | 备份覆盖 | 见 `10-平台基础/backup/design/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
 | 环境 | 部署清单 | 入口 | 备注 |
 |---|---|---|---|
-| dev | 待填 | | |
-| test | 待填 | | |
-| prod | 待填 | | |
-
-> 环境差异只写进本表，不要把同一篇文档复制成四份。
+| dev | 同 prod | 同 | 单集群共用，无独立实例 |
+| test | 同上 | 同上 | 同上 |
+| prod | 同上 | 同上 | Helm 部署；官方不支持降级，回退只能靠 etcd 快照 |
 
 ## 文档索引
 
@@ -42,6 +40,9 @@ updated: 2026-12-13
 
 - [Rancher使用手册](runbook/Rancher使用手册.md) — 浏览器输 https://rancher.corp.local。打不开按这个顺序查：
 
+### 版本升级（upgrade/）
+
+- [Rancher-2.13.x升级](upgrade/Rancher-2.13.x升级.md) — helm upgrade + 禁用 --reuse-values；官方不支持降级，唯一退路是 etcd 快照
 ### 回退方案（rollback/）
 
 - [Rancher-回退](rollback/Rancher-回退.md) — 官方不支持降级；分两档：chart 回退与 etcd 快照恢复（后者会回滚整个集群）

@@ -3,7 +3,7 @@ title: jenkins 总览
 service: jenkins
 type: design
 env: [all]
-version: all
+version: 2.592
 status: active
 owner: 高晨光
 updated: 2026-12-13
@@ -11,26 +11,24 @@ updated: 2026-12-13
 
 # jenkins
 
-入口：**待填**　｜　命名空间：**待填**
+入口：`https://jenkins.corp.local`　｜　命名空间：`jenkins`
 
 ## 快速信息
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | 待填（对照 `manifests/` 里的镜像 tag） |
-| 部署清单 | `manifests/jenkins/` 待确认 |
-| 依赖 | 待填 |
+| 当前版本 | 2.592（`jenkins:2.592-jdk25`） |
+| 部署清单 | `manifests/jenkins/` |
+| 依赖 | Keycloak OIDC、Harbor、GitLab、K8s API（agent Pod） |
 | 备份覆盖 | 见 `10-平台基础/backup/design/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
 | 环境 | 部署清单 | 入口 | 备注 |
 |---|---|---|---|
-| dev | 待填 | | |
-| test | 待填 | | |
-| prod | 待填 | | |
-
-> 环境差异只写进本表，不要把同一篇文档复制成四份。
+| dev | 同 prod | 同 | 单集群共用，无独立实例 |
+| test | 同上 | 同上 | 同上 |
+| prod | 同上 | 同上 | 单副本 `Recreate`，`JENKINS_HOME` 在 PVC `jenkins-home` 10Gi（宿主机 `/data/jenkins`） |
 
 ## 文档索引
 
@@ -52,6 +50,9 @@ updated: 2026-12-13
 - [Jenkins流水线](design/Jenkins流水线.md) — 一次成功构建的实际产出（build #6）：
 - [Jenkins主导CI-CD方案](design/Jenkins主导CI-CD方案.md) — 映射写死在共享库 deployService.groovy 的 envMap 里：传错值直接报错，避免"手滑把测试包打到生产"。
 
+### 版本升级（upgrade/）
+
+- [Jenkins-2.592.x升级](upgrade/Jenkins-2.592.x升级.md) — 线内 patch 升级；Recreate 单副本必停机，plugins/ 在 PVC 上不随镜像走，回退要镜像+插件同批退
 ### 回退方案（rollback/）
 
 - [Jenkins-回退](rollback/Jenkins-回退.md) — 难点在 JENKINS_HOME：插件升级单向，回退必须镜像+插件+配置同批回；含 /data/jenkins 备份与恢复命令

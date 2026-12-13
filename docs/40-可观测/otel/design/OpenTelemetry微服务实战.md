@@ -2,8 +2,8 @@
 title: OpenTelemetry 微服务实战：Go + Java + Python 三语言链路打通
 service: otel
 type: design
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 2.23.0
 status: active
 owner: 高晨光
 updated: 2026-12-13

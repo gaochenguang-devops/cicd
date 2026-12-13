@@ -2,8 +2,8 @@
 title: ArgoCD 忽略字段：让 HPA 管副本、Git 管其他
 service: argocd
 type: config
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 3.6.6
 status: active
 owner: 高晨光
 updated: 2026-12-13

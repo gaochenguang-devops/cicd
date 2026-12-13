@@ -2,8 +2,8 @@
 title: ELK 使用手册（傻瓜式）
 service: elk
 type: runbook
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 8.15.3
 status: active
 owner: 高晨光
 updated: 2026-12-11

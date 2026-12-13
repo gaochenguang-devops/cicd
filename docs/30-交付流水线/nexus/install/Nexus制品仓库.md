@@ -2,8 +2,8 @@
 title: Nexus 制品仓库（Maven 依赖源）
 service: nexus
 type: install
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: latest
 status: active
 owner: 高晨光
 updated: 2026-12-02

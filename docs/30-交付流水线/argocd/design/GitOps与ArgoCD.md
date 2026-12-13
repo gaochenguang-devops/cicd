@@ -2,8 +2,8 @@
 title: GitOps 流水线改造：清单与源码分家 + 三道门禁
 service: argocd
 type: design
-env: [all]                     # 待复核：适用环境
-version: all                   # 待复核：对应组件版本
+env: [dev, test, prod]
+version: 3.6.6
 status: active
 owner: 高晨光
 updated: 2026-12-13
