@@ -20,7 +20,7 @@ updated: 2026-12-13
 | 当前版本 | v1.32.13（containerd 2.4.2，Rocky Linux 10.2） |
 | 部署清单 | `manifests/infra/` |
 | 依赖 | containerd、calico v3.32.3、CoreDNS v1.11.3、metrics-server v0.7.2 |
-| 备份覆盖 | 见 `10-平台基础/backup/08-design/全栈备份与恢复方案.md` |
+| 备份覆盖 | 见 `10-平台基础/backup/08-设计/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
@@ -32,28 +32,32 @@ updated: 2026-12-13
 
 ## 文档索引
 
-### 说明（01-guide/）
+### 说明（01-说明/）
 
-- [kubernetes-说明](01-guide/kubernetes-说明.md) — 集群形态（单节点 pxe-boot-test-1）、核心对象、为什么单节点也要懂调度
+- [kubernetes-说明](01-说明/kubernetes-说明.md) — 集群形态（单节点 pxe-boot-test-1）、核心对象、为什么单节点也要懂调度
 
-### 使用（03-usage/）
+### 使用（03-使用/）
 
-- [kubernetes-使用手册](03-usage/kubernetes-使用手册.md) — 查 Pod、看事件、扩副本、排 CrashLoop 与 Pending
+- [kubernetes-使用手册](03-使用/kubernetes-使用手册.md) — 查 Pod、看事件、扩副本、排 CrashLoop 与 Pending
 
-### 使用与排障（06-runbook/）
+### 使用与排障（06-排障/）
 
-- [环境体检与容量基线](06-runbook/环境体检与容量基线.md) — 单节点集群 pxe-boot-test-1（16C / 36GiB / 64GiB 根盘）的定期体检结论。本文只记录实测数字和判据，不放"应该怎…
+- [环境体检与容量基线](06-排障/环境体检与容量基线.md) — 单节点集群 pxe-boot-test-1（16C / 36GiB / 64GiB 根盘）的定期体检结论。本文只记录实测数字和判据，不放"应该怎…
 
-### 配置说明（07-config/）
+### 配置说明（07-配置/）
 
-- [HPA自动扩缩容](07-config/HPA自动扩缩容.md) — 实测结果：
+- [HPA自动扩缩容](07-配置/HPA自动扩缩容.md) — 实测结果：
 
-### 关联与对接（09-interop/）
+### 关联与对接（09-对接/）
 
-- [kubernetes-对接](09-interop/kubernetes-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+- [kubernetes-对接](09-对接/kubernetes-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
+### 脚本（10-脚本/）
+
+- [脚本清单](10-脚本/README.md) — 5 个脚本：安装与变更 3 个、检查 2 个；含执行前提、逐条用途与最小示例
 
 ## 缺口
 
-- 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）
-- 无 `rollback/`：出问题没有回退路径
+- 无 `02-安装/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）
+- 无 `05-回退/`：出问题没有回退路径
 

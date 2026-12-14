@@ -37,12 +37,12 @@
 | Pod | **104 个**，全部 Running；可分配上限 110 → 密度 96% |
 | CPU 请求 / 限制 | 7.81 核（48%） / 48.3 核（301%，可超卖） |
 | 内存请求 / 限制 | 14.3 GiB（45%） / 47.1 GiB（150%） |
-| 入口域名 | **18 个** `*.corp.local` 经 nginx 网关（VIP `192.168.200.210`），其中 16 个正常、2 个 502 |
+| 入口域名 | **19 个** `*.corp.local` 经 nginx 网关（VIP `192.168.200.210`），全部通过 `expected-status.tsv` 回归 |
 | 镜像仓库 | Harbor `library` 34 个仓库、`trivy` 2 个；另有 Artifactory / Nexus 存制品与依赖 |
 | Git 仓库 | GitLab 4 个项目 / 16 个账号 |
 | 账号目录 | OpenLDAP 12 个人员条目（10 个 `uid=` + 2 个 `cn=`）、5 个组 |
 | 监控 | **39 个抓取目标（22 个 job），全部 up**；**12 组 69 条告警规则**；**13 张 Grafana 看板**；5 条告警在 firing |
-| 日志 / 链路 | Loki 索引 **30 个命名空间**；Tempo 有真实 trace（`order-service`）；Jaeger UI 在线 |
+| 日志 / 链路 | Loki 索引 **30 个命名空间**；Tempo 有真实 trace（`order-service`）；Jaeger UI 在线；**ELK 8.15.3 集群 green（39 主分片 / 80.7 万条日志）** |
 | 存储 | 17 个 PVC：16 个手工 static PV + 1 个 Longhorn 动态卷 |
 
 ### 1.2 已落地的能力（不是规划）
@@ -60,11 +60,11 @@
 
 ### 2.1 客户端准备（一次性）
 
-1. **hosts**：18 个域名指向 VIP `192.168.200.210`（Windows：`C:\Windows\System32\drivers\etc\hosts`）。
+1. **hosts**：19 个域名指向 VIP `192.168.200.210`（Windows：`C:\Windows\System32\drivers\etc\hosts`）。
 2. **信任内部 CA**：导入仓库根目录的 `corp-ca.crt`（`CORP Internal CA`）。
 3. 浏览器访问 `https://gitlab.corp.local`，点「Keycloak 统一登录」。
 
-完整步骤（Windows 证书导入、Host 头校验、421 排障）见 [`docs/01-入口与网络/访问层与证书.md`](docs/01-入口与网络/访问层与证书.md) 第 7 节。
+完整步骤（Windows 证书导入、Host 头校验、421 排障）见 [`docs/01-入口与网络/访问层与证书.md`](docs/20-入口与安全/gateway/08-设计/访问层与证书.md) 第 7 节。
 
 ### 2.2 本机跑命令
 
@@ -156,7 +156,7 @@ python scripts\tools\ssh_exec.py "curl -s -X POST -H 'Content-Type: application/
 | JFrog Artifactory OSS 7.104.7 | K8s `ns artifactory` | NodePort `30092` / `30100` | artifactory + db = 2 |
 | Sonatype Nexus 3 | K8s `ns nexus` | 经网关 `nexus.corp.local` | 1 |
 | OpenProject 15 | K8s `ns openproject` | 经网关 `openproject.corp.local` | web/worker/cron/cache/db = 5 |
-| podinfo / webapp | **已下线**（命名空间保留为空壳，网关路由仍在 → 502） | `podinfo.corp.local` / `webapp.corp.local` | 0 |
+| podinfo / webapp | **已下线**（网关 server 段、证书 SAN、探测目标均已移除，2026-12-12） | — | 0 |
 | maven-demo | K8s `ns dev-app` / `test-app` / `prod-app` | 经 Istio ingressgateway + NodePort | 1 / 1 / 2 |
 | otel-demo | K8s `ns otel-demo` | NodePort `30081` | api-gateway/order/payment/redis = 4 |
 | MetalLB v0.14.9 | K8s `ns metallb-system` | VIP 池 `192.168.200.200-215` | controller + speaker = 2 |
@@ -164,14 +164,17 @@ python scripts\tools\ssh_exec.py "curl -s -X POST -H 'Content-Type: application/
 | ingress-nginx v1.15.1 | K8s `ns ingress-nginx` | VIP `192.168.200.201` | 1 |
 | cert-manager v1.21.3 | K8s `ns cert-manager` | — | 3 |
 | Istio 1.31.5 | K8s `ns istio-system` | VIP `192.168.200.200` | istiod + ingressgateway = 2 |
+| Kiali v2.36.0（Istio UI） | K8s `ns istio-system` | 网关 `https://kiali.corp.local`（Basic Auth） | 1 |
 | Longhorn v1.12.2 | K8s `ns longhorn-system` | `longhorn.corp.local`（经 ingress-nginx） | 19 个 Pod |
 | Rancher v2.13.3 | K8s `ns cattle-*`（含 Fleet / Turtles / CAPI） | NodePort `32118`、`rancher.corp.local` | 8 个 Pod |
 | Prometheus / Alertmanager / Grafana | K8s `ns monitoring` | 经网关（Basic Auth） | 15 个 Pod |
 | Thanos（query/store/compactor + MinIO） | K8s `ns monitoring` | `thanos.corp.local`、NodePort `30097` | 4 |
 | Loki 3.2.1 / Tempo 2.6.1 | K8s `ns monitoring` | ClusterIP `:3100` / `:3200` | 各 1 |
+| Elasticsearch / Kibana / Logstash / Filebeat 8.15.3 | K8s `ns elk` | ES NodePort `30200`；Kibana 走网关 `https://kibana.corp.local`（ClusterIP，30601 已关） | 4 个 Pod |
 | Jaeger | K8s `ns tracing` | `jaeger.corp.local`、NodePort `30686` | 1 |
 | OTel Collector 0.160.0 | K8s `ns monitoring`（DaemonSet） | `:4317/4318` | 1 |
 | metrics-server v0.7.2 | K8s `ns kube-system` | ClusterIP | 1 |
+| HPA（autoscaling/v2） | `hpa-demo/cpu-burner`（演示 1~5）、`test-app/maven-demo`（1~3，CPU 70%） | — | 见 [`docs/05-组件与测试/HPA自动扩缩容.md`](docs/10-平台基础/kubernetes/07-配置/HPA自动扩缩容.md) |
 
 ### 3.3 四条链路
 
@@ -189,7 +192,7 @@ Jenkins 当前 4 个 job：`maven-demo-pipeline`（构建号已到 66）、`mave
 
 **A2. GitLab CI 链路（代码与 Runner 就绪，运行态已下线）**
 
-`push main` → `quality-gate` → `build-image`（podman → Harbor）→ `artifact-publish`（Artifactory）→ `update-manifest`（回写 `deploy` 分支）→ ArgoCD 同步。`root/podinfo` 的 `deploy` 分支仍在，Runner 仍注册为 `podinfo-shell-podman`；但 `ns podinfo` / `ns webapp` 已无工作负载，ArgoCD 也没有对应 Application，**这条链路当前不产生部署**。恢复方法见 [`docs/02-流水线与交付/CI-CD流水线.md`](docs/02-流水线与交付/CI-CD流水线.md)。
+`push main` → `quality-gate` → `build-image`（podman → Harbor）→ `artifact-publish`（Artifactory）→ `update-manifest`（回写 `deploy` 分支）→ ArgoCD 同步。`root/podinfo` 的 `deploy` 分支仍在，Runner 仍注册为 `podinfo-shell-podman`；但 `ns podinfo` / `ns webapp` 已无工作负载，ArgoCD 也没有对应 Application，**这条链路当前不产生部署**。恢复方法见 [`docs/02-流水线与交付/CI-CD流水线.md`](docs/30-交付流水线/jenkins/08-设计/CI-CD流水线.md)。
 
 **B. GitOps 链路（ArgoCD，2 个应用在管）**
 
@@ -249,8 +252,7 @@ Jaeger :16686 独立接收 trace，与 Tempo 并存用于对照
 | Alertmanager | `alertmanager.corp.local` | `alertmanager:9093` | 401（同上） |
 | Thanos | `thanos.corp.local` | `thanos-query:10902` | 401（同上） |
 | Grafana | `grafana.corp.local` | `grafana:3000` | 200（不叠 Basic，Grafana 自身登录） |
-| podinfo | `podinfo.corp.local` | `podinfo:80`（**Service 已不存在**） | **502** |
-| webapp | `webapp.corp.local` | `frontend:80`（**Service 已不存在**） | **502** |
+| longhorn | `longhorn.corp.local` | `longhorn-frontend:80` | 401（Basic Auth `monitoring`） |
 
 `longhorn.corp.local` 不走 nginx 网关，走 ingress-nginx（VIP `192.168.200.201`）：`curl -H "Host: longhorn.corp.local" http://192.168.200.210/` 会得到 421，这是预期的——421 只代表「该 Host 不属于这个网关」，不代表服务不可用。
 
@@ -271,6 +273,7 @@ Jaeger :16686 独立接收 trace，与 Tempo 并存用于对照
 | 30081 | otel-demo api-gateway | `otel-demo` |
 | 30881 | Nexus 8081 | `nexus` |
 | 30686 | Jaeger UI | `tracing` |
+| 30200 | Elasticsearch（原生 API） | `elk` |
 | 32118 | Rancher 443 | `cattle-system` |
 | 30780 / 30443 / 31972 | ingress-nginx 80 / 443 / metrics | `ingress-nginx` |
 | 31738 / 32092 | Istio ingressgateway 80 / 443 | `istio-system` |
@@ -309,11 +312,18 @@ GitLab 侧另有 16 个本地账号（`root`、`lead01`、`lead02`、`ops01/02`�
 
 新建权限组 / 分区：网页模板 `Corp: Permission Group` / `Generic: Organisational Unit`，或 `scripts/ldap/ldap-add-group.sh`、`ldap-add-ou.sh`。新组默认零权限，需在 GitLab、Harbor 项目成员、ArgoCD `policy.csv`、Sonar 组授权四处登记。
 
-逐步操作见 [`LDAP新增用户手册.md`](docs/03-身份与账号/LDAP新增用户手册.md)，机制与权限矩阵见 [`OpenLDAP目录.md`](docs/03-身份与账号/OpenLDAP目录.md)。
+逐步操作见 [`LDAP新增用户手册.md`](docs/20-入口与安全/openldap/06-排障/LDAP新增用户手册.md)，机制与权限矩阵见 [`OpenLDAP目录.md`](docs/20-入口与安全/openldap/08-设计/OpenLDAP目录.md)。
 
 ---
 
 ## 6. 凭据与安全
+
+> **全域安全防护**见 [`docs/06-安全与发布/全域安全防护方案.md`](docs/20-入口与安全/security/08-设计/全域安全防护方案.md)：34 个组件实测总账（NodePort 24 端口、ES 匿名可删索引、prod 无 mTLS、零备份）、六层架构、逐组件加固手册、P0 八项、六维巡检（当前基线 **5/120**）。
+> 巡检一条命令：`bash scripts/security/110-security-audit.sh`（只读，支持 `--json`）。
+>
+> **全栈备份与恢复**见 [`docs/06-安全与发布/全栈备份与恢复方案.md`](docs/10-平台基础/backup/08-设计/全栈备份与恢复方案.md)：15 个有状态组件的 RPO/RTO、分层备份（实测完整一份 **12G / 110s**，镜像层增量 **572K / 11s**）、6 个恢复场景、校验 21 项全过、临时库恢复演练（49 表/3 项目/47 仓库/82 制品）。
+> 备份落在一块独立的 100G 盘上（`/dev/sde` → LVM → `/backup`，95G XFS），与系统盘物理分离。
+> 备份一条命令：`bash scripts/backup/133-install-cron.sh`（装定时）或 `bash /root/bk/130.sh`（立即跑）。
 
 ### 6.1 `.env` 是唯一真实值来源（不入库）
 
@@ -339,7 +349,7 @@ python scripts\secrets\scan.py                        # 泄露扫描：SECRET �
 - **出公开仓前先生成匿名副本**（原仓库零改动）：
   `python scripts\secrets\scan.py --anonymize --outdir ..\cicd-public`（IP→`198.51.100.0/24`、`*.corp.local`→`*.example.com`、robot/账号名→通用名）。
 
-审计结论与处置记录见 [`凭据与泄露审计.md`](docs/06-安全与发布/凭据与泄露审计.md)。
+审计结论与处置记录见 [`凭据与泄露审计.md`](docs/20-入口与安全/security/08-设计/凭据与泄露审计.md)。
 
 ### 6.2 凭据变量清单（真实值只在 `.env`）
 
@@ -377,7 +387,7 @@ python scripts\secrets\scan.py                        # 泄露扫描：SECRET �
 | 网关 Basic Auth | 改 `ns gateway` 的 `gateway-basic-auth` → `rollout restart deploy/gateway` |
 | LDAP admin 口令 | `ns keycloak` 的 LDAP 联邦凭据 + Artifactory LDAP 配置 + `scripts/ldap/*` 的 `.env` |
 
-完整台账（三处凭据全量审计、待收敛动作、轮换 SOP）见 [`CI凭据治理.md`](docs/02-流水线与交付/CI凭据治理.md)。
+完整台账（三处凭据全量审计、待收敛动作、轮换 SOP）见 [`CI凭据治理.md`](docs/30-交付流水线/jenkins/07-配置/CI凭据治理.md)。
 
 ---
 
@@ -392,7 +402,7 @@ cicd/
 ├── .gitignore
 ├── .githooks/                      # pre-commit / pre-push 守卫
 ├── corp-ca.crt                     # 内部 CA 公钥证书（非私钥）
-├── docs/                           # 39 篇正文 + 索引，按 7 类组织
+├── docs/                           # 161 篇正文 + 27 个脚本目录，按「域/产品/类型」三层组织
 │   ├── README.md                   # 文档索引 + 阅读顺序 + 维护约定
 │   ├── 01-入口与网络/ 02-流水线与交付/ 03-身份与账号/ 04-可观测与告警/
 │   ├── 05-组件与测试/ 06-安全与发布/ 08-服务网格/
@@ -405,50 +415,50 @@ cicd/
 └── deploy/                         # kustomize base + overlays{dev,test,staging,prod}
 ```
 
-### 7.2 文档索引（39 篇）
+### 7.2 文档索引（精选，全量 161 篇见 [`docs/README.md`](docs/README.md)）
 
 | 分类 | 文档 | 一句话 |
 | --- | --- | --- |
-| 索引 | [`docs/README.md`](docs/README.md) | 7 类分类、阅读顺序、维护约定、审计记录 |
-| 01 入口与网络 | [`访问层与证书.md`](docs/01-入口与网络/访问层与证书.md) | VIP + 内部 CA + nginx 网关，域名路由与客户端接入 |
-| 01 入口与网络 | [`CI-CD网络流量.md`](docs/01-入口与网络/CI-CD网络流量.md) | 一次 push 的 9 步链路与四层网络走向，排障五步 |
-| 02 流水线与交付 | [`CI-CD流水线.md`](docs/02-流水线与交付/CI-CD流水线.md) | 4 个 stage 每一跳做什么、清单与踩坑 |
-| 02 流水线与交付 | [`GitOps与ArgoCD.md`](docs/02-流水线与交付/GitOps与ArgoCD.md) | `main`/`deploy` 分支模型、门禁、并发保护、回滚 |
-| 02 流水线与交付 | [`ArgoCD Helm部署.md`](docs/02-流水线与交付/ArgoCD%20Helm部署.md) | Helm 化 Application、values 分层与同步策略 |
-| 02 流水线与交付 | [`ArgoCD 版本升级.md`](docs/02-流水线与交付/ArgoCD%20版本升级.md) | v3.5→v3.6 升级路径、CRD 兼容与回滚 |
-| 02 流水线与交付 | [`部署与回滚.md`](docs/02-流水线与交付/部署与回滚.md) | 从裸机到 GitLab×ArgoCD 跑通的全记录、拓扑与容量 |
-| 02 流水线与交付 | [`Jenkins部署.md`](docs/02-流水线与交付/Jenkins部署.md) | Jenkins 部署、JCasC、OIDC 安全域、权限矩阵 |
-| 02 流水线与交付 | [`Jenkins流水线.md`](docs/02-流水线与交付/Jenkins流水线.md) | Pipeline + Shared Library、stage 划分、构建排障表 |
-| 02 流水线与交付 | [`Jenkins主导CI-CD方案.md`](docs/02-流水线与交付/Jenkins主导CI-CD方案.md) | 以 Jenkins 为唯一构建出口的完整方案与取舍 |
-| 02 流水线与交付 | [`Jenkins集成SonarQube.md`](docs/02-流水线与交付/Jenkins集成SonarQube.md) | 插件级接入：JCasC 声明 → webhook 回调 → 质量门禁阻断 |
-| 02 流水线与交付 | [`Helm部署与八阶段流水线.md`](docs/02-流水线与交付/Helm部署与八阶段流水线.md) | Helm chart 结构、8 阶段流水线、环境分层与审批 |
-| 02 流水线与交付 | [`Sonar与Artifactory.md`](docs/02-流水线与交付/Sonar与Artifactory.md) | 质量门禁 `cicd-gate`、制品上传与校验、故障速查 |
-| 02 流水线与交付 | [`JFrog制品库使用手册.md`](docs/02-流水线与交付/JFrog制品库使用手册.md) | 仓库布局、上传下载、build-info 与清理策略 |
-| 02 流水线与交付 | [`OpenProject部署与集成.md`](docs/02-流水线与交付/OpenProject部署与集成.md) | PG + web/worker/cron 部署、四项集成与角色映射 |
-| 02 流水线与交付 | [`镜像与制品拉取.md`](docs/02-流水线与交付/镜像与制品拉取.md) | Harbor / Artifactory / Nexus 三处归档与拉取命令 |
-| 02 流水线与交付 | [`CI凭据治理.md`](docs/02-流水线与交付/CI凭据治理.md) | 凭据审计、最小权限动作、轮换 SOP |
-| 02 流水线与交付 | [`流水线安全与构建监控.md`](docs/02-流水线与交付/流水线安全与构建监控.md) | 构建凭证隔离、构建时长/成功率指标接入 |
-| 03 身份与账号 | [`统一身份SSO-Keycloak.md`](docs/03-身份与账号/统一身份SSO-Keycloak.md) | realm/LDAP 联邦/OIDC client，逐服务对接与回滚 |
-| 03 身份与账号 | [`OpenLDAP目录.md`](docs/03-身份与账号/OpenLDAP目录.md) | 目录结构、组继承、权限矩阵、遗留条目清理 |
-| 03 身份与账号 | [`LDAP新增用户手册.md`](docs/03-身份与账号/LDAP新增用户手册.md) | 建号 → 入组 → 同步 → 验证 → 离职 |
-| 04 可观测与告警 | [`可观测性.md`](docs/04-可观测与告警/可观测性.md) | 组件与抓取矩阵、能力边界、黑盒探测 |
-| 04 可观测与告警 | [`告警规则体系.md`](docs/04-可观测与告警/告警规则体系.md) | 12 组 69 条规则的判定逻辑、阈值依据与误报治理 |
-| 04 可观测与告警 | [`告警接入.md`](docs/04-可观测与告警/告警接入.md) | 路由/分组/抑制、钉钉加签接入与 errcode 排障 |
-| 04 可观测与告警 | [`Grafana看板体系.md`](docs/04-可观测与告警/Grafana看板体系.md) | 13 张看板职责、provisioning 机制、首页全局筛选 |
-| 04 可观测与告警 | [`OpenTelemetry可观测性.md`](docs/04-可观测与告警/OpenTelemetry可观测性.md) | Collector 拓扑、OTLP 接入、资源属性规范 |
-| 04 可观测与告警 | [`OpenTelemetry微服务实战.md`](docs/04-可观测与告警/OpenTelemetry微服务实战.md) | 三语言微服务的埋点、跨服务 trace 与 RED 指标 |
-| 04 可观测与告警 | [`Prometheus改造Thanos长期存储.md`](docs/04-可观测与告警/Prometheus改造Thanos长期存储.md) | sidecar→MinIO→store→query→compactor 与回滚 |
-| 04 可观测与告警 | [`企业微信告警接入教程.md`](docs/04-可观测与告警/企业微信告警接入教程.md) | 复用 wechat-bridge，把 critical 接进企业微信 |
-| 04 可观测与告警 | [`AI告警研判.md`](docs/04-可观测与告警/AI告警研判.md) | Ollama + 宿主网关：告警旁路研判、日志归因、模型坑 |
-| 05 组件与测试 | [`Nexus制品仓库.md`](docs/05-组件与测试/Nexus制品仓库.md) | 仓库创建、Maven settings、proxy/release 策略 |
-| 05 组件与测试 | [`Rancher部署与汉化.md`](docs/05-组件与测试/Rancher部署与汉化.md) | Helm 安装、证书、汉化与 Fleet 接入 |
-| 05 组件与测试 | [`Rancher使用手册.md`](docs/05-组件与测试/Rancher使用手册.md) | 集群导入、项目/角色、应用商店与日常操作 |
-| 05 组件与测试 | [`Jaeger分布式追踪.md`](docs/05-组件与测试/Jaeger分布式追踪.md) | Badger 存储、OTLP 接收、UI 检索与采样 |
-| 05 组件与测试 | [`节点磁盘扩容与容器存储迁移.md`](docs/05-组件与测试/节点磁盘扩容与容器存储迁移.md) | 加盘 → LVM → containerd 目录迁移的完整步骤 |
-| 06 安全与发布 | [`凭据与泄露审计.md`](docs/06-安全与发布/凭据与泄露审计.md) | 扫描处置、暴露面、钩子、匿名化、轮换优先级 |
-| 06 安全与发布 | [`发布冻结与基线操作手册.md`](docs/06-安全与发布/发布冻结与基线操作手册.md) | 冻结/解冻/打基线/回滚 4 条命令 + 例外通道 |
-| 08 服务网格 | [`Istio服务网格.md`](docs/08-服务网格/Istio服务网格.md) | 安装、注入、mTLS、路由/灰度/故障注入验证 |
-| 08 服务网格 | [`Istio服务网格手册.md`](docs/08-服务网格/Istio服务网格手册.md) | 日常操作：VirtualService/DestinationRule/Gateway 模板 |
+| 索引 | [`docs/README.md`](docs/README.md) | 7 个域、27 个产品单元、三张索引表（按服务/按环境/按类型）+ 审计记录 |
+| 01 入口与网络 | [`访问层与证书.md`](docs/20-入口与安全/gateway/08-设计/访问层与证书.md) | VIP + 内部 CA + nginx 网关，域名路由与客户端接入 |
+| 01 入口与网络 | [`CI-CD网络流量.md`](docs/10-平台基础/network/08-设计/CI-CD网络流量.md) | 一次 push 的 9 步链路与四层网络走向，排障五步 |
+| 02 流水线与交付 | [`CI-CD流水线.md`](docs/30-交付流水线/jenkins/08-设计/CI-CD流水线.md) | 4 个 stage 每一跳做什么、清单与踩坑 |
+| 02 流水线与交付 | [`GitOps与ArgoCD.md`](docs/30-交付流水线/argocd/08-设计/GitOps与ArgoCD.md) | `main`/`deploy` 分支模型、门禁、并发保护、回滚 |
+| 02 流水线与交付 | [`ArgoCD Helm部署.md`](docs/30-交付流水线/argocd/02-安装/ArgoCD-Helm部署.md) | Helm 化 Application、values 分层与同步策略 |
+| 02 流水线与交付 | [`ArgoCD 版本升级.md`](docs/30-交付流水线/argocd/04-升级/ArgoCD-3.6.6升级.md) | v3.5→v3.6 升级路径、CRD 兼容与回滚 |
+| 02 流水线与交付 | [`部署与回滚.md`](docs/30-交付流水线/release/06-排障/部署与回滚.md) | 从裸机到 GitLab×ArgoCD 跑通的全记录、拓扑与容量 |
+| 02 流水线与交付 | [`Jenkins部署.md`](docs/30-交付流水线/jenkins/02-安装/Jenkins部署.md) | Jenkins 部署、JCasC、OIDC 安全域、权限矩阵 |
+| 02 流水线与交付 | [`Jenkins流水线.md`](docs/30-交付流水线/jenkins/08-设计/Jenkins流水线.md) | Pipeline + Shared Library、stage 划分、构建排障表 |
+| 02 流水线与交付 | [`Jenkins主导CI-CD方案.md`](docs/30-交付流水线/jenkins/08-设计/Jenkins主导CI-CD方案.md) | 以 Jenkins 为唯一构建出口的完整方案与取舍 |
+| 02 流水线与交付 | [`Jenkins集成SonarQube.md`](docs/30-交付流水线/jenkins/07-配置/Jenkins集成SonarQube.md) | 插件级接入：JCasC 声明 → webhook 回调 → 质量门禁阻断 |
+| 02 流水线与交付 | [`Helm部署与八阶段流水线.md`](docs/30-交付流水线/jenkins/08-设计/Helm部署与八阶段流水线.md) | Helm chart 结构、8 阶段流水线、环境分层与审批 |
+| 02 流水线与交付 | [`Sonar与Artifactory.md`](docs/30-交付流水线/sonarqube/02-安装/Sonar与Artifactory.md) | 质量门禁 `cicd-gate`、制品上传与校验、故障速查 |
+| 02 流水线与交付 | [`JFrog制品库使用手册.md`](docs/30-交付流水线/artifactory/06-排障/JFrog制品库使用手册.md) | 仓库布局、上传下载、build-info 与清理策略 |
+| 02 流水线与交付 | [`OpenProject部署与集成.md`](docs/50-业务与组件/openproject/02-安装/OpenProject部署与集成.md) | PG + web/worker/cron 部署、四项集成与角色映射 |
+| 02 流水线与交付 | [`镜像与制品拉取.md`](docs/30-交付流水线/harbor/08-设计/镜像与制品拉取.md) | Harbor / Artifactory / Nexus 三处归档与拉取命令 |
+| 02 流水线与交付 | [`CI凭据治理.md`](docs/30-交付流水线/jenkins/07-配置/CI凭据治理.md) | 凭据审计、最小权限动作、轮换 SOP |
+| 02 流水线与交付 | [`流水线安全与构建监控.md`](docs/30-交付流水线/jenkins/08-设计/流水线安全与构建监控.md) | 构建凭证隔离、构建时长/成功率指标接入 |
+| 03 身份与账号 | [`统一身份SSO-Keycloak.md`](docs/20-入口与安全/keycloak/08-设计/统一身份SSO-Keycloak.md) | realm/LDAP 联邦/OIDC client，逐服务对接与回滚 |
+| 03 身份与账号 | [`OpenLDAP目录.md`](docs/20-入口与安全/openldap/08-设计/OpenLDAP目录.md) | 目录结构、组继承、权限矩阵、遗留条目清理 |
+| 03 身份与账号 | [`LDAP新增用户手册.md`](docs/20-入口与安全/openldap/06-排障/LDAP新增用户手册.md) | 建号 → 入组 → 同步 → 验证 → 离职 |
+| 04 可观测与告警 | [`可观测性.md`](docs/40-可观测/design/08-设计/可观测性.md) | 组件与抓取矩阵、能力边界、黑盒探测 |
+| 04 可观测与告警 | [`告警规则体系.md`](docs/40-可观测/prometheus/07-配置/告警规则体系.md) | 12 组 69 条规则的判定逻辑、阈值依据与误报治理 |
+| 04 可观测与告警 | [`告警接入.md`](docs/40-可观测/alertmanager/02-安装/告警接入.md) | 路由/分组/抑制、钉钉加签接入与 errcode 排障 |
+| 04 可观测与告警 | [`Grafana看板体系.md`](docs/40-可观测/grafana/08-设计/Grafana看板体系.md) | 13 张看板职责、provisioning 机制、首页全局筛选 |
+| 04 可观测与告警 | [`OpenTelemetry可观测性.md`](docs/40-可观测/otel/08-设计/OpenTelemetry可观测性.md) | Collector 拓扑、OTLP 接入、资源属性规范 |
+| 04 可观测与告警 | [`OpenTelemetry微服务实战.md`](docs/40-可观测/otel/08-设计/OpenTelemetry微服务实战.md) | 三语言微服务的埋点、跨服务 trace 与 RED 指标 |
+| 04 可观测与告警 | [`Prometheus改造Thanos长期存储.md`](docs/40-可观测/thanos/02-安装/Prometheus改造Thanos长期存储.md) | sidecar→MinIO→store→query→compactor 与回滚 |
+| 04 可观测与告警 | [`企业微信告警接入教程.md`](docs/40-可观测/alertmanager/07-配置/企业微信告警接入教程.md) | 复用 wechat-bridge，把 critical 接进企业微信 |
+| 04 可观测与告警 | [`AI告警研判.md`](docs/40-可观测/alertmanager/07-配置/AI告警研判.md) | Ollama + 宿主网关：告警旁路研判、日志归因、模型坑 |
+| 05 组件与测试 | [`Nexus制品仓库.md`](docs/30-交付流水线/nexus/02-安装/Nexus制品仓库.md) | 仓库创建、Maven settings、proxy/release 策略 |
+| 05 组件与测试 | [`Rancher部署与汉化.md`](docs/50-业务与组件/rancher/02-安装/Rancher部署与汉化.md) | Helm 安装、证书、汉化与 Fleet 接入 |
+| 05 组件与测试 | [`Rancher使用手册.md`](docs/50-业务与组件/rancher/06-排障/Rancher使用手册.md) | 集群导入、项目/角色、应用商店与日常操作 |
+| 05 组件与测试 | [`Jaeger分布式追踪.md`](docs/40-可观测/jaeger/02-安装/Jaeger分布式追踪.md) | Badger 存储、OTLP 接收、UI 检索与采样 |
+| 05 组件与测试 | [`节点磁盘扩容与容器存储迁移.md`](docs/10-平台基础/storage/06-排障/节点磁盘扩容与容器存储迁移.md) | 加盘 → LVM → containerd 目录迁移的完整步骤 |
+| 06 安全与发布 | [`凭据与泄露审计.md`](docs/20-入口与安全/security/08-设计/凭据与泄露审计.md) | 扫描处置、暴露面、钩子、匿名化、轮换优先级 |
+| 06 安全与发布 | [`发布冻结与基线操作手册.md`](docs/30-交付流水线/release/06-排障/发布冻结与基线操作手册.md) | 冻结/解冻/打基线/回滚 4 条命令 + 例外通道 |
+| 08 服务网格 | [`Istio服务网格.md`](docs/60-服务网格/istio/02-安装/Istio服务网格.md) | 安装、注入、mTLS、路由/灰度/故障注入验证 |
+| 08 服务网格 | [`Istio服务网格手册.md`](docs/60-服务网格/istio/06-排障/Istio服务网格手册.md) | 日常操作：VirtualService/DestinationRule/Gateway 模板 |
 
 ### 7.3 manifests 目录（104 个文件）
 
@@ -571,7 +581,7 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 
 `/data` 合计 20G，前几位：`harbor` 15G、`jenkins` 985M、`mysql-ha` 805M、`backups` 793M、`thanos` 471M、`artifactory` 466M、`sonarqube` 406M、`monitoring` 268M。
 
-> 容器存储已从根盘迁到独立 100G 数据盘（`/var/lib/containerd`），根盘压力从 82% 降到 69%。扩容与迁移过程见 [`节点磁盘扩容与容器存储迁移.md`](docs/05-组件与测试/节点磁盘扩容与容器存储迁移.md)。
+> 容器存储已从根盘迁到独立 100G 数据盘（`/var/lib/containerd`），根盘压力从 82% 降到 69%。扩容与迁移过程见 [`节点磁盘扩容与容器存储迁移.md`](docs/10-平台基础/storage/06-排障/节点磁盘扩容与容器存储迁移.md)。
 
 ### 9.2 内存与 CPU
 
@@ -615,7 +625,7 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 | Longhorn | v1.12.2（默认 SC） |
 | Rancher | v2.13.3（Fleet v0.14.3、Turtles v0.25.4、CAPI v1.10.6） |
 | 监控栈 | Prometheus v2.55.1、Alertmanager v0.27.0、kube-state-metrics 2.14.0、node-exporter v1.8.1、blackbox-exporter v0.25.0、Grafana **11.3.0** |
-| 日志 / 链路 | Loki 3.2.1、Tempo 2.6.1、Jaeger（`tracing` ns）、OTel Collector contrib 0.160.0 |
+| 日志 / 链路 | Loki 3.2.1、Tempo 2.6.1、Jaeger（`tracing` ns）、OTel Collector contrib 0.160.0、**ELK 8.15.3**（ES/Kibana/Logstash/Filebeat，`ns elk`） |
 | 长期存储 | Thanos v0.36.1（query/store/compactor）+ MinIO |
 | 网关 | nginx 1.27-alpine（ConfigMap 驱动，2 副本） |
 | 业务应用 | maven-demo `1.0.66-1125220f4d83`（prod-app / maven-gitops-dev / maven-gitops-test），dev-app 保留 `1.0.64` 与 `1.0.65` 做 Istio 灰度对比；otel-demo 三语言 `1.0.0` |
@@ -627,14 +637,14 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 
 按影响面排序，全部为 2026-12-10 实测确认的现存问题。
 
-1. **告警最后一跳断了（最高优先级）**：Alertmanager 默认 `receiver: aiops` 指向 `http://192.168.200.12:8095/alert`，而 `:8095` 当前**无监听**，`curl` 返回 `000`。后果是 69 条规则算得出来、`AlertmanagerNotifyFailing` 也一直 firing，但没有任何一条告警真正送达人。三条修复路径：拉起宿主 `aiops-gateway` 服务 / 把默认 receiver 切 `wechat-ops` / 切 `email-ops`（需先填 SMTP）。
-2. **两个入口域名是死的**：`podinfo.corp.local` 与 `webapp.corp.local` 返回 502，因为 `ns podinfo` / `ns webapp` 已无任何工作负载，而网关配置与证书 SAN 仍保留这两条。要么恢复负载，要么从 gateway CM 与证书里删掉，避免探测长期误报（`EntryProbeFailed` 正在 firing）。
+1. ~~**告警最后一跳断了（最高优先级）**~~ **已修（2026-12-12）**：`route.receiver` 从从未部署的 `aiops`（`192.168.200.12:8095`，无监听 + token 未替换）改到 `dingtalk-ops` → `dingtalk-bridge.monitoring:8080`，实测钉钉 `errcode=0` + 邮件到达。`aiops` 定义保留但不再被引用。
+2. ~~**两个入口域名是死的**~~ **已修（2026-12-12）**：`podinfo` / `webapp` 的网关 server 段、证书 SAN、`/etc/hosts`、CoreDNS zone、blackbox 探测目标全部摘除，`EntryProbeFailed` 随之恢复。
 3. **仓库与集群配置漂移**：`manifests/gateway/20-nginx-config.yaml` 只有 14 个 server 段，集群 CM 已有 18 段（多 `openproject` / `nexus` / `rancher` / `jaeger`）。直接 `kubectl apply` 仓库文件会把 4 个域名的路由删掉。
-4. **单节点全栈，无高可用**：控制面、GitLab、Harbor、Keycloak、Prometheus 全单实例；节点重启即全站中断。Pod 密度已 96%，再加组件会撞 `max-pods=110`。
+4. **单节点全栈，无高可用**：控制面、GitLab、Harbor、Keycloak、Prometheus 全单实例；节点重启即全站中断。Pod 密度原为 110/110（撞 `max-pods`），2026-12-12 已把 kubelet `maxPods` 调到 250（当前 110 个 Pod，占用 44%）。
 5. **存储双轨且 Longhorn 未收敛**：16 个 PVC 仍绑 `local-*` hostPath PV（迁移节点要同步 `/data`），只有 Jaeger 用了 Longhorn；且单节点下 Longhorn 默认 3 副本导致卷 `degraded`，应把 `default-replica-count` 改为 1。
 6. **备份只有目录，没有调度证据**：`/data/backups` 793M，但未见 CronJob / systemd timer 在做定期备份，更没做过恢复演练。这是单节点环境下最该补的一项。
 7. **GitLab CI 链路运行态下线**：`root/podinfo` 的 `deploy` 分支、Runner、`repo-overlay/.gitlab-ci.yml` 都在，但容器侧无负载、ArgoCD 无对应 Application。当前实际发版走 Jenkins + Helm。
-8. **LDAP 目录有越权遗留**：Base 下直接建了 `cn=test` 组（不在 `ou=groups`），`cn=gao fei` 的 DN 含空格，另有一个中文名条目编码异常。经 Keycloak 会带出非预期组。清理步骤见 [`OpenLDAP目录.md`](docs/03-身份与账号/OpenLDAP目录.md) 2.3。
+8. **LDAP 目录有越权遗留**：Base 下直接建了 `cn=test` 组（不在 `ou=groups`），`cn=gao fei` 的 DN 含空格，另有一个中文名条目编码异常。经 Keycloak 会带出非预期组。清理步骤见 [`OpenLDAP目录.md`](docs/20-入口与安全/openldap/08-设计/OpenLDAP目录.md) 2.3。
 9. **Artifactory OSS 限制**：无 OIDC、无 REST 建仓、无法按仓库授权（`/api/security/*` 返回 Pro-only），只能继续用 `admin` + LDAP 直连。
 10. **TLS 只到入口层**：客户端到 VIP 是 https，集群内部仍是明文（Pod 间 http、LDAP 389）。另外 Alertmanager 的 SMTP 仍是 `smtp.example.com` 占位，即使把默认 receiver 切到 `email-ops` 也发不出去。
 11. **监控自身无 HA 且保留期短**：Prometheus 单副本、`retention.time=1w`（186687 条序列），历史靠 Thanos 转存 MinIO；Prometheus 挂掉期间指标不落盘。

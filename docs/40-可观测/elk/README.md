@@ -20,7 +20,7 @@ updated: 2026-12-13
 | 当前版本 | 8.15.3（ES/Kibana/Logstash/Filebeat 同版本） |
 | 部署清单 | `manifests/elk/` |
 | 依赖 | Longhorn（PVC `data-elasticsearch-0` 10Gi）、Filebeat DaemonSet |
-| 备份覆盖 | 见 `10-平台基础/backup/08-design/全栈备份与恢复方案.md` |
+| 备份覆盖 | 见 `10-平台基础/backup/08-设计/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
@@ -32,33 +32,37 @@ updated: 2026-12-13
 
 ## 文档索引
 
-### 说明（01-guide/）
+### 说明（01-说明/）
 
-- [elk-说明](01-guide/elk-说明.md) — Filebeat→Logstash→ES→Kibana 四层结构与版本齐平要求
+- [elk-说明](01-说明/elk-说明.md) — Filebeat→Logstash→ES→Kibana 四层结构与版本齐平要求
 
-### 使用（03-usage/）
+### 使用（03-使用/）
 
-- [elk-使用手册](03-usage/elk-使用手册.md) — 搜日志、逐层配置详解、磁盘满导致只读怎么救
+- [elk-使用手册](03-使用/elk-使用手册.md) — 搜日志、逐层配置详解、磁盘满导致只读怎么救
 
-### 安装部署（02-install/）
+### 安装部署（02-安装/）
 
-- [ELK日志平台K8s部署与使用](02-install/ELK日志平台K8s部署与使用.md) — 集群里原本已经有一套 Loki + OTel Collector（monitoring 命名空间），它不是被替换掉的。两者定位不同，本方案是并行…
+- [ELK日志平台K8s部署与使用](02-安装/ELK日志平台K8s部署与使用.md) — 集群里原本已经有一套 Loki + OTel Collector（monitoring 命名空间），它不是被替换掉的。两者定位不同，本方案是并行…
 
-### 使用与排障（06-runbook/）
+### 使用与排障（06-排障/）
 
-- [ELK使用手册](06-runbook/ELK使用手册.md) — 一句话记住分工：Filebeat 决定采什么，Logstash 决定长什么样，ES 决定怎么存和怎么查，Kibana 决定怎么看。
+- [ELK使用手册](06-排障/ELK使用手册.md) — 一句话记住分工：Filebeat 决定采什么，Logstash 决定长什么样，ES 决定怎么存和怎么查，Kibana 决定怎么看。
 
-### 版本升级（04-upgrade/）
+### 版本升级（04-升级/）
 
-- [ELK-8.15.x升级](04-upgrade/ELK-8.15.x升级.md) — ES/Kibana/Logstash/Filebeat 四件必须齐平；单节点无滚动，冷停 + 卷快照；无 snapshot 仓库只能卷级备份
+- [ELK-8.15.x升级](04-升级/ELK-8.15.x升级.md) — ES/Kibana/Logstash/Filebeat 四件必须齐平；单节点无滚动，冷停 + 卷快照；无 snapshot 仓库只能卷级备份
 
-### 回退方案（05-rollback/）
+### 回退方案（05-回退/）
 
-- [ELK-回退](05-rollback/ELK-回退.md) — 日志数据可弃，回退优先保可用：回镜像 + 删除不兼容索引；Kibana saved objects 导出导入
+- [ELK-回退](05-回退/ELK-回退.md) — 日志数据可弃，回退优先保可用：回镜像 + 删除不兼容索引；Kibana saved objects 导出导入
 
-### 关联与对接（09-interop/）
+### 关联与对接（09-对接/）
 
-- [elk-对接](09-interop/elk-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+- [elk-对接](09-对接/elk-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
+### 脚本（10-脚本/）
+
+- [脚本清单](10-脚本/README.md) — 3 个脚本：安装与变更 2 个、检查 1 个；含执行前提、逐条用途与最小示例
 
 ## 缺口
 

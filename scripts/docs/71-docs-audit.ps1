@@ -25,9 +25,9 @@ function S([string]$m) { if (-not $Brief) { Write-Host "`n== $m ==" -ForegroundC
 # 类型语义名（front-matter 的 type 值）与目录名（带两位序号前缀）
 $Types = @('guide','install','usage','upgrade','rollback','runbook','config','design','interop')
 $TypeDirMap = [ordered]@{
-    '01-guide'='guide'; '02-install'='install'; '03-usage'='usage'; '04-upgrade'='upgrade'
-    '05-rollback'='rollback'; '06-runbook'='runbook'; '07-config'='config'; '08-design'='design'
-    '09-interop'='interop'
+    '01-说明'='guide'; '02-安装'='install'; '03-使用'='usage'; '04-升级'='upgrade'
+    '05-回退'='rollback'; '06-排障'='runbook'; '07-配置'='config'; '08-设计'='design'
+    '09-对接'='interop'
 }
 $allMd = Get-ChildItem -Path $DocsRoot -Recurse -Filter *.md -File
 $rel = { param($f) $f.FullName.Substring($DocsRoot.Length + 1) -replace '\\','/' }
@@ -53,6 +53,7 @@ $noFm = @()
 foreach ($f in $allMd) {
     $r = & $rel $f
     if ($r -like '00-规范/*') { continue }
+    if ($r -like '*/10-脚本/README.md') { continue }  # 脚本清单不是文档，不做 front-matter 校验
     $fm = Get-FrontMatter $f.FullName
     if (-not $fm) { $noFm += $r; continue }
     foreach ($k in 'service','type','status','updated') {
@@ -94,7 +95,7 @@ foreach ($f in $allMd) {
     if ($segs.Count -lt 3) { W "$r 不在 <域>/<服务>/<类型>/ 结构里"; continue }
     if ($f.Name -eq 'README.md') { continue }  # <域>/<产品>/README.md 是产品入口，只有三段
     $typeSeg = $segs[2]
-    if (-not $TypeDirMap.Contains($typeSeg)) { W "$r 第 3 层是 '$typeSeg'，不是合法类型目录（须为 01-guide~08-design）" }
+    if (-not $TypeDirMap.Contains($typeSeg)) { W "$r 第 3 层是 '$typeSeg'，不是合法类型目录（须为 01-说明~09-对接、10-脚本）" }
     else {
         $fm = Get-FrontMatter $f.FullName
         $want = $TypeDirMap[$typeSeg]
@@ -103,6 +104,16 @@ foreach ($f in $allMd) {
         }
     }
     if ($segs.Count -gt 4) { W "$r 超过四层（允许的例外只有 middleware/<组件>）" }
+}
+
+# ---------- 3b 脚本目录清单 ----------
+S "3b 10-脚本 目录清单"
+$scriptDirs = Get-ChildItem -Path $DocsRoot -Recurse -Directory | Where-Object { $_.Name -eq '10-脚本' }
+foreach ($d in $scriptDirs) {
+    $dRel = $d.FullName.Substring($DocsRoot.Length + 1) -replace '\\','/'
+    if (-not (Test-Path -LiteralPath (Join-Path $d.FullName 'README.md'))) { W "$dRel 缺脚本清单 README.md" }
+    $files = Get-ChildItem -LiteralPath $d.FullName -File | Where-Object { $_.Name -ne 'README.md' }
+    if ($files.Count -eq 0) { W "$dRel 目录为空（只有 README）" }
 }
 
 # ---------- 4 服务 README ----------
@@ -122,8 +133,8 @@ foreach ($d in $serviceDirs) {
 # ---------- 5 install/rollback 缺口 ----------
 S "5 有安装无回退（上线裸奔）"
 foreach ($d in $serviceDirs) {
-    $hasInstall = Get-ChildItem -Path $d.FullName -Recurse -Directory -Filter '02-install' -ErrorAction SilentlyContinue
-    $hasRollback = Get-ChildItem -Path $d.FullName -Recurse -Directory -Filter '05-rollback' -ErrorAction SilentlyContinue
+    $hasInstall = Get-ChildItem -Path $d.FullName -Recurse -Directory -Filter '02-安装' -ErrorAction SilentlyContinue
+    $hasRollback = Get-ChildItem -Path $d.FullName -Recurse -Directory -Filter '05-回退' -ErrorAction SilentlyContinue
     if ($hasInstall -and -not $hasRollback) {
         $script:Warn++
         Write-Host "  WARN  $(($d.FullName.Substring($DocsRoot.Length + 1)) -replace '\\','/') 有 install 无 rollback" -ForegroundColor Yellow

@@ -81,7 +81,7 @@ $MapText = @'
 
 # 图片目录整目录搬迁：旧目录|新目录
 $DirMapText = @'
-04-可观测与告警/images/elk|40-可观测/elk/images
+04-可观测与告警/图片/elk|40-可观测/elk/images
 04-可观测与告警/images|40-可观测/otel/images
 05-组件与测试/images|50-业务与组件/rancher/images
 08-服务网格/images|60-服务网格/istio/images

@@ -20,7 +20,7 @@ updated: 2026-12-13
 | 当前版本 | openldap 1.5.0；phpLDAPadmin 0.9.0 |
 | 部署清单 | `scripts/ldap/` |
 | 依赖 | 宿主机 podman、`/data/openldap` |
-| 备份覆盖 | 见 `10-平台基础/backup/08-design/全栈备份与恢复方案.md` |
+| 备份覆盖 | 见 `10-平台基础/backup/08-设计/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
@@ -32,28 +32,32 @@ updated: 2026-12-13
 
 ## 文档索引
 
-### 说明（01-guide/）
+### 说明（01-说明/）
 
-- [openldap-说明](01-guide/openldap-说明.md) — Base DN dc=corp,dc=local、OU 结构、podman 部署、只读同步给 Keycloak
+- [openldap-说明](01-说明/openldap-说明.md) — Base DN dc=corp,dc=local、OU 结构、podman 部署、只读同步给 Keycloak
 
-### 使用（03-usage/）
+### 使用（03-使用/）
 
-- [openldap-使用手册](03-usage/openldap-使用手册.md) — 加人、改密码、加组、phpLDAPadmin 操作
+- [openldap-使用手册](03-使用/openldap-使用手册.md) — 加人、改密码、加组、phpLDAPadmin 操作
 
-### 使用与排障（06-runbook/）
+### 使用与排障（06-排障/）
 
-- [LDAP新增用户手册](06-runbook/LDAP新增用户手册.md) — ① 在 phpLDAPadmin 建人（ou=people，DN 必须是 uid=…）   →   ② 把人塞进一个组（ou=groups）
+- [LDAP新增用户手册](06-排障/LDAP新增用户手册.md) — ① 在 phpLDAPadmin 建人（ou=people，DN 必须是 uid=…）   →   ② 把人塞进一个组（ou=groups）
 
-### 设计文档（08-design/）
+### 设计文档（08-设计/）
 
-- [OpenLDAP目录](08-design/OpenLDAP目录.md) — 一套 LDAP 目录给全部业务系统提供认证与组级权限来源：4 个组、12 个账号，组内角色决定 GitLab/Harbor/ArgoCD/Son…
+- [OpenLDAP目录](08-设计/OpenLDAP目录.md) — 一套 LDAP 目录给全部业务系统提供认证与组级权限来源：4 个组、12 个账号，组内角色决定 GitLab/Harbor/ArgoCD/Son…
 
-### 关联与对接（09-interop/）
+### 关联与对接（09-对接/）
 
-- [openldap-对接](09-interop/openldap-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+- [openldap-对接](09-对接/openldap-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
+### 脚本（10-脚本/）
+
+- [脚本清单](10-脚本/README.md) — 3 个脚本：安装与变更 1 个、检查 2 个；含执行前提、逐条用途与最小示例
 
 ## 缺口
 
-- 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）
-- 无 `rollback/`：出问题没有回退路径
+- 无 `02-安装/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）
+- 无 `05-回退/`：出问题没有回退路径
 

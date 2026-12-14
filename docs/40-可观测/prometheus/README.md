@@ -20,7 +20,7 @@ updated: 2026-12-13
 | 当前版本 | v2.55.1 |
 | 部署清单 | `manifests/monitoring/` |
 | 依赖 | kube-state-metrics 2.14.0、node-exporter、blackbox-exporter 0.25.0、Thanos sidecar |
-| 备份覆盖 | 见 `10-平台基础/backup/08-design/全栈备份与恢复方案.md` |
+| 备份覆盖 | 见 `10-平台基础/backup/08-设计/全栈备份与恢复方案.md` |
 
 ## 环境矩阵
 
@@ -32,28 +32,32 @@ updated: 2026-12-13
 
 ## 文档索引
 
-### 说明（01-guide/）
+### 说明（01-说明/）
 
-- [prometheus-说明](01-guide/prometheus-说明.md) — 指标采集 + 告警判定，3 天本地保留
+- [prometheus-说明](01-说明/prometheus-说明.md) — 指标采集 + 告警判定，3 天本地保留
 
-### 使用（03-usage/）
+### 使用（03-使用/）
 
-- [prometheus-使用手册](03-usage/prometheus-使用手册.md) — 查指标、加 target、无损 reload、改告警规则
+- [prometheus-使用手册](03-使用/prometheus-使用手册.md) — 查指标、加 target、无损 reload、改告警规则
 
-### 使用与排障（06-runbook/）
+### 使用与排障（06-排障/）
 
-- [TargetDown排查手册](06-runbook/TargetDown排查手册.md) — kubectl get pods -A -o json | python3 -c '
+- [TargetDown排查手册](06-排障/TargetDown排查手册.md) — kubectl get pods -A -o json | python3 -c '
 
-### 配置说明（07-config/）
+### 配置说明（07-配置/）
 
-- [告警规则体系](07-config/告警规则体系.md) — 写规则最容易犯的错不是写错表达式，而是写了一堆永远不会触发的规则。所以这次重建按三条硬约束来：
+- [告警规则体系](07-配置/告警规则体系.md) — 写规则最容易犯的错不是写错表达式，而是写了一堆永远不会触发的规则。所以这次重建按三条硬约束来：
 
-### 关联与对接（09-interop/）
+### 关联与对接（09-对接/）
 
-- [prometheus-对接](09-interop/prometheus-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+- [prometheus-对接](09-对接/prometheus-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
+
+### 脚本（10-脚本/）
+
+- [脚本清单](10-脚本/README.md) — 2 个脚本：安装与变更 1 个、检查 1 个；含执行前提、逐条用途与最小示例
 
 ## 缺口
 
-- 无 `02-install/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）
-- 无 `rollback/`：出问题没有回退路径
+- 无 `02-安装/`：说明与使用已齐，仍缺从零装机步骤（新环境要照 `manifests/` 手搭）
+- 无 `05-回退/`：出问题没有回退路径
 
