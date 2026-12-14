@@ -214,45 +214,73 @@ bootstrap.memory_lock: true          # 锁内存，防 swap 抖动
 | JVM 堆 `-Xms/-Xmx` | 堆大小 | 设为容器内存的 50%，且 ≤ 31G |
 | `ES_JAVA_OPTS` | 同上 | 本环境 `-Xms1g -Xmx1g` |
 
-**ILM 策略（必须配，否则 10Gi 几天就满）**：
+**ILM 策略（本环境已配好，先核实再动手）**：
+
+> ⚠️ 本环境 `xpack.security.enabled=false`（见 `manifests/elk/10-elasticsearch.yaml` 第 81 行），
+> **所有命令都不需要 Basic 认证参数**。加了反而说明你不清楚这套环境的状态。
+>
+> 另外注意：本文部分历史命令沿用了 `-u elastic:$ELASTIC_PASSWORD` 的写法，
+> 在本环境（security 已关）**多余但无害**，直接去掉即可。
 
 ```bash
-# 建策略：7 天删
-kubectl -n elk exec elasticsearch-0 -- curl -s -u elastic:$ELASTIC_PASSWORD -X PUT \
+# ① 先确认现状：策略在不在、ILM 服务是否在跑
+kubectl -n elk exec elasticsearch-0 -- curl -s 'localhost:9200/_ilm/policy/k8s-logs-7d?pretty'
+kubectl -n elk exec elasticsearch-0 -- curl -s 'localhost:9200/_ilm/status?pretty'
+#    期望：{"operation_mode":"RUNNING"}
+
+# ② 看某个索引挂在哪个阶段
+kubectl -n elk exec elasticsearch-0 -- curl -s 'localhost:9200/k8s-logs-2026.12.14/_ilm/explain?pretty'
+```
+
+本环境实际策略 `k8s-logs-7d` 是 **hot 设优先级 + delete 7 天删除**，索引按天由 Logstash 创建
+（`index => "k8s-logs-%{+YYYY.MM.dd}"`），**没有用 rollover**——按天切索引已经达到了同样效果。
+
+要新建一个策略时（换个名字，别覆盖在用的）：
+
+```bash
+# 建策略：hot 只设优先级、7 天后删除
+kubectl -n elk exec elasticsearch-0 -- curl -s -X PUT \
   'localhost:9200/_ilm/policy/logs-7d' -H 'Content-Type: application/json' -d '{
   "policy": {"phases": {
-    "hot":    {"actions": {"rollover": {"max_primary_shard_size": "5gb", "max_age": "1d"}}},
+    "hot":    {"actions": {"set_priority": {"priority": 100}}},
     "delete": {"min_age": "7d", "actions": {"delete": {}}}
   }}}'
 
-# 挂到模板
-kubectl -n elk exec elasticsearch-0 -- curl -s -u elastic:$ELASTIC_PASSWORD -X PUT \
+# 挂到模板（只影响模板创建出来的新索引，已有索引要单独 PUT _settings）
+kubectl -n elk exec elasticsearch-0 -- curl -s -X PUT \
   'localhost:9200/_index_template/logs-template' -H 'Content-Type: application/json' -d '{
   "index_patterns": ["logs-*"],
-  "template": {"settings": {"index.lifecycle.name": "logs-7d",
-                            "number_of_shards": 1, "number_of_replicas": 0}}}'
+  "template": {"settings": {"number_of_shards": 1, "number_of_replicas": 0,
+                            "lifecycle": {"name": "logs-7d"}}}}'
 ```
 
 | 项 | 作用 |
 |---|---|
-| `rollover` | 到 5GB 或 1 天就切新索引 |
-| `delete min_age: 7d` | 7 天后自动删 |
+| `delete min_age: 7d` | 索引**创建**满 7 天后自动删（按天索引等价于"保留 7 天"） |
+| `set_priority` | 给索引打优先级，恢复时优先恢复重要的 |
 | `number_of_replicas: 0` | 单节点必须 0，否则永远 yellow 且白占空间 |
+
+> 想用 rollover（按大小切）的话，`index` 必须是 `logs-000001` 这种序列形式，
+> 而当前 Logstash 输出的是按天索引名，**两者不兼容**——别看到教程就照抄。
 
 **磁盘满了怎么救**（ES 会自动置只读）：
 
 ```bash
-# ① 删最老的索引
-kubectl -n elk exec elasticsearch-0 -- curl -s -u elastic:$ELASTIC_PASSWORD -X DELETE 'localhost:9200/logs-app-2026.12.01'
+# ① 删最老的索引（先看会删什么）
+kubectl -n elk exec elasticsearch-0 -- curl -s 'localhost:9200/_cat/indices/k8s-logs-*?h=index,pri.store.size&s=index' | head -3
+kubectl -n elk exec elasticsearch-0 -- curl -s -X DELETE 'localhost:9200/k8s-logs-2026.12.01'
 
 # ② 解除只读
-kubectl -n elk exec elasticsearch-0 -- curl -s -u elastic:$ELASTIC_PASSWORD -X PUT \
+kubectl -n elk exec elasticsearch-0 -- curl -s -X PUT \
   'localhost:9200/_all/_settings' -H 'Content-Type: application/json' \
-  -d '{"index.blocks.read_only_allow_delete": null}'
+  -d '{"index":{"blocks":{"read_only_allow_delete":null}}}'
 
 # ③ 确认恢复写入
-kubectl -n elk exec elasticsearch-0 -- curl -s -u elastic:$ELASTIC_PASSWORD 'localhost:9200/_cat/indices?v' | tail -3
+kubectl -n elk exec elasticsearch-0 -- curl -s 'localhost:9200/_cat/indices?v' | tail -3
 ```
+
+> 容量到底能撑多久、要不要扩 PVC，见
+> [`elk-elasticsearch-操作与容量规划.md`](elk-elasticsearch-操作与容量规划.md) 第 7 节（带本环境实测数字）。
 
 ### 3.4 Kibana：决定「怎么展示」
 
