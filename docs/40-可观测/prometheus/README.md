@@ -6,7 +6,7 @@ env: [all]
 version: 2.55.1
 status: active
 owner: Morning
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # prometheus
@@ -52,9 +52,13 @@ updated: 2026-12-13
 
 - [prometheus-对接](09-对接/prometheus-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
 
-### 脚本（10-脚本/）
+### 脚本（11-脚本/）
 
-- [脚本清单](10-脚本/README.md) — 2 个脚本：安装与变更 1 个、检查 1 个；含执行前提、逐条用途与最小示例
+- [脚本清单](11-脚本/README.md) — 2 个脚本：安装与变更 1 个、检查 1 个；含执行前提、逐条用途与最小示例
+
+### 运维（10-运维/）
+
+- [prometheus-运维手册](10-运维/prometheus-运维手册.md) — target 掉线排查、规则热加载、序列基数与 retention
 
 ## 缺口
 

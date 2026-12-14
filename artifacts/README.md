@@ -11,7 +11,7 @@
 
 ```bash
 # 结构 + manifest 字段 + md5 逐条比对
-bash docs/30-交付流水线/release/10-脚本/release-verify.sh artifacts/maven-demo-1.0.74-73e98b6a77cd.tar.gz
+bash docs/30-交付流水线/release/11-脚本/release-verify.sh artifacts/maven-demo-1.0.74-73e98b6a77cd.tar.gz
 ```
 
 看到 `结论：PASS=13 FAIL=0` 即为完整包。

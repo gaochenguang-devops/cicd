@@ -6,7 +6,7 @@ env: [all]
 version: 0.27.0
 status: active
 owner: Morning
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # alertmanager
@@ -57,9 +57,13 @@ updated: 2026-12-13
 
 - [alertmanager-对接](09-对接/alertmanager-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
 
-### 脚本（10-脚本/）
+### 脚本（11-脚本/）
 
-- [脚本清单](10-脚本/README.md) — 3 个脚本：安装与变更 2 个、检查 1 个；含执行前提、逐条用途与最小示例
+- [脚本清单](11-脚本/README.md) — 3 个脚本：安装与变更 2 个、检查 1 个；含执行前提、逐条用途与最小示例
+
+### 运维（10-运维/）
+
+- [alertmanager-运维手册](10-运维/alertmanager-运维手册.md) — Watchdog 常驻含义、路由与静默、通知通道验证
 
 ## 缺口
 

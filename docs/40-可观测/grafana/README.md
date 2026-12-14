@@ -6,7 +6,7 @@ env: [all]
 version: 11.3.0
 status: active
 owner: Morning
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # grafana
@@ -48,9 +48,13 @@ updated: 2026-12-13
 
 - [grafana-对接](09-对接/grafana-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
 
-### 脚本（10-脚本/）
+### 脚本（11-脚本/）
 
-- [脚本清单](10-脚本/README.md) — 3 个脚本：安装与变更 1 个、检查 2 个；含执行前提、逐条用途与最小示例
+- [脚本清单](11-脚本/README.md) — 3 个脚本：安装与变更 1 个、检查 2 个；含执行前提、逐条用途与最小示例
+
+### 运维（10-运维/）
+
+- [grafana-运维手册](10-运维/grafana-运维手册.md) — 数据源健康、面板空白排查、大 ConfigMap 的 server-side apply
 
 ## 缺口
 

@@ -6,7 +6,7 @@ env: [all]
 version: 1.12.2
 status: active
 owner: Morning
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # storage
@@ -49,9 +49,13 @@ updated: 2026-12-13
 
 - [storage-对接](09-对接/storage-对接.md) — 上下游与对端地址、认证方式、断了什么症状、逐条自检命令
 
-### 脚本（10-脚本/）
+### 脚本（11-脚本/）
 
-- [脚本清单](10-脚本/README.md) — 3 个脚本：安装与变更 3 个、检查 0 个；含执行前提、逐条用途与最小示例
+- [脚本清单](11-脚本/README.md) — 3 个脚本：安装与变更 3 个、检查 0 个；含执行前提、逐条用途与最小示例
+
+### 运维（10-运维/）
+
+- [storage-运维手册](10-运维/storage-运维手册.md) — PV/PVC 巡检、Longhorn degraded 处理、Released PV 清理、磁盘水位
 
 ## 缺口
 
