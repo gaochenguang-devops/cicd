@@ -42,7 +42,7 @@
 | 镜像仓库 | Harbor `library` 34 个仓库、`trivy` 2 个；另有 Artifactory / Nexus 存制品与依赖 |
 | Git 仓库 | GitLab 4 个项目 / 16 个账号 |
 | 账号目录 | OpenLDAP 12 个人员条目（10 个 `uid=` + 2 个 `cn=`）、5 个组 |
-| 监控 | **41 个抓取目标全部 up**；**67 条告警规则**；**12 张 Grafana 看板**；firing 1 条 = `Watchdog`（常驻，代表告警链路活着） |
+| 监控 | **41 个抓取目标全部 up**；**66 条告警规则 / 12 组**；**12 张 Grafana 看板**；firing **0 条**（`Watchdog` 心跳已于 2026-12-14 删除） |
 | 日志 | **ELK 8.15.3**（ES + Kibana + Logstash + Filebeat）集群 green：**25 个索引 / 229 万条文档 / 41 主分片**；Loki 已缩容到 0 |
 | 链路 | **Jaeger v2.23.0** 收到真实 trace（OTel Collector → OTLP gRPC，实测能查到 api-gateway → `order-service` 的 `POST /orders` 子 span）；Tempo 已缩容到 0 |
 | 存储 | 18 个 PVC：17 个手工 static PV + 1 个 Longhorn 动态卷 |

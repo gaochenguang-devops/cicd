@@ -62,7 +62,7 @@ updated: 2026-12-14
 
 ### 运维（10-运维/）
 
-- [alertmanager-运维手册](10-运维/alertmanager-运维手册.md) — Watchdog 常驻含义、路由与静默、通知通道验证
+- [alertmanager-运维手册](10-运维/alertmanager-运维手册.md) — 路由与静默、通知通道验证、`Watchdog` 心跳已于 2026-12-14 删除的说明
 
 ## 缺口
 

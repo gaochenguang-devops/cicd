@@ -21,7 +21,8 @@ paths: manifests/monitoring/30-alertmanager.yaml
 | 路由树（route）、receiver、抑制规则 | 告警规则本身（`prometheus/`） |
 | 静默（silence）、分组 | 业务是否真的有问题 |
 | 钉钉/邮件通道 | 钉钉群与邮件服务器 |
-| `Watchdog` 心跳 | — |
+| 钉钉/邮件通道 | — |
+| ~~`Watchdog` 心跳~~（2026-12-14 已删除，见 §3） | — |
 
 ## 2. 每天 5 分钟巡检
 
@@ -29,15 +30,30 @@ paths: manifests/monitoring/30-alertmanager.yaml
 | --- | --- | --- | --- | --- |
 | 1 | Pod | `kubectl -n monitoring get pod -l app=alertmanager` | 1/1 | — |
 | 2 | 状态 | `curl -s http://alertmanager.monitoring.svc.cluster.local:9093/api/v2/status \| jq .cluster.status` | `ready` | `disabled` 也正常（单实例） |
-| 3 | 当前告警 | `curl -s .../api/v2/alerts \| jq '[.[] \| select(.status.state=="active")] \| length'` | 通常 1（`Watchdog`） | 多了逐条看 |
+| 3 | 当前告警 | `curl -s .../api/v2/alerts \| jq '[.[] \| select(.status.state=="active")] \| length'` | **0**（正常时） | 多了逐条看 |
 | 4 | 静默 | `curl -s .../api/v2/silences \| jq '[.[] \| select(.status.state=="active")] \| length'` | 0 或已知的几条 | 有忘记摘的静默会导致真告警被吞 |
 | 5 | 通道 | 手工发一条测试告警（§5） | 钉钉群/邮箱收到 | 见 §6 |
 
-## 3. `Watchdog` 是什么，为什么一直 firing
+## 3. `Watchdog` 已删除（2026-12-14）
 
-`Watchdog` 是一条**永远 firing 的死信告警**，设计意图是：只要它能一路走到 Alertmanager 并被 receiver 收到，就证明"Prometheus → Alertmanager → 通知通道"这条链是通的。
+`Watchdog` 曾是规则组 `corp-heartbeat` 里的一条**永远 firing 的死信告警**（`expr: vector(1)`），设计意图是：只要它能一路走到 Alertmanager 并被 receiver 收到，就证明"Prometheus → Alertmanager → 通知通道"这条链是通的。
 
-**所以看到它 firing 不是故障**，反而是好消息。判断告警链路是否健康，看它就行。
+**实际运行下来弊大于利**：它 100% 时间处于 firing，Grafana 告警面板、AM 告警列表、每次巡检的"当前告警数"永远是 1，交接时总要解释一遍"这不是故障"。真正的链路故障已有 `AlertmanagerDown`（`up{job="alertmanager"} == 0`）兜底。
+
+**删掉的三处**：
+
+1. `31-corp-rules.yaml` 的 `corp-heartbeat` 组（规则数 67 → **66**，组数 13 → **12**）
+2. `40-alertmanager.yaml` 里 `matchers: ['alertname="Watchdog"']` 的专用子路由
+3. 各文档里的期望值（"当前告警数"应为 **0**）
+
+**想验证链路时不要加回规则**，用一次性测试告警代替：
+
+```bash
+kubectl -n monitoring exec deploy/alertmanager -- amtool alert add TestHeartbeat \
+  alertname=TestHeartbeat severity=info --alertmanager.url=http://localhost:9093
+```
+
+钉钉群收到即说明链路通；它会随 `resolve_timeout: 5m` 自动过期，不留残留。
 
 ## 4. 当前路由结构
 
@@ -87,7 +103,7 @@ curl -s -X DELETE .../api/v2/silence/<silenceID>
 
 ## 6. 通道不通怎么查
 
-> **2026-12-14 起没有「通知失败」这条告警了**：原 `AlertmanagerNotifyFailing` 已从 `corp-rules.yml` 删除（自指悖论 + 钉钉 IP 白名单长期抖动，取舍见 `prometheus/07-配置/告警规则体系.md` §8）。所以**通道不通不再会自动报警**，只能靠下面三条自己发现：① `Watchdog` 连续 2 小时没出现；② `alertmanager_notifications_failed_total` 在涨；③ 日志出现 `Notify attempt failed`。
+> **2026-12-14 起没有「通知失败」这条告警了**：原 `AlertmanagerNotifyFailing` 已从 `corp-rules.yml` 删除（自指悖论 + 钉钉 IP 白名单长期抖动，取舍见 `prometheus/07-配置/告警规则体系.md` §8）。同日 `Watchdog` 心跳也一并删除（见 §3）。所以**通道不通不再会自动报警**，只能靠下面两条自己发现：① `alertmanager_notifications_failed_total` 在涨；② 日志出现 `Notify attempt failed`。想主动确认时用 §3 末尾的一次性 `amtool alert add` 测试。
 
 ```bash
 # 钉钉桥
@@ -129,7 +145,7 @@ kubectl -n monitoring exec deploy/prometheus -c prometheus -- wget -qO- \
 | `send_mail_dedup()`：按 `sha1(主题+正文)` 做 600s 窗口去重，**先记 seen 再发** | 同一条告警 10 分钟内只尝试投递一次；失败也记，避免每次重试都重拨 SMTP | 连发两次同 payload，第二次响应含 `"deduped": true` |
 | SMTP 失败后熔断 600s（`MAIL_BACKOFF_SEC`），期间只跳过不重拨 | 断开「刷屏 → 被 QQ 临时封 → 解封 → 再刷屏」的循环 | 失败后日志出现 `→ 熔断 600s`，随后响应 `reason` 为 `mail backoff …` |
 | 钉钉**配置类永久错误**（`310000/300001/400013/400101/400102`）返回 200 | IP 白名单这类错误重试一万次也不会成功，返回 200 让 AM 停止重试，不再刷日志和 SMTP | 日志出现 `permanent failure errcode=310000，已停止 AM 重试` |
-| `JenkinsBuildSlow` 表达式加 `unless on (jenkins_job) (…last_build_result == 0)` | 失败构建不再同时报「慢」，同一件事只发一条 | 规则 reload 后 firing 从 3 条降到 2 条（`JenkinsBuildFailed` + `Watchdog`） |
+| `JenkinsBuildSlow` 表达式加 `unless on (jenkins_job) (…last_build_result == 0)` | 失败构建不再同时报「慢」，同一件事只发一条 | 规则 reload 后 firing 从 3 条降到 2 条（`JenkinsBuildFailed` + `Watchdog`）；`Watchdog` 同日删除后只剩 1 条 |
 
 **邮件失败的真实性质（实测，2026-12-14）**：不是配置错、也不是授权码永久失效，而是**QQ 邮箱对高频发信的临时风控**。同一份代码在打补丁前后各测一次：高频重试期间 `login` 阶段被直接断开（`SMTPServerDisconnected`），停止重试约 20 分钟后 `smtplib` 又能正常 `sent`。所以「邮件发不出去」是**结果**，起因还是重试放大——把重试止住，通道自己就恢复了。
 
@@ -161,7 +177,7 @@ s.ehlo(); print(s.login(os.environ['SMTP_USER'],os.environ['SMTP_PASS']))"
 | 项 | 当前 | 说明 |
 | --- | --- | --- |
 | 副本 | 1 | 单实例，挂了告警不丢（Prometheus 会重试），但没有兜底 |
-| 告警量 | 通常 1 条（Watchdog） | 突发时会涨 |
+| 告警量 | 通常 **0 条**（心跳已删） | 突发时会涨 |
 | 静默 | 应保持 0 | 残留静默会吞告警 |
 
 ## 9. 例行维护
@@ -181,4 +197,4 @@ s.ehlo(); print(s.login(os.environ['SMTP_USER'],os.environ['SMTP_PASS']))"
 | 收到重复告警 | 看 `repeat_interval` | 默认 4h，需要调 |
 | 钉钉群没消息 | `logs deploy/dingtalk-bridge` | token 失效 / 桥挂了 |
 | 告警刷屏 | `/api/v2/alerts` 按 alertname 聚合 | 缺抑制规则或 `for:` 太短 |
-| `Watchdog` 消失 | `/api/v2/alerts` | **这是真问题**，链路断了 |
+| 收到 `TestHeartbeat` 测试告警 | 钉钉群 | 正常应收到；收不到说明钉钉→bridge 断了 |

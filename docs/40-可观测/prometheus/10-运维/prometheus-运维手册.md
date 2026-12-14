@@ -12,7 +12,7 @@ paths: manifests/monitoring/
 
 # Prometheus 运维手册
 
-> 指标的唯一采集与告警引擎：**41 个抓取目标全 up、67 条告警规则**。它挂了不会让业务中断，但你会立刻失去所有告警能力，而且 Grafana 的指标图全部断在挂掉的那一刻。
+> 指标的唯一采集与告警引擎：**41 个抓取目标全 up、66 条告警规则 / 12 组**。它挂了不会让业务中断，但你会立刻失去所有告警能力，而且 Grafana 的指标图全部断在挂掉的那一刻。
 
 ## 1. 运维边界
 
@@ -29,8 +29,8 @@ paths: manifests/monitoring/
 | --- | --- | --- | --- | --- |
 | 1 | Pod | `kubectl -n monitoring get pod -l app=prometheus` | 1/1 | 重启就断图，看 OOM |
 | 2 | target 健康 | `curl -s http://prometheus.monitoring.svc.cluster.local:9090/api/v1/targets \| jq '[.data.activeTargets[] \| select(.health!="up")] \| length'` | **0** | 非 0 见 §4 |
-| 3 | 规则数 | `curl -s .../api/v1/rules \| jq '[.data.groups[].rules[]] \| length'` | 67 | 变少 = 规则文件没加载 |
-| 4 | 现在 firing 几条 | `curl -s .../api/v1/alerts \| jq '[.data.alerts[] \| select(.state=="firing")] \| length'` | 1（就是 `Watchdog`） | 多出来逐条看 |
+| 3 | 规则数 | `curl -s .../api/v1/rules \| jq '[.data.groups[].rules[]] \| length'` | 66（12 组） | 变少 = 规则文件没加载 |
+| 4 | 现在 firing 几条 | `curl -s .../api/v1/alerts \| jq '[.data.alerts[] \| select(.state=="firing")] \| length'` | **0** | 多于 0 逐条看 |
 | 5 | TSDB 大小 | `kubectl -n monitoring exec <pod> -- du -sh /prometheus` | 稳定增长，不突增 | 突增看序列基数 |
 | 6 | remote-write | `curl -s .../api/v1/status/runtimeinfo` 或看日志 | 无 `remote write` 报错 | Thanos 接收端挂了 |
 
@@ -42,7 +42,7 @@ paths: manifests/monitoring/
 | 保留期 | `retention.time=1w` |
 | 序列数 | 约 18.7 万 |
 | 抓取目标 | 41（kubelet / cAdvisor / ksm / node-exporter / 各产品 / blackbox / 业务 Pod） |
-| 告警规则 | 67 条，分布在多个 `PrometheusRule` |
+| 告警规则 | 66 条 / 12 组（CM `prometheus-rules` 的 `corp-rules.yml`） |
 
 ## 4. target 掉了怎么查（最高频）
 
@@ -87,7 +87,7 @@ curl -s http://10.98.134.245:9090/api/v1/rules | jq '[.data.groups[].rules[]] | 
 | 用 `expr` 里的 `> 0` 而不是 `== 1` | 浮点精度 |
 | 单位写进告警名（`HighCPU` → `CPUUsageHigh`） | 便于抑制与分组 |
 | `severity` 只用 `critical` / `warning` / `info` | Alertmanager 路由依赖它 |
-| 加了 `Watchdog` 类心跳 | 用来验证"告警链路活着" |
+| ~~加了 `Watchdog` 类心跳~~ | **2026-12-14 已删除**：常驻 firing 只是噪音，链路故障由 `AlertmanagerDown` 兜底 |
 
 ## 7. 日志与指标
 

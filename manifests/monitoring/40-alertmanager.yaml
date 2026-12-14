@@ -27,16 +27,10 @@ data:
       group_interval: 2m
       repeat_interval: 4h
       routes:
-        # 心跳：每小时一条，唯一目的就是证明链路活着。
-        # 钉钉是当前唯一真正能送达人的通道，所以心跳必须走它。
-        # 【2026-12-14】原来这里还有一条 `continue: true` → wechat-ops 的双发路由，
-        # 企业微信通道整体移除后一并删掉，否则 Alertmanager 会因找不到 receiver 拒绝加载配置
-        # （receiver 未定义是硬错误，不是告警，整个 AM 会起不来）。
-        - matchers: ['alertname="Watchdog"']
-          receiver: dingtalk-ops
-          group_wait: 5s
-          group_interval: 5m
-          repeat_interval: 1h
+        # 【2026-12-14】心跳路由已删除：原来这里是 alertname="Watchdog" → dingtalk-ops，
+        # group_wait 5s / repeat_interval 1h，每小时推一条"链路还活着"。
+        # 对应的 corp-heartbeat 规则同日已从 31-corp-rules.yaml 移除，再留着就是死配置。
+        # 同一批还删了 continue: true → wechat-ops 的双发路由（企业微信通道整体下线的连带项）。
 
         # critical：走钉钉，并把重复间隔压到 30 分钟（warning 仍按外层 4h）。
         - matchers: ['severity="critical"']

@@ -683,8 +683,8 @@ data:
           #     只能留在 Prometheus 页面/AM API 里，实际收不到；
           #  ② 本环境钉钉群机器人配了 IP 白名单，出口 IP 一变就 errcode=310000 全量失败，
           #     而邮件出口偶发 "Connection unexpectedly closed"，于是长期 critical 抖动。
-          # 通知链路是否活着，改由 corp-heartbeat 的 Watchdog 心跳证明（每小时一条，
-          # 连续 2 小时收不到就是断了，见 corp-heartbeat 组）。排查命令：
+          # 通知链路是否活着：心跳告警（原 corp-heartbeat/Watchdog）已于 2026-12-14 删除，
+          # 现在只靠 AlertmanagerDown 兜底，外加人工判断「钉钉群长时间一条消息都没有」。排查命令：
           #   kubectl -n monitoring exec deploy/prometheus -c prometheus -- \
           #     wget -qO- http://127.0.0.1:9090/api/v1/query\?query=rate\(alertmanager_notifications_failed_total\[10m\]\)
 
@@ -795,15 +795,17 @@ data:
               summary: "构建健康度低：{{ $labels.jenkins_job }} = {{ $value }}"
               description: "该任务近期成功率不足一半，说明失败是持续性的（不是偶发）。先修最近一次失败原因，再看是否门禁/依赖问题。"
 
-      # ══ 13. 心跳（2026-12-13 新增）═══════════════════════════════════════════════
-      # 常 firing，唯一作用：证明「规则求值 → Alertmanager → bridge → 人」整条链路没断。
-      # 它不响才是问题：超过 2 小时没收到心跳 = 中间有断点，比任何自监控指标都可靠。
-      - name: corp-heartbeat
-        rules:
-          - alert: Watchdog
-            expr: vector(1)
-            labels: {severity: none}
-            annotations:
-              summary: "告警链路心跳（本告警应长期 firing）"
-              description: "每小时应收到一次；超过 2 小时没有，说明 Alertmanager / bridge / 钉钉之间有断点。"
+      # ══ 13. 心跳：已于 2026-12-14 按运维要求删除 ═════════════════════════════════
+      # 原 corp-heartbeat 组里的 Watchdog（expr: vector(1)，常驻 firing，每小时推一条钉钉）
+      # 用来证明「规则求值 → Alertmanager → bridge → 人」整条链路没断。
+      #
+      # 删除原因：它**必然长期 firing**，在 Grafana 的告警列表和 Alertmanager 页面上是
+      # 一条擦不掉的噪音，每次值班交接都要解释一遍"这是心跳不是故障"。
+      # 真正的链路故障已有兜底：AlertmanagerDown（9093 指标不可达）+ 钉钉群长时间无消息。
+      #
+      # 想临时验证一次链路（不必加回规则）：
+      #   kubectl -n monitoring exec deploy/alertmanager -- amtool alert add TestHeartbeat \
+      #     alertname=TestHeartbeat severity=info \
+      #     --alertmanager.url=http://localhost:9093
+      # 钉钉群收到 TestHeartbeat 就说明链路通，随后它会自动 resolve。
 
