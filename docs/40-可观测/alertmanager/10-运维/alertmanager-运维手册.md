@@ -109,8 +109,43 @@ kubectl -n monitoring exec deploy/prometheus -c prometheus -- wget -qO- \
 | --- | --- | --- |
 | `errcode": 310000` `ip 不在白名单中` | 钉钉群机器人开了 IP 白名单，集群出口 IP 不在里面 | 机器人安全设置改「自定义关键词」（填 `CORP-ALERT`），或加出口 IP 段 |
 | `errcode": 130101` `rate limited locally` | bridge 侧限速，通常是前面失败重试堆积 | 先修上一条，限速会自愈 |
-| `Connection unexpectedly closed`（`mail` 字段） | 邮件出口 `smtp.example.com` 是占位，无真实 MTA | 填真实 SMTP，或删掉 `email-ops` receiver |
+| `Connection unexpectedly closed`（`mail` 字段） | `SMTP_HOST=smtp.qq.com`，465 端口 TLS 握手能到 `250`，但 **`login` 阶段被对端直接断开** —— 授权码失效或被 QQ 侧风控（当日高频发信） | 重新生成 QQ 邮箱授权码写入 secret `alert-mailbox`，或换企业邮箱；详见 §6.1 |
 | `status code 500` 但无 errcode | bridge 自身异常 | `logs deploy/dingtalk-bridge` 看 Python 栈 |
+
+### 6.1 2026-12-14 邮箱被刷屏：成因与已落地处置
+
+现象：邮箱一分钟收到多封同样的 `JenkinsBuildFailed` / `JenkinsBuildSlow`，全标「刚刚」。
+
+三个因素叠加：
+
+1. **两条告警都是真的且会常驻**。`#89` 构建 `FAILURE`、耗时 241 分钟（卡在生产审批 `input` 上 4 小时后被驳回）。两条规则都只看「最后一次构建」，所以只要 #89 是最后一次，就一直 firing 到下一次成功构建。
+2. **重试放大**。钉钉 500 → AM 按退避重试（最多 16 次），旧版 bridge `push()` 之后**无条件** `send_mail()`，每次重试都发一封。
+3. **分组独立**。AM 按 alertname 分组，两条告警各自重试，邮件量翻倍。
+
+已落地的三处改动（`manifests/monitoring/43-dingtalk-bridge.yaml`）：
+
+| 改动 | 作用 | 验证方式 |
+| --- | --- | --- |
+| `send_mail_dedup()`：按 `sha1(主题+正文)` 做 600s 窗口去重，**先记 seen 再发** | 同一条告警 10 分钟内只尝试投递一次；失败也记，避免每次重试都重拨 SMTP | 连发两次同 payload，第二次响应含 `"deduped": true` |
+| SMTP 失败后熔断 600s（`MAIL_BACKOFF_SEC`），期间只跳过不重拨 | 断开「刷屏 → 被 QQ 临时封 → 解封 → 再刷屏」的循环 | 失败后日志出现 `→ 熔断 600s`，随后响应 `reason` 为 `mail backoff …` |
+| 钉钉**配置类永久错误**（`310000/300001/400013/400101/400102`）返回 200 | IP 白名单这类错误重试一万次也不会成功，返回 200 让 AM 停止重试，不再刷日志和 SMTP | 日志出现 `permanent failure errcode=310000，已停止 AM 重试` |
+| `JenkinsBuildSlow` 表达式加 `unless on (jenkins_job) (…last_build_result == 0)` | 失败构建不再同时报「慢」，同一件事只发一条 | 规则 reload 后 firing 从 3 条降到 2 条（`JenkinsBuildFailed` + `Watchdog`） |
+
+**邮件失败的真实性质（实测，2026-12-14）**：不是配置错、也不是授权码永久失效，而是**QQ 邮箱对高频发信的临时风控**。同一份代码在打补丁前后各测一次：高频重试期间 `login` 阶段被直接断开（`SMTPServerDisconnected`），停止重试约 20 分钟后 `smtplib` 又能正常 `sent`。所以「邮件发不出去」是**结果**，起因还是重试放大——把重试止住，通道自己就恢复了。
+
+> 代价提示：修完后 `JenkinsBuildFailed` 仍会按 `repeat_interval: 4h` 每 4 小时发一封，直到 `maven-demo-pipeline` 下一次构建成功。要彻底安静只有两条路：把 #89 的失败原因处理掉重跑一次，或对这条告警做静默（`amtool silence add alertname=JenkinsBuildFailed`）。
+
+还剩一件**只能人工做**的事：把钉钉群机器人的安全设置从「IP 地址段」改成「加签」或「自定义关键词」——bridge 已支持加签（`DINGTALK_SECRET` 存在时自动 `sign_url()`），改完立刻恢复，不需要动集群。
+
+```bash
+# 确认去重已生效（应看到 dedup 或 permanent failure 日志）
+kubectl -n monitoring logs deploy/dingtalk-bridge --tail=30 | grep -E 'dedup|permanent'
+# 确认邮件失败点（不发送，只登录）
+kubectl -n monitoring exec -i deploy/dingtalk-bridge -- python3 -c "
+import smtplib,ssl,os
+s=smtplib.SMTP_SSL(os.environ['SMTP_HOST'],int(os.environ['SMTP_PORT']),timeout=10,context=ssl.create_default_context())
+s.ehlo(); print(s.login(os.environ['SMTP_USER'],os.environ['SMTP_PASS']))"
+```
 
 ## 7. 日志与指标
 

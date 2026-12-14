@@ -719,13 +719,19 @@ data:
               summary: "最近一次构建失败：{{ $labels.jenkins_job }}"
               description: "该任务最后一次构建结果为失败。先看控制台第一个 ERROR 段；门禁类失败（Sonar/单测）优先修代码，不要用跳过参数。"
 
+          # 2026-12-14 降噪：失败构建不算「慢构建」。
+          # 失败构建的耗时常含人工审批等待（#89 卡在生产 input 上 241 分钟被驳回），
+          # 那类问题由 JenkinsBuildFailed 一条说清；两条同时报等于同一件事发两遍通知。
           - alert: JenkinsBuildSlow
-            expr: max by (jenkins_job) (default_jenkins_builds_last_build_duration_milliseconds{jenkins_job=~".+"}) > 900000
+            expr: |
+              max by (jenkins_job) (default_jenkins_builds_last_build_duration_milliseconds{jenkins_job=~".+"}) > 900000
+              unless on (jenkins_job)
+              default_jenkins_builds_last_build_result{jenkins_job=~".+"} == 0
             for: 5m
             labels: {severity: warning}
             annotations:
               summary: "构建耗时超过 15 分钟：{{ $labels.jenkins_job }}"
-              description: "最后一次构建耗时 {{ $value | humanizeDuration }}。常见原因：Sonar 引擎排队、镜像层拉取慢（Harbor 磁盘/网络）、rollout 超时。"
+              description: "最后一次成功构建耗时 {{ $value | humanizeDuration }}。常见原因：Sonar 引擎排队、镜像层拉取慢（Harbor 磁盘/网络）、rollout 超时。失败构建不计入这条（耗时含审批等待），由 JenkinsBuildFailed 报。"
 
           - alert: JenkinsQueueBacklog
             expr: sum(default_jenkins_executors_queue_length) > 0
