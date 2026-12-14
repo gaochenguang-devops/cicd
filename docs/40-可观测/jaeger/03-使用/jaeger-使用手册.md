@@ -198,8 +198,18 @@ Monitor 下半部分的 **Operations metrics** 表格，Request rate 和 Error r
 | Error rate 真实值 | 上方 `Error rate (%)` 图；曲线贴底 = 0，有粉色小尖 = 那一刻有错 |
 | 精确数字 | 命令行查 Prometheus（见上面三个 curl） |
 
-本环境（traffic-gen 每 30 秒 4 个请求）的 10 分钟均值就是 0.09 req/s 左右，
-必然触发 `< 0.1` 的下限显示，**属于正常**。想让数字好看点：
+本环境的实测值正好**压在 0.1 这条线上**：
+
+| operation | 真实速率 | 换算 |
+| --- | --- | --- |
+| `GET /api/products` | 0.105 req/s | 每 9.6 秒 1 次 |
+| `POST /api/checkout` | 0.035 req/s | 每 28.7 秒 1 次 |
+
+来源是 traffic-gen 每 30 秒发 3 次 products + 1 次 checkout（\(3/30=0.1\)、\(1/30=0.033\)）。
+所以表格**有时显示 `< 0.1`、有时显示 0.11 这样的实数**，取决于取到的采样点落在 0.1 的哪一侧，
+来回刷新能看到它跳。**属于正常，不是故障。**
+
+想让数字好看点：
 
 ```bash
 kubectl -n otel-demo set env deploy/traffic-gen INTERVAL=5   # 5 秒一轮 → 约 0.6 req/s
