@@ -1,6 +1,6 @@
 # 单节点云原生 CI/CD 与可观测平台
 
-一台 Rocky Linux 单机上的完整云原生平台：kubeadm 拉起 Kubernetes v1.32，其上叠 **CI/CD（GitLab + Jenkins + Harbor + SonarQube + Artifactory + Nexus + ArgoCD + Argo Rollouts）、身份基座（OpenLDAP + Keycloak）、可观测（Prometheus + Thanos + Loki + Tempo + Jaeger + OTel + Grafana）、服务网格（Istio）、入口与证书（MetalLB + nginx 网关 + ingress-nginx + cert-manager）、存储（Longhorn）、集群管理（Rancher）**，以及一套三语言微服务用于端到端验证。
+一台 Rocky Linux 单机上的完整云原生平台：kubeadm 拉起 Kubernetes v1.32，其上叠 **CI/CD（GitLab + Jenkins + Harbor + SonarQube + Artifactory + Nexus + ArgoCD + Argo Rollouts）、身份基座（OpenLDAP + Keycloak）、可观测（指标 Prometheus + Thanos + Grafana、日志 ELK、链路 OTel Collector + Jaeger）、服务网格（Istio）、入口与证书（MetalLB + nginx 网关 + ingress-nginx + cert-manager）、存储（Longhorn）、集群管理（Rancher）**，以及一套三语言微服务用于端到端验证。
 
 本文件是**现状总览**，数字均为现场实测（`kubectl` / `curl` / API 查询），不是设计目标。第 1 节与第 9 节为 2026-12-14 复测，其余章节为 2026-12-10 基线。目录与文档索引覆盖仓库全量内容。逐篇操作手册见 [`docs/README.md`](docs/README.md)。
 
@@ -36,21 +36,23 @@
 | 命名空间 | 46 个 |
 | Pod | **114 个**（111 Running + 3 Completed）；`maxPods` 已调到 250 → 密度 46% |
 | Service | **89 个 ClusterIP + 3 个 LoadBalancer，0 个 NodePort**（2026-12-12 全部收敛） |
-| CPU 请求 / 限制 | 7.81 核（48%） / 48.3 核（301%，可超卖） |
-| 内存请求 / 限制 | 14.3 GiB（45%） / 47.1 GiB（150%） |
+| CPU 请求 / 限制 | 11.46 核（71%） / 68.1 核（425%，严重超卖） |
+| 内存请求 / 限制 | 20.1 GiB（56%） / 62.0 GiB（173%） |
 | 入口域名 | **19 个** `*.corp.local` 全部经 nginx 网关（VIP `192.168.200.210`），按 `gateway/expected-status.tsv` 逐条回归 |
 | 镜像仓库 | Harbor `library` 34 个仓库、`trivy` 2 个；另有 Artifactory / Nexus 存制品与依赖 |
 | Git 仓库 | GitLab 4 个项目 / 16 个账号 |
 | 账号目录 | OpenLDAP 12 个人员条目（10 个 `uid=` + 2 个 `cn=`）、5 个组 |
-| 监控 | **41 个抓取目标全部 up**；**68 条告警规则**；**12 张 Grafana 看板**；1 条告警 firing |
-| 日志 / 链路 | Loki 索引 **30 个命名空间**；Tempo 有真实 trace（`order-service`）；Jaeger UI 在线；**ELK 8.15.3 集群 green（39 主分片 / 80.7 万条日志）** |
+| 监控 | **41 个抓取目标全部 up**；**68 条告警规则**；**12 张 Grafana 看板**；firing 1 条 = `Watchdog`（常驻，代表告警链路活着） |
+| 日志 | **ELK 8.15.3**（ES + Kibana + Logstash + Filebeat）集群 green：**25 个索引 / 229 万条文档 / 41 主分片**；Loki 已缩容到 0 |
+| 链路 | **Jaeger v2.23.0** 收到真实 trace（OTel Collector → OTLP gRPC，实测能查到 api-gateway → `order-service` 的 `POST /orders` 子 span）；Tempo 已缩容到 0 |
 | 存储 | 18 个 PVC：17 个手工 static PV + 1 个 Longhorn 动态卷 |
+
 ### 1.2 已落地的能力（不是规划）
 
 - **两套 CI 并行**：GitLab CI（4 stage 定义与 Runner 保留，回写 `deploy` 分支的主链路运行态已下线）与 Jenkins 8 阶段（Maven 打包 → Kaniko 构建 → 制品 → Helm 部署），后者是当前主力。
 - **多环境部署实证**：`prod-app`（2 副本，`1.0.66`）、`test-app`（`1.0.66`）、`maven-gitops-dev` / `maven-gitops-test`（`1.0.66`）、`dev-app`（`1.0.64` + `maven-demo-v2` `1.0.65` 做 Istio 灰度对）。
 - **GitOps 双应用**：ArgoCD `maven-helm-dev` / `maven-helm-test` 指向 `helm/maven-demo`，状态 `Synced + Healthy`。
-- **全链路观测**：指标（Prometheus + Thanos 长期存储）、日志（Loki）、链路（Tempo + Jaeger + OTel Collector）、看板（12 张，含自建首页与业务 RED）、告警（68 条规则 + 4 个 receiver）。
+- **三条链各一个后端（2026-12-13 收敛）**：指标 = Prometheus 抓取 + Thanos 长期存储，Grafana 是唯一看板出口；日志 = ELK（Filebeat → Logstash → ES → Kibana）；链路 = OTel Collector → Jaeger v2。**Loki / Tempo 已缩容到 0 副本**，清单与 ConfigMap 留着但不参与。看板 12 张、告警 68 条规则 + 4 个 receiver。
 - **服务网格**：Istio 1.31.5（istiod + ingressgateway），`dev-app` / `otel-demo` / `staging-app` 三个命名空间已开启 sidecar 注入，mTLS 与流量治理已验证。
 - **统一入口**：内部 CA 签发的通配符证书（`*.corp.local`，2029-03 到期），MetalLB L2 提供 3 个 VIP。
 
@@ -128,7 +130,7 @@ python scripts\tools\ssh_exec.py --script scripts\otel-demo\10-checkout-smoke.sh
 
 ┌──────────── 观测面 ────────────┐   ┌──────── 入口面 ────────┐
 │ Prometheus → Thanos(MinIO)     │   │ MetalLB VIP 池          │
-│ Loki（日志）Tempo/Jaeger（链路）│   │  .200 istio-ingress     │
+│  ELK（日志） Jaeger（链路）     │   │  .200 istio-ingress     │
 │ OTel Collector（DaemonSet）     │   │  .201 ingress-nginx     │
 │ Grafana（12 看板，5 全局变量）   │   │  .210 nginx 网关（主入口）│
 │ Alertmanager → aiops/钉钉/微信  │   │ cert-manager + 内部 CA   │
@@ -141,7 +143,7 @@ python scripts\tools\ssh_exec.py --script scripts\otel-demo\10-checkout-smoke.sh
 - **GitLab 是源码与流水线定义的中心**，**Jenkins 是当前真实在跑的构建执行者**；
 - **Harbor 存镜像、Artifactory 存交付制品、Nexus 存 Maven 依赖**，三者职责不重叠；
 - **Sonar 是上线前的闸门**，ArgoCD 与 Helm 是两种上线方式，都只认 Git；
-- **Prometheus 是唯一指标入口**，Loki/Tempo 只承载日志与链路，Grafana 是唯一看板出口。
+- **三条链互不重复**：指标只有 Prometheus + Thanos（Grafana 唯一出口），日志只有 ELK 一条链，链路只有 OTel Collector → Jaeger。
 
 ### 3.2 部署形态（谁在 K8s，谁在宿主机）
 
@@ -174,10 +176,10 @@ python scripts\tools\ssh_exec.py --script scripts\otel-demo\10-checkout-smoke.sh
 | Rancher v2.13.3 | K8s `ns cattle-*`（含 Fleet / Turtles / CAPI） | `rancher.corp.local`（后端 `rancher:443`） | 8 个 Pod |
 | Prometheus / Alertmanager / Grafana | K8s `ns monitoring` | 经网关（Basic Auth） | 15 个 Pod |
 | Thanos（query/store/compactor + MinIO） | K8s `ns monitoring` | `thanos.corp.local`（后端 `thanos-query:10902`） | 4 |
-| Loki 3.2.1 / Tempo 2.6.1 | K8s `ns monitoring` | ClusterIP `:3100` / `:3200` | 各 1 |
+| Loki / Tempo | Deployment 仍在 `ns monitoring`，但**副本已置 0、Service 已删**（2026-12-13 收敛） | — | 0 |
 | Elasticsearch / Kibana / Logstash / Filebeat 8.15.3 | K8s `ns elk` | Kibana `kibana.corp.local`；ES 仅集群内 `elasticsearch:9200` | 4 个 Pod |
 | Jaeger | K8s `ns tracing` | `jaeger.corp.local`（后端 `jaeger:16686`） | 1 |
-| OTel Collector 0.160.0 | K8s `ns monitoring`（DaemonSet） | `:4317/4318` | 1 |
+| OTel Collector 0.160.0 | K8s `ns monitoring`（DaemonSet） | `otel-collector:4317/4318`（**只做链路**，出口 Jaeger） | 1 |
 | metrics-server v0.7.2 | K8s `ns kube-system` | ClusterIP | 1 |
 | HPA（autoscaling/v2） | `hpa-demo/cpu-burner`（演示 1~5）、`test-app/maven-demo`（1~3，CPU 70%） | — | 见 [`docs/10-平台基础/kubernetes/07-配置/HPA自动扩缩容.md`](docs/10-平台基础/kubernetes/07-配置/HPA自动扩缩容.md) |
 
@@ -218,18 +220,25 @@ Jenkins 当前 4 个 job：`maven-demo-pipeline`（构建号已到 66）、`mave
 
 Artifactory 例外：UI 直接 LDAP bind（OSS 版无 OIDC）。
 
-**D. 观测链路（真实在跑）**
+**D. 观测链路（2026-12-13 收敛后：三条链各一个后端，互不重复）**
 
 ```
-otel-demo（Go/Java/Python）──OTLP──► OTel Collector（DaemonSet）
-      │                                    │
-      │                                    ├─► Tempo :3200（trace，Grafana 数据源 tempo-main）
-      │                                    └─► Prometheus（remote-write receiver 已开）
-      └─ stdout ──► Loki :3100（30 个命名空间有日志，OTel 语义标签）
-Jaeger :16686 独立接收 trace，与 Tempo 并存用于对照
+业务 Pod（otel-demo / maven-demo / Istio sidecar）
+   │
+   ├─ stdout ─► Filebeat（DaemonSet）─► Logstash ─► Elasticsearch ─► Kibana
+   │                                                25 索引 / 229 万条 / green
+   │
+   ├─ /metrics ─► Prometheus（41 target + 68 条规则）─► Thanos（MinIO）─► Grafana
+   │
+   └─ OTLP ─► OTel Collector（DaemonSet，只做链路）
+                 ├─► Jaeger v2（otlp/jaeger，唯一 trace 后端）
+                 ├─ spanmetrics ─► Prometheus（服务级 RED：calls_total + duration 直方图）
+                 └─ servicegraph ─► Prometheus（服务调用关系，接替原 Tempo 的 metrics-generator）
 ```
 
-下单接口实测返回带 `trace_id`、`elapsed_ms=58`，说明从 api-gateway → order → payment 的跨服务链路是通的。
+Grafana 里只剩两个数据源：`Thanos`（指标）和 `Elasticsearch`（日志）。**链路不进 Grafana**，看 trace 去 `https://jaeger.corp.local`。
+
+实测（2026-12-14）：`scripts/otel-demo/10-checkout-smoke.sh` 下单返回 `"status":"PAID"`、`elapsed_ms=9`、`trace_id=7066e429…`；脚本轮询第 3 次（约 9 秒）在 Jaeger `/api/traces/<id>` 命中——root span 是 api-gateway 的 `POST /api/checkout`，子 span 是 order-service 的 `POST /orders`，`CHILD_OF` 引用完整。**注意 collector 的 batch 默认 10 秒才落库，下单后立刻查必然 404**，脚本已内置 30 秒轮询。
 
 ---
 
@@ -298,6 +307,17 @@ python scripts\tools\ssh_exec.py --script gateway\drift-check.sh                
 | `192.168.200.210` | gateway | **主入口，19 个域名** |
 
 为什么不留 NodePort 应急：NodePort 暴露 30000-32767 全段，绕过网关的 TLS、Basic Auth、Host 白名单，之前「ES 匿名可删索引」和一批扫描告警就是这么来的。应急请用 `port-forward`——它只在 SSH 会话内生效，断开自动回收。
+
+**一个容易误判的地方**：`type=NodePort` 的 Service 确实归零了，但 3 个 LoadBalancer 默认会各自带一组**隐式 nodePort**（`allocateLoadBalancerNodePorts: true`），kube-proxy 里仍有 14 条 `KUBE-NODEPORTS` DNAT 规则：
+
+| 归属 | 隐式 nodePort | 从 `192.168.200.12:<port>` 实测 |
+| --- | --- | --- |
+| `gateway` | 31843（80）/ 32636（443） | 301 / 421（**通了**，421 是 Host 不匹配） |
+| `ingress-nginx` | 30780 / 30443 / 31972 | 404 / 404 / — |
+| `istio-ingressgateway` | 31738 / 32092 / 30959 | 404 / 拒绝 / 404 |
+
+也就是说「从节点 IP + 端口绕过域名」这条旁路**仍然存在**，只是范围从以前的 14 个组件端口缩到 3 个入口的 8 个端口。要彻底封掉，给这 3 个 Service 加 `spec.allocateLoadBalancerNodePorts: false` 即可（MetalLB 的 VIP 靠 ARP 通告，不依赖 nodePort，域名访问不受影响）。**当前未做这一步**。
+
 ### 4.3 宿主端口与 VIP
 
 | 端口 / 地址 | 服务 | 说明 |
@@ -497,7 +517,7 @@ cicd/
 
 | 目录 | 文件 | 内容 |
 | --- | --- | --- |
-| `monitoring/` | 34 | Prometheus / Alertmanager / 规则 / blackbox / Grafana 看板 / Loki / Tempo / OTel / Thanos |
+| `monitoring/` | 34 | Prometheus / Alertmanager / 规则 / blackbox / Grafana 看板 / OTel / Thanos（Loki、Tempo 的清单还在但已 0 副本） |
 | `_archive/` | 16 | 已下线对象（podinfo / webapp / demo-app / rollouts）的历史清单，**不要 apply** |
 | `jenkins/` | 13 | JCasC、RBAC、agent、共享库、SMTP、webhook |
 | `istio/` | 12 | istiod、ingressgateway、PeerAuth、VirtualService、DestinationRule |
@@ -588,26 +608,26 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 
 | 挂载点 | 容量 | 已用 | 用途 |
 | --- | --- | --- | --- |
-| `/`（`rlm-root`） | 64G | 44G（69%） | 系统、GitLab、`/data` |
-| `/var/lib/containerd`（独立盘 `sdb`） | 100G | 43G（43%） | 镜像与容器层 |
+| `/`（`rlm-root`） | 64G | 42G（67%） | 系统、GitLab、`/data` |
+| `/var/lib/containerd`（独立盘 `sdb`） | 100G | 47G（47%） | 镜像与容器层 |
 | `/home`（`rlm-home`） | 31G | 637M（3%） | 用户目录 |
 
 `/data` 合计 20G，前几位：`harbor` 15G、`jenkins` 985M、`mysql-ha` 805M、`backups` 793M、`thanos` 471M、`artifactory` 466M、`sonarqube` 406M、`monitoring` 268M。
 
-> 容器存储已从根盘迁到独立 100G 数据盘（`/var/lib/containerd`），根盘压力从 82% 降到 69%。扩容与迁移过程见 [`节点磁盘扩容与容器存储迁移.md`](docs/10-平台基础/storage/06-排障/节点磁盘扩容与容器存储迁移.md)。
+> 容器存储已从根盘迁到独立 100G 数据盘（`/var/lib/containerd`），根盘压力从 82% 降到 67%。扩容与迁移过程见 [`节点磁盘扩容与容器存储迁移.md`](docs/10-平台基础/storage/06-排障/节点磁盘扩容与容器存储迁移.md)。
 
 ### 9.2 内存与 CPU
 
 - 宿主 31 GiB，已用约 25 GiB（含 6.7 GiB buff/cache），可用 6.4 GiB。
 - 内存 Top：`artifactory` 2.5 GiB、`sonarqube` 2.3 GiB、`kube-apiserver` 2.0 GiB、`openproject-web` 1.3 GiB、`rancher` 1.1 GiB、`nexus` 1.0 GiB、`jenkins` 986 MiB、`prometheus` 872 MiB。
-- CPU 请求 7.81 核（48%），限制 48.3 核（301%，超卖）；内存请求 14.3 GiB（45%），限制 47.1 GiB（150%）。
+- CPU 请求 11.46 核（71%），限制 68.1 核（**425%，严重超卖**）；内存请求 20.1 GiB（56%），限制 62.0 GiB（173%）。请求水位已到 71%，再加组件前先看这里。
 - Pod 密度 114 / 250（46%），`PodDensityHigh` 已解除——2026-12-12 把 `kubelet maxPods` 从 110 调到 250。
 
 ### 9.3 存储
 
 18 个 PVC 分两类：
 
-- **手工 static PV（17 个）**：`local-*` / `*-pv` 命名，绑 `/data` 下的 hostPath，SC 为空。Harbor（registry 30Gi）、Sonar、Artifactory、Jenkins、Keycloak、OpenProject、Nexus、Loki 都在这套上。迁移节点需同步 `/data`。
+- **手工 static PV（17 个）**：`local-*` / `*-pv` 命名，绑 `/data` 下的 hostPath，SC 为空。Harbor（registry 30Gi）、Sonar、Artifactory、Jenkins、Keycloak、OpenProject、Nexus 都在这套上（Loki 已停用，其卷仍绑着）。迁移节点需同步 `/data`。
 - **Longhorn 动态卷（1 个）**：`tracing/jaeger-badger` 5Gi，SC `longhorn`（默认 SC，replica 3）。单节点下 3 副本无处分片，卷状态 `degraded`——单节点环境应把 `default-replica-count` 调为 1。
 
 ---
@@ -637,8 +657,8 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 | MetalLB | v0.14.9（池 `192.168.200.200-215`，L2） |
 | Longhorn | v1.12.2（默认 SC） |
 | Rancher | v2.13.3（Fleet v0.14.3、Turtles v0.25.4、CAPI v1.10.6） |
-| 监控栈 | Prometheus v2.55.1、Alertmanager v0.27.0、kube-state-metrics 2.14.0、node-exporter v1.8.1、blackbox-exporter v0.25.0、Grafana **11.3.0** |
-| 日志 / 链路 | Loki 3.2.1、Tempo 2.6.1、Jaeger（`tracing` ns）、OTel Collector contrib 0.160.0、**ELK 8.15.3**（ES/Kibana/Logstash/Filebeat，`ns elk`） |
+| 监控栈 | Prometheus v2.55.1、Alertmanager v0.27.0、kube-state-metrics 2.14.0、node-exporter v1.8.1、blackbox-exporter v0.25.0、Grafana **11.3.0**、Kiali v2.36.0 |
+| 日志 / 链路 | **ELK 8.15.3**（ES + Kibana + Logstash + Filebeat，`ns elk`）；**Jaeger v2.23.0**（`ns tracing`，OTLP 后端）；OTel Collector contrib 0.160.0（只做链路）；Loki 3.2.1 / Tempo 2.6.1 已缩容 0 |
 | 长期存储 | Thanos v0.36.1（query/store/compactor）+ MinIO |
 | 网关 | nginx 1.27-alpine（ConfigMap 驱动，2 副本） |
 | 业务应用 | maven-demo `1.0.66-1125220f4d83`（prod-app / maven-gitops-dev / maven-gitops-test），dev-app 保留 `1.0.64` 与 `1.0.65` 做 Istio 灰度对比；otel-demo 三语言 `1.0.0` |
@@ -648,7 +668,7 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 
 ## 11. 已知缺口
 
-按影响面排序，全部为 2026-12-10 实测确认的现存问题。
+按影响面排序。1–12 条为 2026-12-10 基线，13–16 条为 2026-12-14 复测新增。
 
 1. ~~**告警最后一跳断了（最高优先级）**~~ **已修（2026-12-12）**：`route.receiver` 从从未部署的 `aiops`（`192.168.200.12:8095`，无监听 + token 未替换）改到 `dingtalk-ops` → `dingtalk-bridge.monitoring:8080`，实测钉钉 `errcode=0` + 邮件到达。`aiops` 定义保留但不再被引用。
 2. ~~**两个入口域名是死的**~~ **已修（2026-12-12）**：`podinfo` / `webapp` 的网关 server 段、证书 SAN、`/etc/hosts`、CoreDNS zone、blackbox 探测目标全部摘除，`EntryProbeFailed` 随之恢复。
@@ -662,6 +682,10 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 10. **TLS 只到入口层**：客户端到 VIP 是 https，集群内部仍是明文（Pod 间 http、LDAP 389）。另外 Alertmanager 的 SMTP 仍是 `smtp.example.com` 占位，即使把默认 receiver 切到 `email-ops` 也发不出去。
 11. **监控自身无 HA 且保留期短**：Prometheus 单副本、`retention.time=1w`（186687 条序列），历史靠 Thanos 转存 MinIO；Prometheus 挂掉期间指标不落盘。
 12. **Grafana 仍是本地 admin 登录**：未见 OIDC 配置，与其余 5 个系统的 Keycloak 统一登录不一致；`sonar.forceAuthentication=true` 导致匿名 API 一律 401，自动化脚本需带 token。
+13. **28 个 Pod 的镜像地址还指着已关闭的 NodePort**：`192.168.200.12:30090/...`（原来的 Harbor NodePort，现在 30090 已关）仍在 28 个 Pod 的 `image` 里——artifactory 两个、maven-demo 系列四个、ELK 四个、gateway 两个、keycloak 两个、metrics-server、metallb 两个、alertmanager、wechat-bridge、nexus、Jaeger、openldap。现在能跑是因为 containerd 配了 registry 别名（`192.168.200.12:30090` → `harbor.corp.local`）兜底，**但这是技术债**：别名一丢、或镜像只存在于旧地址，就 `ImagePullBackOff`。整改动作：把这些 Deployment 的 image 前缀批量换成 `harbor.corp.local/`，别名仅作过渡保留。
+14. **Elasticsearch 关着认证**：`manifests/elk/10-elasticsearch.yaml` 里 `xpack.security.enabled: "false"`、`enrollment.enabled: "false"`，匿名即可读写删除。因为 ES 只有 ClusterIP（`10.111.116.16:9200`，那个叫 `elasticsearch-nodeport` 的 Service 类型其实是 ClusterIP）且 NodePort 已全关，风险被收敛到「集群内可达」——比之前 30090 暴露时小得多，但仍意味着**任何能进集群的 Pod 都能删索引**。要开认证需同步改 Logstash/Filebeat/Kibana/Grafana 四处连接串。
+15. **Loki / Tempo 是 0 副本的存量**：`deployment.apps/loki`、`deployment.apps/tempo` 还在（0/0），Service 已删，ConfigMap `loki-config` / `loki-rules` / `tempo-config` 也在，Jaeger 的 badger PVC 仍占着 Longhorn 5Gi。要么彻底删掉（干净），要么保留清单当回滚预案（现状），别让新人误以为日志链路还在这两条上。
+16. **3 个 LoadBalancer 仍带隐式 nodePort**：详见 4.2 末段，14 条 `KUBE-NODEPORTS` 规则还在，`IP:3xxxx` 旁路理论可达。要彻底封掉需给这 3 个 Service 加 `spec.allocateLoadBalancerNodePorts: false`（有 1~2 秒规则重建抖动，域名访问不受影响）。**当前未做，等确认。**
 
 ---
 
@@ -675,7 +699,7 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 6. **远端命令避免嵌套引号**：多行脚本一律写本地文件 + `--put` + `bash /root/x.sh`；Python 多行用 `python3 - <<'PY'` heredoc。
 7. **改网关路由、Grafana 口令、Alertmanager 配置必须重启**：CM/Secret 是启动时注入，不重启不生效。
 8. **Grafana 看板的 ConfigMap 超过 etcd 对象上限**：`grafana-dashboards` 有 741444 字节，普通 `kubectl apply` 报 `Too long: may not be more than 262144 bytes`，必须 `kubectl apply --server-side --force-conflicts`。
-9. **Loki 流选择器不允许空匹配**：Grafana 变量 `allValue` 要写 `.+`（不能是 `.*`），否则报 `queries require at least one regexp or equality matcher`。标签用 OTel 命名：`k8s_namespace_name` / `k8s_pod_name` / `k8s_container_name`，**不是** `namespace`。
+9. （Loki 已停用，仅重新启用时适用）**Loki 流选择器不允许空匹配**：Grafana 变量 `allValue` 要写 `.+`（不能是 `.*`），否则报 `queries require at least one regexp or equality matcher`。标签用 OTel 命名：`k8s_namespace_name` / `k8s_pod_name` / `k8s_container_name`，**不是** `namespace`。
 10. **节点变量必须 join `node_uname_info`**：`node_uname_info` 的 `instance` 是 `node-exporter.monitoring.svc.cluster.local:9100` 而不是 IP，直接按 `$node` 过滤选节点不生效，得写 `* on(instance) group_left(nodename) node_uname_info{nodename=~"$node"}`。
 11. **集群变量不要用 `label_values(up, cluster)`**：会多出假值（如 `ISPN`），用 `label_values(kube_node_info, cluster)`。
 12. **LDAP 组成员变更后要重新登录**：各系统靠登录时的 `memberOf` / `groups` 刷新；GitLab CE 无 LDAP 组同步，组权限由 `ldap-gitlab-sync.timer` + API 赋权。

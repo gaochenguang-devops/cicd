@@ -19,12 +19,22 @@ TID=$(printf '%s' "$RESP" | sed -n 's/.*"trace_id"[[:space:]]*:[[:space:]]*"\([^
 if [ -n "$TID" ]; then
   echo "trace_id=$TID"
   echo "--- Jaeger 回查（应能查到这条 trace）"
-  J=$(kubectl -n tracing get svc jaeger -o jsonpath='{.spec.clusterIP}:{.spec.ports[0].port}' 2>/dev/null)
-  OUT=$(curl -s -m 10 "http://$J/api/traces/$TID")
-  if [ -z "$OUT" ] || [ "$OUT" = "{}" ]; then
-    echo "（Jaeger API 暂时查不到该 trace：采样或落库延迟，用下面的 UI 链接看）"
-  else
+  # 注意：svc/jaeger 的 ports[0] 是 4317（OTLP 收数口），不是查询口。
+  # 查 trace 必须用 svc/jaeger-ui（:16686），否则 curl 打到 gRPC 端口上会空返回。
+  J=$(kubectl -n tracing get svc jaeger-ui -o jsonpath='{.spec.clusterIP}:{.spec.ports[0].port}' 2>/dev/null)
+  # OTel Collector 的 batch processor 默认 10s 才把 span 推给 Jaeger，
+  # 所以刚下单立刻查一定 404，这里重试最多 30s。
+  OK=0
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    OUT=$(curl -s -m 10 "http://$J/api/traces/$TID")
+    if printf '%s' "$OUT" | grep -q '"traceID"'; then OK=1; break; fi
+    sleep 3
+  done
+  if [ "$OK" = "1" ]; then
+    echo "OK: Jaeger 已收到该 trace（第 $i 次轮询命中）"
     printf '%s' "$OUT" | head -c 300; echo
+  else
+    echo "（30s 内未在 Jaeger 查到：可能采样丢弃或 collector 出口异常，先看下面 UI 链接）"
   fi
   echo "浏览器看链路：https://jaeger.corp.local/trace/$TID"
 else
