@@ -87,6 +87,8 @@ curl -s -X DELETE .../api/v2/silence/<silenceID>
 
 ## 6. 通道不通怎么查
 
+> **2026-12-14 起没有「通知失败」这条告警了**：原 `AlertmanagerNotifyFailing` 已从 `corp-rules.yml` 删除（自指悖论 + 钉钉 IP 白名单长期抖动，取舍见 `prometheus/07-配置/告警规则体系.md` §8）。所以**通道不通不再会自动报警**，只能靠下面三条自己发现：① `Watchdog` 连续 2 小时没出现；② `alertmanager_notifications_failed_total` 在涨；③ 日志出现 `Notify attempt failed`。
+
 ```bash
 # 钉钉桥
 kubectl -n monitoring get pod -l app=dingtalk-bridge
@@ -95,7 +97,20 @@ curl -s -X POST http://dingtalk-bridge.monitoring:8080/alert -H 'Content-Type: a
 
 # Alertmanager 侧有没有发出去
 kubectl -n monitoring logs <am-pod> --tail=100 | grep -i 'notify\|error'
+
+# 失败计数（不涨=正常；按 integration 分组看是哪个出口）
+kubectl -n monitoring exec deploy/prometheus -c prometheus -- wget -qO- \
+  'http://127.0.0.1:9090/api/v1/query?query=sum by (integration,reason) (rate(alertmanager_notifications_failed_total[10m]))'
 ```
+
+**日志里的错误串直接对应修法**，别猜：
+
+| 日志片段 | 含义 | 修法 |
+| --- | --- | --- |
+| `errcode": 310000` `ip 不在白名单中` | 钉钉群机器人开了 IP 白名单，集群出口 IP 不在里面 | 机器人安全设置改「自定义关键词」（填 `CORP-ALERT`），或加出口 IP 段 |
+| `errcode": 130101` `rate limited locally` | bridge 侧限速，通常是前面失败重试堆积 | 先修上一条，限速会自愈 |
+| `Connection unexpectedly closed`（`mail` 字段） | 邮件出口 `smtp.example.com` 是占位，无真实 MTA | 填真实 SMTP，或删掉 `email-ops` receiver |
+| `status code 500` 但无 errcode | bridge 自身异常 | `logs deploy/dingtalk-bridge` 看 Python 栈 |
 
 ## 7. 日志与指标
 

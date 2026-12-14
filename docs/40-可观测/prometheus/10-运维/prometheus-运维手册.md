@@ -12,7 +12,7 @@ paths: manifests/monitoring/
 
 # Prometheus 运维手册
 
-> 指标的唯一采集与告警引擎：**41 个抓取目标全 up、68 条告警规则**。它挂了不会让业务中断，但你会立刻失去所有告警能力，而且 Grafana 的指标图全部断在挂掉的那一刻。
+> 指标的唯一采集与告警引擎：**41 个抓取目标全 up、67 条告警规则**。它挂了不会让业务中断，但你会立刻失去所有告警能力，而且 Grafana 的指标图全部断在挂掉的那一刻。
 
 ## 1. 运维边界
 
@@ -29,7 +29,7 @@ paths: manifests/monitoring/
 | --- | --- | --- | --- | --- |
 | 1 | Pod | `kubectl -n monitoring get pod -l app=prometheus` | 1/1 | 重启就断图，看 OOM |
 | 2 | target 健康 | `curl -s http://prometheus.monitoring.svc.cluster.local:9090/api/v1/targets \| jq '[.data.activeTargets[] \| select(.health!="up")] \| length'` | **0** | 非 0 见 §4 |
-| 3 | 规则数 | `curl -s .../api/v1/rules \| jq '[.data.groups[].rules[]] \| length'` | 68 | 变少 = 规则文件没加载 |
+| 3 | 规则数 | `curl -s .../api/v1/rules \| jq '[.data.groups[].rules[]] \| length'` | 67 | 变少 = 规则文件没加载 |
 | 4 | 现在 firing 几条 | `curl -s .../api/v1/alerts \| jq '[.data.alerts[] \| select(.state=="firing")] \| length'` | 1（就是 `Watchdog`） | 多出来逐条看 |
 | 5 | TSDB 大小 | `kubectl -n monitoring exec <pod> -- du -sh /prometheus` | 稳定增长，不突增 | 突增看序列基数 |
 | 6 | remote-write | `curl -s .../api/v1/status/runtimeinfo` 或看日志 | 无 `remote write` 报错 | Thanos 接收端挂了 |
@@ -42,7 +42,7 @@ paths: manifests/monitoring/
 | 保留期 | `retention.time=1w` |
 | 序列数 | 约 18.7 万 |
 | 抓取目标 | 41（kubelet / cAdvisor / ksm / node-exporter / 各产品 / blackbox / 业务 Pod） |
-| 告警规则 | 68 条，分布在多个 `PrometheusRule` |
+| 告警规则 | 67 条，分布在多个 `PrometheusRule` |
 
 ## 4. target 掉了怎么查（最高频）
 
@@ -112,7 +112,7 @@ curl -s http://10.98.134.245:9090/api/v1/rules | jq '[.data.groups[].rules[]] | 
 | 周期 | 做什么 |
 | --- | --- |
 | 每日 | §2 全部 |
-| 每周 | 看 `TargetDown` 历史；核对规则数 68 |
+| 每周 | 看 `TargetDown` 历史；核对规则数 67 |
 | 每月 | 备份规则与配置；检查序列基数增长 |
 | 每季 | 复核告警规则有效性（删掉永远不触发的、修永远在触发的）；升级 |
 

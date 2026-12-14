@@ -42,7 +42,7 @@
 | 镜像仓库 | Harbor `library` 34 个仓库、`trivy` 2 个；另有 Artifactory / Nexus 存制品与依赖 |
 | Git 仓库 | GitLab 4 个项目 / 16 个账号 |
 | 账号目录 | OpenLDAP 12 个人员条目（10 个 `uid=` + 2 个 `cn=`）、5 个组 |
-| 监控 | **41 个抓取目标全部 up**；**68 条告警规则**；**12 张 Grafana 看板**；firing 1 条 = `Watchdog`（常驻，代表告警链路活着） |
+| 监控 | **41 个抓取目标全部 up**；**67 条告警规则**；**12 张 Grafana 看板**；firing 1 条 = `Watchdog`（常驻，代表告警链路活着） |
 | 日志 | **ELK 8.15.3**（ES + Kibana + Logstash + Filebeat）集群 green：**25 个索引 / 229 万条文档 / 41 主分片**；Loki 已缩容到 0 |
 | 链路 | **Jaeger v2.23.0** 收到真实 trace（OTel Collector → OTLP gRPC，实测能查到 api-gateway → `order-service` 的 `POST /orders` 子 span）；Tempo 已缩容到 0 |
 | 存储 | 18 个 PVC：17 个手工 static PV + 1 个 Longhorn 动态卷 |
@@ -52,7 +52,7 @@
 - **两套 CI 并行**：GitLab CI（4 stage 定义与 Runner 保留，回写 `deploy` 分支的主链路运行态已下线）与 Jenkins 8 阶段（Maven 打包 → Kaniko 构建 → 制品 → Helm 部署），后者是当前主力。
 - **多环境部署实证**：`prod-app`（2 副本，`1.0.66`）、`test-app`（`1.0.66`）、`maven-gitops-dev` / `maven-gitops-test`（`1.0.66`）、`dev-app`（`1.0.64` + `maven-demo-v2` `1.0.65` 做 Istio 灰度对）。
 - **GitOps 双应用**：ArgoCD `maven-helm-dev` / `maven-helm-test` 指向 `helm/maven-demo`，状态 `Synced + Healthy`。
-- **三条链各一个后端（2026-12-13 收敛）**：指标 = Prometheus 抓取 + Thanos 长期存储，Grafana 是唯一看板出口；日志 = ELK（Filebeat → Logstash → ES → Kibana）；链路 = OTel Collector → Jaeger v2。**Loki / Tempo 已缩容到 0 副本**，清单与 ConfigMap 留着但不参与。看板 12 张、告警 68 条规则 + 4 个 receiver。
+- **三条链各一个后端（2026-12-13 收敛）**：指标 = Prometheus 抓取 + Thanos 长期存储，Grafana 是唯一看板出口；日志 = ELK（Filebeat → Logstash → ES → Kibana）；链路 = OTel Collector → Jaeger v2。**Loki / Tempo 已缩容到 0 副本**，清单与 ConfigMap 留着但不参与。看板 12 张、告警 67 条规则 + 4 个 receiver。
 - **服务网格**：Istio 1.31.5（istiod + ingressgateway），`dev-app` / `otel-demo` / `staging-app` 三个命名空间已开启 sidecar 注入，mTLS 与流量治理已验证。
 - **统一入口**：内部 CA 签发的通配符证书（`*.corp.local`，2029-03 到期），MetalLB L2 提供 3 个 VIP。
 
@@ -228,7 +228,7 @@ Artifactory 例外：UI 直接 LDAP bind（OSS 版无 OIDC）。
    ├─ stdout ─► Filebeat（DaemonSet）─► Logstash ─► Elasticsearch ─► Kibana
    │                                                25 索引 / 229 万条 / green
    │
-   ├─ /metrics ─► Prometheus（41 target + 68 条规则）─► Thanos（MinIO）─► Grafana
+   ├─ /metrics ─► Prometheus（41 target + 67 条规则）─► Thanos（MinIO）─► Grafana
    │
    └─ OTLP ─► OTel Collector（DaemonSet，只做链路）
                  ├─► Jaeger v2（otlp/jaeger，唯一 trace 后端）
@@ -495,7 +495,7 @@ cicd/
 | 20-入口与安全 | [`OpenLDAP目录.md`](docs/20-入口与安全/openldap/08-设计/OpenLDAP目录.md) | 目录结构、组继承、权限矩阵、遗留条目清理 |
 | 20-入口与安全 | [`LDAP新增用户手册.md`](docs/20-入口与安全/openldap/06-排障/LDAP新增用户手册.md) | 建号 → 入组 → 同步 → 验证 → 离职 |
 | 40-可观测 | [`可观测性.md`](docs/40-可观测/design/08-设计/可观测性.md) | 组件与抓取矩阵、能力边界、黑盒探测 |
-| 40-可观测 | [`告警规则体系.md`](docs/40-可观测/prometheus/07-配置/告警规则体系.md) | 68 条规则的判定逻辑、阈值依据与误报治理 |
+| 40-可观测 | [`告警规则体系.md`](docs/40-可观测/prometheus/07-配置/告警规则体系.md) | 67 条规则的判定逻辑、阈值依据与误报治理 |
 | 40-可观测 | [`告警接入.md`](docs/40-可观测/alertmanager/02-安装/告警接入.md) | 路由/分组/抑制、钉钉加签接入与 errcode 排障 |
 | 40-可观测 | [`Grafana看板体系.md`](docs/40-可观测/grafana/08-设计/Grafana看板体系.md) | 12 张看板职责、provisioning 机制、首页全局筛选 |
 | 40-可观测 | [`OpenTelemetry可观测性.md`](docs/40-可观测/otel/08-设计/OpenTelemetry可观测性.md) | Collector 拓扑、OTLP 接入、资源属性规范 |
