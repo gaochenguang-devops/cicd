@@ -1,4 +1,7 @@
-# Tempo 单体：补齐 trace → log 的反向跳转
+# ⚠️【已下线 · 请勿 apply】2026-12-12 起链路统一收敛到 Jaeger，Tempo 已从集群删除。
+# 本清单仅作历史留档。若误 apply 会把已删除的 Tempo 重新拉起；更要注意 otel-demo 的
+# sidecar 曾因指向 tempo.monitoring.svc 而无限重试，导致 spanmetrics/servicegraph 全部断流。
+## Tempo 单体：补齐 trace → log 的反向跳转
 #
 # 为什么必须加这一层：
 #   Grafana 11.3 自带的数据源里没有能读 Jaeger v2 的 trace 后端

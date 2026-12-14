@@ -33,10 +33,13 @@ updated: 2026-12-13
 sidecar 模式把「采集」下沉到 Pod 内部：
 
 ```
-业务容器 → 127.0.0.1:4317（同 Pod 的 sidecar）→ Jaeger / Tempo
+业务容器 → 127.0.0.1:4317（同 Pod 的 sidecar）→ 中心 Collector → Jaeger（存储/查瀑布图）
+                                                          └→ spanmetrics / servicegraph（出指标）
 ```
 
 好处是采集与业务同生命周期、按服务独立配置、不经过节点网络。代价是每 Pod 多一个容器（本环境实测 requests 20m CPU / 64Mi，limits 300m / 256Mi）。
+
+> **2026-12-14 修正**：早期版本让 sidecar 双写 `Jaeger + Tempo`。Tempo 下线后这条出口变成死路（日志刷 `otlp/tempo ... no children to pick from`），更严重的是 sidecar 直连 Jaeger 会**绕过中心 Collector**，导致 spanmetrics / servicegraph 永远收不到 span，Grafana 的「服务拓扑与链路」「业务 RED」面板长期空白。现在 sidecar 全局只保留一个出口 `otlp/central`，详见第 8 节。
 
 **重要边界**：sidecar 只接管 **traces**。指标仍由 DaemonSet Collector 暴露 `:8889` 给 Prometheus 主动抓，日志仍由 DaemonSet 的 `filelog` 采集。也就是说改造后两套并存，各管一段，不是完全替换。
 
@@ -75,11 +78,20 @@ processors:
   memory_limiter: { check_interval: 1s, limit_mib: 128, spike_limit_mib: 32 }
   batch:          { send_batch_size: 512, timeout: 2s }
 exporters:
-  otlp/jaeger:  { endpoint: jaeger.tracing.svc.cluster.local:4317,  tls: { insecure: true } }
-  otlp/tempo:   { endpoint: tempo.monitoring.svc.cluster.local:4317, tls: { insecure: true } }
+  # 唯一出口：集群中心 Collector。它再转 Jaeger，并跑 spanmetrics/servicegraph 出指标。
+  otlp/central:
+    endpoint: otel-collector.monitoring.svc.cluster.local:4317
+    tls: { insecure: true }
+    retry_on_failure: { enabled: true, initial_interval: 5s, max_interval: 30s }
+    sending_queue:   { enabled: true, queue_size: 5000 }
 service:
   telemetry:
     metrics: { level: normal, address: 127.0.0.1:8888 }   # 排障用，见第 5 节
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/central]
 ```
 
 三个刻意的选择：
@@ -147,13 +159,15 @@ PID=$(crictl inspectp "$SB" | python3 -c 'import json,sys;print(json.load(sys.st
 nsenter -t "$PID" -n curl -s http://127.0.0.1:8888/metrics | grep -E 'receiver_accepted_spans|exporter_sent_spans|refused_spans'
 ```
 
-完整脚本 `scripts/otel-sidecar/04-read-sidecar-metrics.sh`、`05-verify-all-and-trace.sh`。实测：
+完整脚本 `scripts/otel-sidecar/04-read-sidecar-metrics.sh`、`05-verify-all-and-trace.sh`。2026-12-13 双写时代的实测值（历史记录）：
 
 ```
 api-gateway      accepted=6     sent=12    refused=0    # 双写 jaeger+tempo，所以 sent=2×accepted
 order-service    accepted=163   sent=326   refused=0
 payment-service  accepted=5     sent=10    refused=0
 ```
+
+2026-12-14 收敛为单出口后，判据变成 **`sent ≈ accepted`**（不再是 2 倍）：
 
 打 10 次请求后 `accepted` 从 11 涨到 21，增量正好 10 —— 这条才是「span 确实经 sidecar」的硬证据。
 
@@ -229,3 +243,95 @@ kubectl -n otel-demo rollout restart deploy api-gateway order-service payment-se
 **扩到其他命名空间**：`02-inject-sidecar.py` 里的 `NAMESPACE`/`DEPLOYS`/endpoint 写法按需改；Java/Python 用带 `http://` 的 URL，Go 用当前 v1.0.1+ 镜像就两种都兼容。
 
 **规模化建议**：现在这套是「脚本改 Deployment」，服务一多就该上 OpenTelemetry Operator（`Instrumentation` CR 自动注入 + `OpenTelemetryCollector` CR 管 sidecar 配置），本环境暂未装。
+
+## 9. 2026-12-14：出口收敛到中心 Collector（Grafana 链路面板复原）
+
+### 9.1 故障现象
+
+Grafana 打开「OpenTelemetry / 服务拓扑与链路」看板，5 个面板里 4 个常驻 No data；「业务 / RED 与 JVM」里 span 相关面板同样空白。但 Jaeger 里能查到历史 trace，应用日志也正常打 `checkout ok`。
+
+### 9.2 定位过程
+
+```bash
+# ① sidecar 日志：每个 Pod 都在刷同一条错误
+kubectl -n otel-demo logs <pod> -c otel-collector --tail=20 | grep -i fail
+#   ... code = Unavailable desc = no children to pick from
+#   "otelcol.component.id": "otlp/tempo"
+
+# ② 中心 Collector 是否收到过 span：0
+curl -s --get --data-urlencode 'query=sum(otelcol_receiver_accepted_spans_total)' \
+  http://10.98.134.245:9090/api/v1/query
+#   → 空结果
+
+# ③ Tempo 是否还在
+kubectl get pods,svc -A | grep -i tempo     # → 无
+```
+
+三条合起来就是根因：**sidecar 配了两个出口 `otlp/jaeger` + `otlp/tempo`**。Tempo 已下线，这条出口永远失败并无限重试；同时 `otlp/jaeger` 让 span 直接进 Jaeger，**完全绕过中心 Collector**——而 `spanmetrics` / `servicegraph` 两个 connector 是挂在中心 Collector 的 pipeline 上的，收不到 span 自然产不出 `traces_calls_total` / `traces_service_graph_*`，看板就只能 No data。
+
+### 9.3 修复
+
+把 sidecar 的 exporter 从「双写 jaeger + tempo」改成「单写中心 Collector」：
+
+```yaml
+exporters:
+  otlp/central:
+    endpoint: otel-collector.monitoring.svc.cluster.local:4317
+    tls: { insecure: true }
+    retry_on_failure: { enabled: true, initial_interval: 5s, max_interval: 30s }
+    sending_queue:   { enabled: true, queue_size: 5000 }
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/central]
+```
+
+落地命令（仓库清单已同步到 `manifests/otel-sidecar/00-configmap.yaml`）：
+
+```bash
+kubectl -n otel-demo create cm otel-sidecar-config \
+  --from-file=config.yaml=manifests/otel-sidecar/00-configmap.yaml.rendered --dry-run=client -o yaml | kubectl apply -f -
+# 或直接 apply 仓库里的 ConfigMap
+kubectl apply -f manifests/otel-sidecar/00-configmap.yaml
+kubectl -n otel-demo rollout restart deploy/api-gateway deploy/order-service deploy/payment-service
+```
+
+### 9.4 验证（实测值）
+
+打真实业务流量（`POST /api/checkout`，报文必须带 `user_id` / `sku` / `quantity` / `price`，SKU 用 `SKU-A100|B200|C300`）：
+
+```bash
+GW=$(kubectl -n otel-demo get svc api-gateway -o jsonpath='{.spec.clusterIP}')
+for i in $(seq 1 20); do
+  curl -s -o /dev/null -X POST "http://$GW:8080/api/checkout" \
+    -H 'Content-Type: application/json' \
+    -d "{\"user_id\":\"U10$((i%5))\",\"sku\":\"SKU-A100\",\"quantity\":1,\"price\":499.0}"
+  sleep 3
+done
+```
+
+等 90 秒（batch + 抓取 + servicegraph TTL）后查：
+
+```
+traces_service_graph_request_total
+  user->api-gateway=224  user->order-service=90  api-gateway->order-service=41
+  order-service->payment-service=6  order-service->redis=91
+```
+
+下单响应也确认链路完整：
+
+```json
+{"order_id":"ORD-1797224844629-5842","status":"PAID","amount":499,"discount":0,
+ "trace_id":"aeef7c23894522e1ba73a23ed45ca2b6","elapsed_ms":1937}
+```
+
+### 9.5 排障速查
+
+| 现象 | 先查 | 判断 |
+|---|---|---|
+| sidecar 日志刷 `otlp/xxx Unavailable` | 出口地址是否还存在（`kubectl get svc -A \| grep xxx`） | 出口失效，删掉或改指向 |
+| `otelcol_receiver_accepted_spans_total` 为 0 | 各 Pod sidecar 的 exporter 是否指向 `otel-collector.monitoring` | 不指向就说明 span 绕道了 |
+| 有 `traces_calls_total` 但 `traces_service_graph_*` 为 0 | 是否有**成功**的业务调用（client+server span 成对） | 只有 4xx 短路的请求凑不出完整边 |
+| `traces_spanmetrics_*` 查不到 | 指标名是否误写成 `traces_span_metrics_*` | 0.160 的实际名字是 `traces_spanmetrics_calls_total` |

@@ -1,4 +1,6 @@
-# Loki（单体模式）：补齐"日志"这条支柱
+# ⚠️【已下线 · 请勿 apply】2026-12-11 起日志统一收敛到 ELK，Loki 已从集群删除。
+# 本清单仅作历史留档。若误 apply 会把已删除的 Loki 重新拉起，与 ELK 争日志采集。
+## Loki（单体模式）：补齐"日志"这条支柱
 #
 # 为什么自己部署单机版而不用 Grafana Loki Helm chart：
 #   本集群所有存储都是 hostPath + Retain 的手工 PV，没有 StorageClass；
