@@ -121,9 +121,7 @@ data:
       # 结果 up=0 的两条序列让 TargetDown 永久 firing，还带崩了 Alertmanager 的抑制规则。
       # 告警规则里对应的 corp-mysql-ha 组也一并删除了。需要恢复时按 git 历史找回。
 
-      # ── Loki：日志存储自身指标（ingester 内存、查询延迟、chunk 落盘） ──
-      # 之前一直没抓，导致"Loki 挂了但没人知道"——日志查询报错才会被发现。
-      # 黑盒探测：每个对外入口一条 up 指标，覆盖所有服务的可达性
+      # ── 黑盒探测：每个对外入口一条 up 指标，覆盖所有服务的可达性 ──
       # ── Jenkins 构建指标（prometheus 插件暴露 /prometheus，匿名可读，无需 basic_auth）──
       # 抓 jenkins-metrics:8080 而不是 jenkins:80：该集群里 Service jenkins 的 80→8080 转发会 Empty reply（实测），走 8080 直连的独立 Service 正常
       # 指标前缀 default_jenkins_*（插件配置里的 namespace=default）
@@ -343,6 +341,56 @@ data:
           - targets: ['ingress-nginx-controller.ingress-nginx.svc.cluster.local:10254']
             labels:
               cluster: corp-single-node
+
+      # ══ Thanos 四组件自监控（2026-12-14 补）═════════════════════════════════
+      # 补之前 22 个 job 里一条 thanos 都没有，后果是"存储层坏了不自知"：
+      #   sidecar 上传失败 = 30 天看板悄悄变成空白；compactor 卡死 = block 无限堆积且不降采样；
+      #   store 块加载为 0 = 历史数据查不到，但 Pod 仍是 Running/up=1，TargetDown 抓不到。
+      # 指标都在各自的 --http-address=0.0.0.0:10902（/metrics），所以四个独立 job，
+      # 不要用统一的 component 标签——thanos_status 自带 component="compact"（不是 compactor），
+      # 强行覆盖会把它挤成 exported_component，面板查询全乱。
+      - job_name: thanos-sidecar
+        static_configs:
+          # sidecar 与 prometheus 同 Pod、共享网络命名空间，直接走 127.0.0.1
+          - targets: ['localhost:10902']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
+
+      - job_name: thanos-query
+        static_configs:
+          - targets: ['thanos-query.monitoring.svc.cluster.local:10902']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
+
+      - job_name: thanos-store
+        static_configs:
+          - targets: ['thanos-store.monitoring.svc.cluster.local:10902']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
+
+      - job_name: thanos-compactor
+        static_configs:
+          - targets: ['thanos-compactor.monitoring.svc.cluster.local:10902']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
+
+      # ── MinIO：Thanos 的对象存储后端（bucket 用量、S3 错误、磁盘余量）──
+      # /minio/v2/metrics/cluster 默认要 Bearer token（实测 403），已在 32-minio.yaml
+      # 给 Deployment 加 MINIO_PROMETHEUS_AUTH_TYPE=public 放开集群内读取。
+      # 关键序列：minio_cluster_usage_total_bytes（bucket 实际占用）、
+      #          minio_cluster_capacity_usable_free_bytes（写满就再也传不上块）、
+      #          minio_s3_requests_rejected_*（凭据/签名问题会先在这里冒头）
+      - job_name: minio
+        metrics_path: /minio/v2/metrics/cluster
+        static_configs:
+          - targets: ['minio.monitoring.svc.cluster.local:9000']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
 
 ---
 apiVersion: v1

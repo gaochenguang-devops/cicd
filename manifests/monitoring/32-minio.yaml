@@ -32,6 +32,10 @@ spec:
             - {name: MINIO_ROOT_USER, value: "${THANOS_S3_USER}"}
             - {name: MINIO_ROOT_PASSWORD, value: "${THANOS_S3_PASS}"}
             - {name: MINIO_SKIP_CLIENT, value: "yes"}
+            # /minio/v2/metrics/cluster 默认要 Bearer token（实测返回 403），
+            # 置 public 后允许集群内免鉴权抓取。暴露的只有 bucket 容量/请求量/错误数，
+            # 不含凭据；端点仍只在 ClusterIP 上，外部访问不到。
+            - {name: MINIO_PROMETHEUS_AUTH_TYPE, value: "public"}
           ports:
             - {name: s3, containerPort: 9000}
             - {name: console, containerPort: 9001}

@@ -12,7 +12,7 @@ paths: manifests/monitoring/grafana-dashboards/
 
 # Grafana 运维手册
 
-> 全站**唯一的看板出口**：11 张看板，只连两个数据源（`Thanos` 指标、`Elasticsearch` 日志）。注意链路不在 Grafana 里——看 trace 去 Jaeger。
+> 全站**唯一的看板出口**：12 张看板，只连两个数据源（`Thanos` 指标、`Elasticsearch` 日志）。注意链路不在 Grafana 里——看 trace 去 Jaeger。
 
 ## 1. 运维边界
 
@@ -96,7 +96,7 @@ bash manifests/monitoring/grafana-dashboards/apply.sh
 
 | 项 | 当前 | 说明 |
 | --- | --- | --- |
-| 看板 | 11 张 | 源在 `manifests/monitoring/grafana-dashboards/` |
+| 看板 | 12 张 | 源在 `manifests/monitoring/grafana-dashboards/` |
 | 数据源 | 2 个 | 保持 |
 | SQLite 库 | 小（看板 + 用户） | 定期备份 `/var/lib/grafana/grafana.db` |
 | 内存 | 数百 MiB | — |

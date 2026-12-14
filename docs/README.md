@@ -99,7 +99,7 @@ updated: 2026-12-13
 ## 30 分钟上手顺序
 
 1. 根 [`README.md`](../README.md)「服务全景」+「凭据总表」—— 先知道有哪些系统、谁能登、口令在哪；
-2. [`40-可观测/design/08-设计/可观测性.md`](40-可观测/design/08-设计/可观测性.md) —— 41 个 target / 12 组 66 条规则 / 12 张看板的家底，以及**当前告警发不出去**的断点在哪；
+2. [`40-可观测/design/08-设计/可观测性.md`](40-可观测/design/08-设计/可观测性.md) —— 47 个 target / 13 组 74 条规则 / 12 张看板的家底，以及**当前告警发不出去**的断点在哪；
 3. [`30-交付流水线/jenkins/08-设计/Jenkins主导CI-CD方案.md`](30-交付流水线/jenkins/08-设计/Jenkins主导CI-CD方案.md) —— **现役主链路**：GitLab 拉码 → Jenkins 构建 → Harbor → Helm chart 仓 → ArgoCD 同步；
 4. [`20-入口与安全/gateway/06-排障/流量走向与故障排查.md`](20-入口与安全/gateway/06-排障/流量走向与故障排查.md) —— **全域流量台账 + 六步分层排查法 + 10 个故障剧本**；配 [`访问层与证书.md`](20-入口与安全/gateway/08-设计/访问层与证书.md) 看 19 个域名怎么进来、证书谁签；
 5. 具体某个组件怎么用：先进它的 `01-说明/` 看说明（3 分钟），再进 `03-使用/` 照着做（8 分钟跑完一次真实操作）；
@@ -162,10 +162,10 @@ updated: 2026-12-13
 
 | 文档 | 一句话 | 什么时候看 |
 | --- | --- | --- |
-| [可观测性](40-可观测/design/08-设计/可观测性.md) | Prometheus / ksm / node-exporter / Alertmanager / Grafana / blackbox 总览：**41 个 target（23 job）、12 组 66 条规则、12 张看板**；含"为什么不用 kube-prometheus-stack"与当前告警出口断点 | 加抓取目标、看板空、容量告警 |
+| [可观测性](40-可观测/design/08-设计/可观测性.md) | Prometheus / ksm / node-exporter / Alertmanager / Grafana / blackbox 总览：**47 个 target（26 job）、13 组 74 条规则、12 张看板**；含"为什么不用 kube-prometheus-stack"与当前告警出口断点 | 加抓取目标、看板空、容量告警 |
 | [可观测性现状评估与优化](40-可观测/design/08-设计/可观测性现状评估与优化.md) | **2026-12-13 全量体检 + 三阶段优化路线**（体检时 42 target，收敛后 41）：体检时 target 全 up 但只"用了一半"——41.6% 序列（65,474 条）花在 apiserver 直方图桶、同一份容器日志被 Filebeat 与 OTel 各读一遍、trace 双写 Tempo+Jaeger、Thanos 归档 3.2G 却没接进 Grafana（只能查 7 天）、Loki 无 ruler（日志告警 0 条）、告警只有钉钉一条通道；给出 13 项按投入产出排序的动作、5 段可直接用的 YAML、验收阈值（序列 157k→<130k）与"明确不做"的三件事 | 想优化监控成本、要 30 天以上历史、想加日志告警/SLO、判断监控是不是"表面在工作" |
-| [一体化可观测平台](40-可观测/design/08-设计/一体化可观测平台.md) | **指标/日志/链路"一种信号一个栈"的总览**：采集统一（OTel 收 traces、Filebeat 收日志、Prometheus 抓指标）→ 存储分工（Thanos / ES / Jaeger）→ 查询分层（Grafana 2 个数据源、Kibana、Jaeger UI）→ 告警归一（66 条 + ES 3 条全进 AM）。含三条链路逐跳配置、trace_id 关联动线、容量保留矩阵、验收命令、7 项回滚与"明确不做"清单 | 改可观测架构、排跨组件故障、新人接手 |
-| [告警规则体系](40-可观测/prometheus/07-配置/告警规则体系.md) | **12 组 66 条规则**（另 3 条日志规则在 `es-alerts`；2026-12-14 删 `corp-heartbeat` 后由 13 组 67 条降为 12 组 66 条）：三条设计原则、每组管什么、14 条阈值的物理依据、旧版 7 条失效规则怎么清、改规则的 6 步校验 | 加/调规则、规则不触发、告警没进群 |
+| [一体化可观测平台](40-可观测/design/08-设计/一体化可观测平台.md) | **指标/日志/链路"一种信号一个栈"的总览**：采集统一（OTel 收 traces、Filebeat 收日志、Prometheus 抓指标）→ 存储分工（Thanos / ES / Jaeger）→ 查询分层（Grafana 2 个数据源、Kibana、Jaeger UI）→ 告警归一（74 条 + ES 3 条全进 AM）。含三条链路逐跳配置、trace_id 关联动线、容量保留矩阵、验收命令、7 项回滚与"明确不做"清单 | 改可观测架构、排跨组件故障、新人接手 |
+| [告警规则体系](40-可观测/prometheus/07-配置/告警规则体系.md) | **13 组 74 条规则（70 告警 + 4 recording）**（另 3 条日志规则在 `es-alerts`；2026-12-14 删 `corp-heartbeat` 后由 13 组 67 条降为 12 组 74 条）：三条设计原则、每组管什么、14 条阈值的物理依据、旧版 7 条失效规则怎么清、改规则的 6 步校验 | 加/调规则、规则不触发、告警没进群 |
 | [告警接入](40-可观测/alertmanager/02-安装/告警接入.md) | 链路设计（规则 → AM 路由/分组/抑制 → bridge → 钉钉+邮件）、钉钉加签 4 步、9 类 errcode 排障 | 要接新通道、查钉钉 errcode |
 | [TargetDown排查手册](40-可观测/prometheus/06-排障/TargetDown排查手册.md) | **`istio-mesh` 抓不到 15020 的完整排查法**：按 IP 反查 Pod → 看 Prometheus 的 `lastError` → 查谁选中了它；两类根因（图表 NP 只放业务端口 / Pod 被驱逐重建后首次长出 sidecar）；`podSelector: {}` 会误伤无策略组件；附全量审计脚本 `audit-sidecar-scrape.py` 与本轮 argocd 驱逐链路实测 | 又收到 TargetDown、宿主机 curl 200 但 Prometheus 抓不到、告警 IP 老在变 |
 | [磁盘容量治理](10-平台基础/storage/06-排障/磁盘容量治理.md) | **`/` 90% → 67% 实录（释放 14G）**：podman 未用镜像 9.5G、Harbor Trivy 的 `.bak` 备份 3.3G、离线库传输副本 2.5G 各自怎么清；明确列出 Longhorn / Harbor blob / etcd 等**不能碰**的路径；三个增长源与每周维护 cron；kubelet 驱逐阈值实测点 | 盘满了、Pod 被驱逐、要清镜像、纠结哪些目录能删 |
@@ -235,8 +235,8 @@ updated: 2026-12-13
 | 文档篇数 | 45 篇 / 八类 | **41 篇 / 七类** |
 | 机器规格 | `8C/16G`、`8C/22G`、`8C/31.5G`、`8C 32.9GB` | **16 核 / 31 GiB** |
 | 根盘 | 64G 用 52G（82%） | **64G 用 44G（69%）**，容器层已迁独立 100G 盘 |
-| Prometheus target | 13 / 21 / 25 / 26 / 30（多处不一致） | **41 个 target / 23 个 job，全 up** |
-| 告警规则 | 27 条 6 组 / 32 条 7 组 | **12 组 66 条** |
+| Prometheus target | 13 / 21 / 25 / 26 / 30（多处不一致） | **47 个 target / 26 个 job，全 up** |
+| 告警规则 | 27 条 6 组 / 32 条 7 组 | **13 组 74 条** |
 | Grafana 看板 | 4 张官方看板；CM 531KB | **12 张；数据源 2 个（thanos-main / es-main）** |
 | Pod 数 | 49 个 | **113 个**（运行中实测） |
 | 入口域名 | 14 个（部分写 13 / 15 / 16） | **21 个已登记 DNS**：19 个走 gateway（`.210`，443+80，200/302/401/403）+ 2 个 `maven-demo-*` 走 istio（`.200`，仅 80） |
@@ -261,7 +261,7 @@ updated: 2026-12-13
 | 新增文档 | 先归到已有 7 类；确实开新类再用新编号，不要建"其他 / misc" |
 | 命名 | 中文、说清"是什么"，不超过 12 个字；不要用版本号或日期做文件名 |
 | 引用 | 一律写 `docs/分类/文件名.md`（正斜杠），不要写绝对路径 |
-| 数字 | 改完清单/脚本，同步改对应文档的"现状"行。**当前硬指标：21 域名（19 gateway + 2 istio）/ 41 target / 12 组 66 条 / 12 张看板 / 16 核 36 GiB**，别留旧值 |
+| 数字 | 改完清单/脚本，同步改对应文档的"现状"行。**当前硬指标：21 域名（19 gateway + 2 istio）/ 47 target / 13 组 74 条 / 12 张看板 / 16 核 36 GiB**，别留旧值 |
 | 删文档 | 删之前先确认"对象是否还存在"（`kubectl get`、`podman ps`、`systemctl status`），并把判据写进下面的审计记录 |
 | 凭据 | **一律不写明文**：文档写 `${VAR}`、清单写 `${VAR}`（envsubst）、脚本写 `__VAR__`（`python scripts/secrets/render.py` 渲染）；真实值只放根目录 `.env`（不入库），新增变量同步补到 `.env.example` |
 | 截图与日志 | 只贴可复现的命令与关键输出，不贴整屏截图 |
@@ -325,6 +325,7 @@ updated: 2026-12-13
 | 2026-12-13 | **目录重构：56 篇全部迁入「域 / 产品 / 类型」三层结构** | 原按主题建的 `01-入口与网络`…`08-服务网格` 七个平铺目录，一篇文档同时讲三四个组件，按服务找无从下手。新结构固定四段 `docs/<域>/<产品>/<类型>/<文档>.md`（类型只有 install / upgrade / rollback / design / runbook / config 六类），域为 `00-规范`、`10-平台基础`、`20-入口与安全`、`30-交付流水线`、`40-可观测`、`50-业务与组件`、`60-服务网格`。**三种检索维度只让目录承担"归属"一种**：按环境用本文件「索引二」的环境矩阵（基础设施单套、业务按 ns 隔离，复制四份没有意义），按类型用类型子目录 + 「索引三」汇总表；强行做环境维度会得到 4×N 个空壳目录。**执行**：`scripts/docs/70-migrate-docs.ps1`（`-Plan` 只读 / `-Execute` 落地，先在本机副本演练到 0 ERROR 才动真目录），56 篇迁移、16 个文件的相对链接重写、7 个旧域目录清理，文件总数 95→95 无丢失；`72-inject-frontmatter.ps1` 给 56 篇补 `service/type/env/version/owner/updated`；26 个产品 README 含快速信息表 + 环境矩阵 + 按类型分组的文档索引 + 缺口清单。**校验**：`scripts/docs/71-docs-audit.ps1` 做 8 组检查（front-matter、status 与位置一致性、类型目录合规、README 存在、install/rollback 缺口、死链、过期、命名），结果 **ERROR 0 / WARN 11**，11 条全部是"有 install 无 rollback"的内容缺口，不是结构问题。**两条踩过的坑**：①审计和迁移一度把代码块里的正则 `[a-z0-9.-]{0,51}` 当成 Markdown 链接，加剥离围栏/行内代码的处理才干净；②按"文档里出现次数最多的域名"抓入口会把 jenkins 抓成 `sonar.corp.local`，改成只认同名候选 `jenkins.corp.local` / `kubectl -n jenkins`，命中才填。规范见 [`00-规范/文档归档架构规范.md`](00-规范/文档归档架构规范.md)，模板见 [`00-规范/模板/文档模板.md`](00-规范/模板/文档模板.md)。迁移前完整备份在 `.tmp/docs-backup-20261213-223502/docs` |
 | 2026-12-14 | **企业微信通道整体下线（清单 + 集群资源 + 路由 + 文档）** | 删除 `manifests/monitoring/42-wechat-bridge.yaml`、Deployment/Service/ConfigMap 三层资源、AM 的 `wechat-ops` receiver 与 `Watchdog`/`critical` 两处 `continue: true` 子路由、`07-配置/企业微信告警接入教程.md`；AM 侧 `amtool check-config` 4→3 receivers，reload 后 0 error。原因：与钉钉功能重叠、`WECHAT_WEBHOOK_URL` 从未配置（bridge 只打日志返回 200），却让每条 critical 白走一遍无用路由。同步改写 16 篇文档与 6 个脚本的指向；`50/51` 两个历史迁移脚本加「勿再执行」提示（会把 wechat 路由写回去导致 AM 拒绝加载）|
 | 2026-12-14 | **告警链路心跳 `Watchdog` 删除（规则 + 路由 + 12 篇文档）** | 删除 `31-corp-rules.yaml` 的 `corp-heartbeat` 组（单条 `Watchdog`，`expr: vector(1)`）与 `40-alertmanager.yaml` 的 `alertname="Watchdog"` 专用子路由（`group_wait 5s` / `repeat_interval 1h`）。规则 13 组 67 条 → **12 组 66 条**；AM `amtool check-config` 3 receivers / 0 error。实测：重启后 `/api/v1/rules` 无 `corp-heartbeat`，等过 5 分钟 stale 窗口后 `ALERTS{alertname="Watchdog"}` 返回 `[]`、AM `/api/v2/alerts` 返回 `[]`、**firing 0 条**。删除理由：它 100% 时间 firing，是 Grafana 告警面板和每次巡检里擦不掉的噪音；真正的链路故障由 `AlertmanagerDown` 兜底。要验证链路改用一次性 `amtool alert add TestHeartbeat`，不再加回规则。同步改写 prometheus / alertmanager / design / gateway / release 共 12 篇文档的现状数字与判断依据 |
+| 2026-12-14 | **补齐 Thanos 存储层采集（此前完全盲区）+ 新看板** | 体检发现 22 个抓取 job 里**一条 thanos 指标都没有**：sidecar 停止上传 = 30 天归档静默断流、compactor 熔断、store 加载为 0，这三种都`up=1`，`TargetDown` 永远发现不了。改动：①`30-prometheus.yaml` 新增 **5 个 job**（`thanos-sidecar` 走 `localhost:10902`、`-query`/`-store`/`-compactor` 走各自 svc、`minio` 走 `/minio/v2/metrics/cluster`），四个组件**故意拆独立 job**——`thanos_status` 自带 `component="compact"`，统一加 component 标签会把它挤成 `exported_component`；②`32-minio.yaml` 加 `MINIO_PROMETHEUS_AUTH_TYPE=public`（原端点 403，只有这个方式能免鉴权抓，端点仍只在 ClusterIP）；③`31-corp-rules.yaml` 新增 **4 条告警**（`ThanosBucketUploadStalled` 3h / `ThanosCompactorHalted` / `ThanosCompactorFailing` / `ThanosStoreBlocksEmpty`），`up=0` 不重复加（`TargetDown` 已覆盖）；④新看板 **`thanos-storage`（uid 同名，47 面板 / 6 节）**，源 `manifests/monitoring/grafana-dashboards/thanos-storage.json`。实测：target 42→**47**、job 22→**26**、序列 135,727→**141,801**、`up{job=~"thanos-.*\|minio"}` **5/5 全 1**、MinIO 桶 **3.85 GB** / 可用 22.3 GB / health=1、规则 **13 组 74 条（70 告警 + 4 recording）**、看板 **12 张**、firing **0 条**。踩坑记录：ConfigMap 更新后 Prometheus **不会**热加载（`--config.file` 是 symlink，inotify 不触发），必须 `rollout restart deploy/prometheus` |
 
 
 

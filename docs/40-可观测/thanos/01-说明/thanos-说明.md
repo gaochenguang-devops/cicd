@@ -32,39 +32,41 @@ paths: manifests/monitoring/
 ## 3. 在你这套环境里长什么样
 
 ```
-Prometheus 2.55.1
-  └── thanos-sidecar（同 Pod，监听 10901）
-        │ 每 2h 上传 block
+Prometheus 2.55.1（本地 TSDB 保留 3 天）
+  └── thanos-sidecar（同 Pod，grpc 10901 / http 10902）
+        │ 每 2h 把压实好的块上传
         ▼
-   对象存储 / 本地块目录
-        │
-        ▼
-Thanos Query 0.36.1（ns monitoring）
+   MinIO 桶 thanos（hostPath /data/thanos/minio，raw 30d / 5m 90d / 1h 永久）
+        │                    ▲
+        │                    │ 合并 / 降采样 / 按保留策略删除
+        ▼                    │
+   thanos-store ──────► thanos-compactor（单实例，独占 bucket）
         │ StoreAPI
         ▼
-   thanos.corp.local ← Grafana 数据源
+   thanos-query :10902 ──► Grafana 默认数据源（thanos-main）
 ```
 
 | 项 | 值 |
 |---|---|
-| 版本 | `thanosio/thanos:v0.36.1` |
+| 版本 | `thanos:v0.36.1`（Harbor `library/thanos`） |
 | 命名空间 | `monitoring` |
-| 入口 | `https://thanos.corp.local` |
-| 组件 | `sidecar`（挂 Prometheus）、`query`（查询前端） |
-| 查询端口 | Query 10902（HTTP） |
-| 数据源名（Grafana） | `Thanos` |
+| 组件 | **4 个**：`sidecar`（挂 Prometheus）+ `query` + `store` + `compactor` |
+| 对象存储 | MinIO（`minio.monitoring:9000`），桶 `thanos`，约 3.85 GB / 28~31 个块 |
+| 查询端口 | Query 10902（HTTP，Grafana 与 Grafana 数据源都连这个） |
+| 数据源名（Grafana） | `Thanos`，uid `thanos-main`，**是默认数据源**（不是"第二源"） |
+| 自监控 | 5 个抓取 job（`thanos-sidecar` / `-query` / `-store` / `-compactor` / `minio`），看板 `thanos-storage` |
 
-**当前规模说明**：单 Prometheus 单节点，所以没上 `store gateway`/`compactor`/`ruler` 的完整拓扑——`sidecar + query` 就够了。扩容时再加。
+**为什么四个组件都要**：单节点也需要 `store`——没有它，Query 只能看到 sidecar 手里的本地块（约 3 天），30 天的历史数据查不到；也需要 `compactor`——没有它，MinIO 里的 2h 小块永远不合并、不降采样、不按保留策略删除，桶会无限涨。
 
 ## 4. 必须知道的 4 个概念
 
-**Sidecar**：跟 Prometheus 挤在一个 Pod 里的小容器，负责把 Prometheus 的 block 上传到对象存储，同时对外暴露 StoreAPI 让 Query 能读「还没上传的热数据」。
+**Sidecar**：跟 Prometheus 挤在一个 Pod 里的小容器，负责把 Prometheus 压实出的 2h 块上传到对象存储，同时对外暴露 StoreAPI 让 Query 能读「还没上传的热数据」。
 
 **StoreAPI**：Thanos 组件之间的读接口。Query 通过它向 sidecar / store-gateway 要数据，不直接读文件。
 
 **Dedup（去重）**：多个 Prometheus 采集同一目标时，Query 能按 `replica` 标签去重。单实例场景下没作用，但**标签要先打好**，否则以后扩容要重来。
 
-**Downsampling（降采样）**：把老数据按 5 分钟、1 小时粒度重采样，查询一年跨度的图也不会超时。由 compactor 做，本环境暂未启用。
+**Downsampling（降采样）**：把老数据按 5 分钟、1 小时粒度重采样，让 30 天范围的图不用扫原始点。**本环境已启用**：raw 30d / 5m 90d / 1h 永久，由 compactor 执行。
 
 ## 5. 它和谁有关系
 
@@ -89,11 +91,13 @@ Thanos Query 0.36.1（ns monitoring）
 
 | 症状 | 第一反应 |
 |---|---|
-| 查不到历史数据 | `/stores` 里 sidecar 在不在 |
+| 查不到历史数据 | `blocks_loaded` 是不是 0（store 挂了/连不上 MinIO） |
 | 查 3 天内的数据也空 | Query 的 `--store` 参数没指向 sidecar |
+| 7 天前空、1 天前正常 | 看 bucket 里有没有那天的块——**很可能是从未上传过，不是丢了** |
 | Grafana 的 Thanos 源报错 | 数据源 URL 写成 `https://` 但 Query 是 http |
 | 和 Prometheus 结果不一致 | 一个是 `rate[5m]`、一个是降采样后的 5m 点，正常误差 |
-| 磁盘一直涨 | 块没被 compactor 清理（本环境未启用，靠保留策略手清） |
+| 磁盘一直涨 | compactor 停了或熔断（`thanos_compact_halted=1`），旧块没删 |
+| 看板 `thanos-storage` 某节全空 | 先确认 5 个 job 的 `up`：`up{job=~"thanos-.*\|minio"}` |
 
 ## 8. 该读哪篇
 

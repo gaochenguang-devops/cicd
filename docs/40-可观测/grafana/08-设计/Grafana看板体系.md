@@ -21,7 +21,7 @@ updated: 2026-12-13
 
 也就是说，问题不在面板画得少，而在**底下没有数据**。所以这次按"先补采集、再谈面板"的顺序做。
 
-整理后：**12 个看板（新增 1 个带全局筛选的首页），采集 41 个 target 全部 up，面板查询逐条验过有数据。**
+整理后：**12 个看板（新增 1 个带全局筛选的首页），采集 47 个 target 全部 up，面板查询逐条验过有数据。**
 
 > **2026-12-13 阶段三（最新状态，以这段为准）**：数据源已统一为 **Thanos（`thanos-main`，默认）+ Elasticsearch（`es-main`）**，`prom-main` 与 Loki 数据源已删除；`otel-infra` 看板已下线（依赖已停采的 hostmetrics），因此总数 12。780 条面板查询实测 **758 有数据 / 22 语义性为空 / 0 报错**。修掉的根因：面板硬编码 `prom-main`、KSM 2.14 指标改名（`kube_hpa_*`→`kube_horizontalpodautoscaler_*`、`*_labels`→`*_created`）、KSM 资源白名单缺 4 类对象、`servicegraph` connector 缺失、node-exporter 缺 4 个 collector。详见 [`一体化可观测平台.md`](../../design/08-设计/一体化可观测平台.md) §10.1。下文表格里的 `otel-infra` 行与"13 个看板"均为 2026-12-10 当时口径。
 
@@ -40,12 +40,14 @@ updated: 2026-12-13
 | Node Exporter Full | `rYdddlPWk` | 社区标准模板，124 面板 | 查磁盘/网络细节时看 |
 | Kubernetes / Views / Global | ~~`k8s_views_global`~~ | **已删除（2026-12-14）**，7 个独有面板合并进 `Kubernetes / 集群总览` | — |
 | Blackbox Exporter | `NEzutrbMk` | 原始探测详情 | 深挖单站点时看 |
+| **Thanos / 长期存储与对象存储** | `thanos-storage` | **2026-12-14 新增，47 面板 / 6 节**：sidecar 上传、compactor 合并降采样、store 块加载、query 并发、MinIO 容量与 S3 错误、四组件资源 | 长期看板"7 天前是空的"、30 天数据断流、存储快满时看 |
 
 > **2026-12-14 最新口径（以此为准）**：`Kubernetes / 生产总览` 与 `Kubernetes / Views / Global`
 > 合并为一张 **`Kubernetes / 集群总览`**（uid 仍为 `k8s-prod-overview`，27 面板），
-> `15757-kubernetes-views-global.json` 已从 `grafana-dashboards` ConfigMap 删除，
-> **看板总数 12 → 11，查询面板 264 个，实测 262 有数据 / 0 空白 / 0 报错**。
-> 看板源已落库到 `manifests/monitoring/grafana-dashboards/`（11 个 json + `apply.sh`）。
+> `15757-kubernetes-views-global.json` 已从 `grafana-dashboards` ConfigMap 删除。
+> 当日又新增 **`thanos-storage`（47 面板 / 6 节）**，补齐此前完全没有的 Thanos + MinIO 存储层监控，
+> 因此 **看板总数最终为 12 张，查询面板 264 + 47 = 311 个**。
+> 看板源已落库到 `manifests/monitoring/grafana-dashboards/`（12 个 json + `apply.sh`）。
 > 完整过程、provisioning 回写机制与复测脚本的四个坑见
 > [`Grafana看板梳理记录-2026-12-14.md`](Grafana看板梳理记录-2026-12-14.md)。
 

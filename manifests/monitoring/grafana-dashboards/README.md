@@ -4,7 +4,7 @@
 `configMap: grafana-dashboards` 挂载到 `/var/lib/grafana/dashboards/`，由 provisioning
 自动加载——**在 Grafana 界面里改完看板，重启就会回退成这里的内容**。
 
-## 1. 当前 11 张看板
+## 1. 当前 12 张看板
 
 | 文件 | 看板标题 | 面板数 | 来源 |
 |---|---|---|---|
@@ -19,8 +19,9 @@
 | `13659-blackbox-http-prober.json` | Blackbox Exporter (HTTP prober) | 3 | grafana.com #13659 |
 | `jenkins-ci.json` | Jenkins 流水线构建（CI 指标） | 8 | 自建 |
 | `alerting-overview.json` | 告警 / Alerting 与可用性 | 12 | 自建 |
+| `thanos-storage.json` | Thanos / 长期存储与对象存储 | 47 | 自建（2026-12-14 新增，6 节：数据流 / Compactor / Store / Query / MinIO / 资源） |
 
-合计 264 个查询面板，2 个纯文本面板。
+合计 311 个查询面板（原 264 + thanos-storage 的 47），2 个纯文本面板。
 
 > 社区看板 `15757-kubernetes-views-global.json`（Kubernetes / Views / Global）已于
 > 2026-12-14 合并进 `k8s-prod-overview.json` 并删除，**不要重新导入**。
@@ -43,7 +44,7 @@ kubectl -n monitoring rollout restart deploy/grafana
 kubectl -n monitoring rollout status deploy/grafana --timeout=200s
 curl -sk -u "$GRAFANA_ADMIN_USER:$GRAFANA_ADMIN_PASS" \
   "$GRAFANA_URL/api/search?type=dash-db&limit=100" | python3 -c 'import sys,json;print(len(json.load(sys.stdin)))'
-# 期望：11
+# 期望：12
 ```
 
 **必须用 `--server-side --force-conflicts`**：整个 CM 约 380KB，普通 `kubectl apply`

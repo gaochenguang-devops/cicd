@@ -708,6 +708,45 @@ data:
               summary: "链路管道堵塞：Span 收得进、发不出"
               description: "Collector 在接收 span 但没有任何导出成功的记录。查 exporter 目标（Tempo/Jaeger）是否可达、队列是否满。此时 traces 面板会「看起来没流量」，实际是数据丢了。"
 
+          # ── Thanos 长期存储（2026-12-14 新增）──────────────────────────────
+          # 这四条专治"组件 up=1 但功能已废"——TargetDown 只看 up，看不到这一类。
+          # Thanos 是 30/90 天历史数据的唯一载体，它静默失效等于长期看板悄悄变空白。
+
+          - alert: ThanosBucketUploadStalled
+            expr: |
+              (time() - max(thanos_objstore_bucket_last_successful_upload_time{job="thanos-compactor"})) > 10800
+                and
+              max(thanos_objstore_bucket_last_successful_upload_time{job="thanos-compactor"}) > 0
+            for: 15m
+            labels: {severity: warning}
+            annotations:
+              summary: "Thanos 已 {{ $value | humanizeDuration }} 没有成功写入对象存储"
+              description: "compactor 视角超过 3 小时没有任何成功的 S3 操作（正常节奏：sidecar 每 2h seal 一个块就上传，compactor 每 5m 扫一次）。可能原因：MinIO 不可达/凭据失效/bucket 被删、sidecar 停止上传、Prometheus 本身没在写数据。先查 kubectl -n monitoring logs deploy/thanos-compactor，再看 MinIO @ /data/thanos/minio 的 inode 与磁盘余量。注意 gt(0) 条件是为了跳过 compactor 重启后指标归零的窗口。"
+
+          - alert: ThanosCompactorHalted
+            expr: thanos_compact_halted{job="thanos-compactor"} == 1
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "Thanos Compactor 已自我熔断（halted）"
+              description: "compactor 遇到无法自行恢复的错误会停机并置 halted=1，此后不再合并块、不再降采样、不再按保留策略删除旧数据。最常见原因：bucket 里存在损坏块、或检测到多个 compactor 同时写（本环境应只有 1 个）。查日志里的 level=error 与 thanos_compact_retries_total；修好后需滚动重启 compactor。"
+
+          - alert: ThanosCompactorFailing
+            expr: increase(thanos_compact_group_compactions_failures_total{job="thanos-compactor"}[1h]) > 0
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "Compactor 压缩失败 {{ $value }} 次/小时"
+              description: "组压缩报错但还没到熔断程度，通常是对象存储读写抖动或块元数据冲突。持续失败会导致同一批 2h 块长期无法合并成 12h/24h 块，查询时扫的块数暴涨。查 compactor 日志与 MinIO 的健康状态。"
+
+          - alert: ThanosStoreBlocksEmpty
+            expr: thanos_bucket_store_blocks_loaded{job="thanos-store"} == 0
+            for: 15m
+            labels: {severity: warning}
+            annotations:
+              summary: "Store Gateway 加载到 0 个块（历史数据不可查）"
+              description: "store 是唯一能把 MinIO 历史块挂给 Query 的组件。blocks_loaded=0 且超过 15 分钟（启动初始加载需几十秒），说明它连不上 bucket 或 bucket 为空。此时 Grafana 查 7 天以上会返回空白，但 Pod 仍是 Running、up=1，TargetDown 不会报。查 thanos_blocks_meta_sync_failures_total 与 objstore 配置。"
+
       # ══ 11. 平台组件 ═════════════════════════════════════════════════════════
       - name: corp-platform
         rules:
