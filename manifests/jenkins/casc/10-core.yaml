@@ -44,7 +44,7 @@ jenkins:
                 resourceLimitMemory: "2Gi"
               # 镜像构建用 Kaniko：无 daemon、无需 privileged，按仓库内 Dockerfile 构建并直接推 Harbor
               - name: "kaniko"
-                image: "192.168.200.12:30090/library/kaniko-executor:v1.23.2-shell"
+                image: "harbor.corp.local/library/kaniko-executor:v1.23.2-shell"
                 alwaysPullImage: true
                 command: "cat"
                 ttyEnabled: true

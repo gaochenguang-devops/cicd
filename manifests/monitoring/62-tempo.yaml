@@ -97,7 +97,7 @@ metadata:
   namespace: monitoring
   labels: {app: tempo}
 spec:
-  replicas: 1
+  replicas: 0  # 阶段二下线：trace 只走 Jaeger，Tempo 保留清单便于回滚
   # local 存储 + 单副本：先停旧的再起新的，避免两个进程同时写同一个 WAL
   strategy:
     type: Recreate

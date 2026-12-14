@@ -425,7 +425,11 @@ data:
               description: "working_set 已达 limits 的 {{ $value | humanizePercentage }}，再涨就会被 OOM Kill。注意 working_set 包含 page cache，比 RSS 高；若只是缓存高可以不管，否则调 limits。"
 
           - alert: JobFailed
-            expr: kube_job_status_failed > 0
+            # 只在「还没成功的 Job」上告警。kube_job_status_failed 是历史累计值，
+            # Job 一旦 Complete 也仍然 >0（重试过的 Job 会永久挂着），所以必须用
+            # succeeded 做 unless 排除，否则 Helm hook / DB init 这类一次性 Job
+            # 会变成永不消失的假告警（2026-12-13 实测 5 条里 4 条是这种）。
+            expr: kube_job_status_failed > 0 unless on(namespace, job_name) kube_job_status_succeeded > 0
             for: 5m
             labels: {severity: warning}
             annotations:
@@ -635,29 +639,13 @@ data:
               summary: "告警通知发送失败（{{ $labels.integration }}，{{ $value | humanize }} 次/秒）"
               description: "规则在响但消息送不到人 = 等于没告警。按 integration 先看是哪个出口：webhook 类是 route.receiver 指向的地址不可达（本环境当前是 aiops → 192.168.200.12:8095，实测该端口无监听）；wechat/dingtalk 类是 bridge Pod 没起或机器人 webhook 失效。修好后用 amtool alert add 造一条测试告警验证端到端。"
 
-          - alert: LokiDown
-            expr: up{job="loki"} == 0
-            for: 2m
-            labels: {severity: critical}
-            annotations:
-              summary: "Loki 指标不可达"
-              description: "抓不到 3100/metrics。Loki 挂了不影响采集（OTel Collector 会重试/丢数据），但 Grafana 的日志面板全部报错、告警排查失去日志依据。查 loki Pod 与 PVC 是否写满。"
-
-          - alert: TempoDown
-            expr: up{job="tempo"} == 0
-            for: 2m
-            labels: {severity: critical}
-            annotations:
-              summary: "Tempo 指标不可达"
-              description: "抓不到 3200/metrics。链路查询与服务拓扑会同时失效。查 tempo Pod 与 ingester 是否正常 flush 到对象存储/local。"
-
           - alert: JaegerDown
             expr: up{job="jaeger"} == 0
             for: 2m
             labels: {severity: warning}
             annotations:
               summary: "Jaeger 指标不可达"
-              description: "抓不到 8888/metrics。Jaeger UI 不可用时仍可从 Grafana/Tempo 查链路，所以定为 warning。查 jaeger Pod 与 badger PVC。"
+              description: "抓不到 8888/metrics。当前 Jaeger 是唯一的 trace 后端（Tempo 已于阶段二下线），所以它挂了等于链路查询全断；仍保留 warning 以免和业务故障抢主告警位。查 jaeger Pod 与 badger PVC。"
 
           # otelcol_exporter_send_failed_spans 在本环境不存在，改用「收进来但没发出去」推导
           - alert: TracePipelineBroken
@@ -751,3 +739,16 @@ data:
             annotations:
               summary: "构建健康度低：{{ $labels.jenkins_job }} = {{ $value }}"
               description: "该任务近期成功率不足一半，说明失败是持续性的（不是偶发）。先修最近一次失败原因，再看是否门禁/依赖问题。"
+
+      # ══ 13. 心跳（2026-12-13 新增）═══════════════════════════════════════════════
+      # 常 firing，唯一作用：证明「规则求值 → Alertmanager → bridge → 人」整条链路没断。
+      # 它不响才是问题：超过 2 小时没收到心跳 = 中间有断点，比任何自监控指标都可靠。
+      - name: corp-heartbeat
+        rules:
+          - alert: Watchdog
+            expr: vector(1)
+            labels: {severity: none}
+            annotations:
+              summary: "告警链路心跳（本告警应长期 firing）"
+              description: "每小时应收到一次；超过 2 小时没有，说明 Alertmanager / bridge / 企业微信之间有断点。"
+

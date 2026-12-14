@@ -33,20 +33,6 @@
  ],
  "panels": [
   {
-   "collapsed": false,
-   "datasource": "prom-main",
-   "gridPos": {
-    "h": 1,
-    "w": 24,
-    "x": 0,
-    "y": 0
-   },
-   "id": 58,
-   "panels": [],
-   "title": "Cluster",
-   "type": "row"
-  },
-  {
    "cacheTimeout": null,
    "colorBackground": false,
    "colorValue": false,
@@ -649,7 +635,7 @@
   },
   {
    "collapsed": true,
-   "datasource": "prom-main",
+   "datasource": "thanos-main",
    "gridPos": {
     "h": 1,
     "w": 24,
@@ -887,7 +873,7 @@
      "steppedLine": false,
      "targets": [
       {
-       "expr": "kube_node_status_condition{cluster=~\"$cluster\",condition=\"Ready\",status=\"false\"}==1",
+       "expr": "kube_node_status_condition{cluster=~\"$cluster\",condition=\"Ready\",status=\"false\"}==1 or vector(0)",
        "format": "time_series",
        "interval": "",
        "intervalFactor": 1,
@@ -989,7 +975,7 @@
      "steppedLine": false,
      "targets": [
       {
-       "expr": "kube_node_status_condition{condition=\"DiskPressure\",cluster=~\"$cluster\",status=\"true\"}==1",
+       "expr": "kube_node_status_condition{condition=\"DiskPressure\",cluster=~\"$cluster\",status=\"true\"}==1 or vector(0)",
        "format": "time_series",
        "instant": false,
        "interval": "",
@@ -998,14 +984,14 @@
        "refId": "A"
       },
       {
-       "expr": "kube_node_status_condition{condition=\"MemoryPressure\",node=~\"$node\",cluster=~\"$cluster\",status=\"true\"}==1",
+       "expr": "kube_node_status_condition{condition=\"MemoryPressure\",node=~\"$node\",cluster=~\"$cluster\",status=\"true\"}==1 or vector(0)",
        "format": "time_series",
        "intervalFactor": 1,
        "legendFormat": "{{node}} {{condition}}",
        "refId": "B"
       },
       {
-       "expr": "kube_node_status_condition{condition=~\"PIDPressure\",node=~\"$node\",cluster=~\"$cluster\",status=\"true\"}==1",
+       "expr": "kube_node_status_condition{condition=~\"PIDPressure\",node=~\"$node\",cluster=~\"$cluster\",status=\"true\"}==1 or vector(0)",
        "format": "time_series",
        "intervalFactor": 1,
        "legendFormat": "{{node}} {{condition}}",
@@ -1059,7 +1045,7 @@
      "bars": false,
      "dashLength": 10,
      "dashes": false,
-     "datasource": "prom-main",
+     "datasource": "thanos-main",
      "decimals": 0,
      "fieldConfig": {
       "defaults": {
@@ -1153,7 +1139,7 @@
   },
   {
    "collapsed": true,
-   "datasource": "prom-main",
+   "datasource": "thanos-main",
    "gridPos": {
     "h": 1,
     "w": 24,
@@ -1514,7 +1500,7 @@
   },
   {
    "collapsed": true,
-   "datasource": "prom-main",
+   "datasource": "thanos-main",
    "gridPos": {
     "h": 1,
     "w": 24,
@@ -1701,7 +1687,7 @@
   },
   {
    "collapsed": true,
-   "datasource": "prom-main",
+   "datasource": "thanos-main",
    "gridPos": {
     "h": 1,
     "w": 24,
@@ -1775,7 +1761,7 @@
      ],
      "targets": [
       {
-       "expr": "changes(kube_pod_container_status_restarts_total{namespace=~\"$namespace\",cluster=~\"$cluster\"}[30m])>1",
+       "expr": "changes(kube_pod_container_status_restarts_total{namespace=~\"$namespace\",cluster=~\"$cluster\"}[30m])>1 or vector(0)",
        "format": "time_series",
        "instant": true,
        "interval": "",
@@ -1839,7 +1825,7 @@
      "steppedLine": false,
      "targets": [
       {
-       "expr": "kube_pod_status_reason{cluster=~\"$cluster\",namespace=~\"$namespace\", reason=\"Evicted\"}==1",
+       "expr": "kube_pod_status_reason{cluster=~\"$cluster\",namespace=~\"$namespace\", reason=\"Evicted\"}==1 or vector(0)",
        "format": "time_series",
        "instant": false,
        "interval": "",
@@ -2331,7 +2317,7 @@
   },
   {
    "collapsed": true,
-   "datasource": "prom-main",
+   "datasource": "thanos-main",
    "gridPos": {
     "h": 1,
     "w": 24,
@@ -2753,7 +2739,7 @@
      "tableColumn": "",
      "targets": [
       {
-       "expr": "sum(kube_pod_container_resource_requests_cpu_cores{namespace=~\"$namespace\",cluster=~\"$cluster\"})",
+       "expr": "sum(kube_pod_container_resource_requests{resource=\"cpu\",namespace=~\"$namespace\",cluster=~\"$cluster\"})",
        "format": "time_series",
        "intervalFactor": 1,
        "refId": "A"
@@ -2839,7 +2825,7 @@
      "tableColumn": "",
      "targets": [
       {
-       "expr": "sum(kube_pod_container_resource_requests_memory_bytes{namespace=~\"$namespace\" ,cluster=~\"$cluster\"})",
+       "expr": "sum(kube_pod_container_resource_requests{resource=\"memory\",namespace=~\"$namespace\",cluster=~\"$cluster\"})",
        "format": "time_series",
        "intervalFactor": 1,
        "refId": "A"
@@ -2865,7 +2851,7 @@
   },
   {
    "collapsed": true,
-   "datasource": "prom-main",
+   "datasource": "thanos-main",
    "gridPos": {
     "h": 1,
     "w": 24,
@@ -2879,7 +2865,7 @@
      "bars": false,
      "dashLength": 10,
      "dashes": false,
-     "datasource": "prom-main",
+     "datasource": "thanos-main",
      "fieldConfig": {
       "defaults": {
        "custom": {}
@@ -2924,21 +2910,21 @@
      "steppedLine": false,
      "targets": [
       {
-       "expr": "kube_hpa_status_current_replicas{cluster=~\"$cluster\",namespace=~\"$namespace\"}",
+       "expr": "kube_horizontalpodautoscaler_status_current_replicas{cluster=~\"$cluster\",namespace=~\"$namespace\"}",
        "instant": false,
        "interval": "",
        "legendFormat": "current_{{hpa}}",
        "refId": "A"
       },
       {
-       "expr": "kube_hpa_spec_max_replicas{cluster=~\"$cluster\",namespace=~\"$namespace\"}",
+       "expr": "kube_horizontalpodautoscaler_spec_max_replicas{cluster=~\"$cluster\",namespace=~\"$namespace\"}",
        "instant": false,
        "interval": "",
        "legendFormat": "max_{{hpa}}",
        "refId": "B"
       },
       {
-       "expr": "kube_hpa_spec_min_replicas{cluster=~\"$cluster\",namespace=~\"$namespace\"}",
+       "expr": "kube_horizontalpodautoscaler_spec_min_replicas{cluster=~\"$cluster\",namespace=~\"$namespace\"}",
        "instant": false,
        "interval": "",
        "legendFormat": "min_{{hpa}}",
@@ -2991,7 +2977,7 @@
      "bars": false,
      "dashLength": 10,
      "dashes": false,
-     "datasource": "prom-main",
+     "datasource": "thanos-main",
      "fieldConfig": {
       "defaults": {
        "custom": {}
@@ -3033,7 +3019,7 @@
      "steppedLine": false,
      "targets": [
       {
-       "expr": "sum(kube_hpa_status_current_replicas{hpa=~\".*\"})",
+       "expr": "sum(kube_horizontalpodautoscaler_status_current_replicas{hpa=~\".*\"})",
        "instant": false,
        "interval": "",
        "legendFormat": "kube_hpa_status_current_replicas",
@@ -3086,7 +3072,7 @@
      "bars": false,
      "dashLength": 10,
      "dashes": false,
-     "datasource": "prom-main",
+     "datasource": "thanos-main",
      "fieldConfig": {
       "defaults": {
        "custom": {}
@@ -3128,7 +3114,7 @@
      "steppedLine": false,
      "targets": [
       {
-       "expr": "kube_hpa_status_current_replicas{hpa=~\".*\"} == kube_hpa_spec_max_replicas{hpa=~\".*\"}",
+       "expr": "kube_horizontalpodautoscaler_status_current_replicas{hpa=~\".*\"} == kube_horizontalpodautoscaler_spec_max_replicas{hpa=~\".*\"} or vector(0)",
        "instant": false,
        "interval": "",
        "legendFormat": "{{hpa}}",
@@ -3181,7 +3167,7 @@
      "bars": false,
      "dashLength": 10,
      "dashes": false,
-     "datasource": "prom-main",
+     "datasource": "thanos-main",
      "fieldConfig": {
       "defaults": {
        "custom": {}
@@ -3223,7 +3209,7 @@
      "steppedLine": false,
      "targets": [
       {
-       "expr": "kube_hpa_status_current_replicas{hpa=~\".*\"} == kube_hpa_spec_min_replicas{hpa=~\".*\"}",
+       "expr": "kube_horizontalpodautoscaler_status_current_replicas{hpa=~\".*\"} == kube_horizontalpodautoscaler_spec_min_replicas{hpa=~\".*\"}",
        "instant": false,
        "interval": "",
        "legendFormat": "{{hpa}}",
@@ -3277,7 +3263,7 @@
   },
   {
    "collapsed": true,
-   "datasource": "prom-main",
+   "datasource": "thanos-main",
    "gridPos": {
     "h": 1,
     "w": 24,
@@ -3444,7 +3430,7 @@
      ],
      "targets": [
       {
-       "expr": "(time()-kube_job_status_completion_time{namespace=~\"$namespace\",cluster=~\"$cluster\"})/60/60/24>1",
+       "expr": "(time()-kube_job_status_completion_time{namespace=~\"$namespace\",cluster=~\"$cluster\"})/60/60/24>1 or vector(0)",
        "format": "time_series",
        "instant": true,
        "interval": "",
@@ -3532,7 +3518,7 @@
      ],
      "targets": [
       {
-       "expr": "kube_job_status_failed{namespace=~\"$namespace\",cluster=~\"$cluster\"}>1",
+       "expr": "kube_job_status_failed{namespace=~\"$namespace\",cluster=~\"$cluster\"}>1 or vector(0)",
        "format": "time_series",
        "instant": true,
        "interval": "",
@@ -3726,7 +3712,7 @@
   },
   {
    "collapsed": true,
-   "datasource": "prom-main",
+   "datasource": "thanos-main",
    "gridPos": {
     "h": 1,
     "w": 24,
@@ -3883,7 +3869,7 @@
      "tableColumn": "",
      "targets": [
       {
-       "expr": "sum(kube_persistentvolumeclaim_status_phase{phase!=\"Bound\"}==1)",
+       "expr": "sum(kube_persistentvolumeclaim_status_phase{phase!=\"Bound\"}==1) or vector(0)",
        "format": "time_series",
        "intervalFactor": 1,
        "legendFormat": "{{persistentvolumeclaim=}}",
@@ -4052,9 +4038,9 @@
    },
    {
     "current": {
-     "value": "prom-main",
-     "text": "prom-main",
-     "selected": false
+     "selected": true,
+     "text": "Thanos",
+     "value": "thanos-main"
     },
     "error": null,
     "hide": 2,
@@ -4062,12 +4048,12 @@
     "name": "datasource",
     "options": [
      {
-      "value": "prom-main",
-      "text": "prom-main",
-      "selected": false
+      "selected": true,
+      "text": "Thanos",
+      "value": "thanos-main"
      }
     ],
-    "query": "prom-main",
+    "query": "thanos-main",
     "skipUrlSync": false,
     "type": "constant"
    }

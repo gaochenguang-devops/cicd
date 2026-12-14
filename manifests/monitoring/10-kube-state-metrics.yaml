@@ -73,7 +73,11 @@ spec:
           imagePullPolicy: IfNotPresent
           args:
             - --port=8080
-            - --resources=pods,deployments,statefulsets,daemonsets,nodes,namespaces,persistentvolumeclaims,services,configmaps,jobs,cronjobs,horizontalpodautoscalers
+            # 补齐 endpoints/ingresses/secrets/networkpolicies：
+            # 官方 K8s 看板（15757 / 13332）的「资源数量」面板要用 kube_endpoint_info /
+            # kube_ingress_info / kube_secret_info / kube_networkpolicy_*；
+            # 不放进 --resources 白名单里，KSM 根本不会产出这些指标（面板必然 No data）。
+            - --resources=pods,deployments,statefulsets,daemonsets,nodes,namespaces,persistentvolumeclaims,services,configmaps,jobs,cronjobs,horizontalpodautoscalers,endpoints,ingresses,secrets,networkpolicies
             - --metric-labels-allowlist=pods=[app,app.kubernetes.io/name],deployments=[app],namespaces=[name]
           ports:
             - {name: http-metrics, containerPort: 8080}

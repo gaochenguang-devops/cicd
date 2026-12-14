@@ -90,8 +90,67 @@ data:
       retention_delete_worker_count: 150
       delete_request_store: filesystem
 
+    # Loki 只存日志不求值：没有这一段就永远不会产生日志告警（2026-12-13 补）
+    ruler:
+      storage:
+        type: local
+        local:
+          # 只读 CM 挂载点，规则文件由 loki-rules 提供
+          directory: /etc/loki/rules
+      # 求值过程的临时文件必须落可写卷（PVC /loki）
+      rule_path: /loki/rules-temp
+      alertmanager_url: http://alertmanager.monitoring.svc.cluster.local:9093
+      enable_api: true
+      ring:
+        kvstore:
+          store: inmemory
+
     analytics:
       reporting_enabled: false
+---
+# 日志告警规则。keys 不能带斜杠，靠 Deployment 里 volume items 映射成 fake/corp-logs.yml
+# （fake 是 auth_enabled: false 时的默认 tenant 名）。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-rules
+  namespace: monitoring
+data:
+  corp-logs.yml: |
+    groups:
+      - name: corp-logs
+        interval: 1m
+        rules:
+          # 容器被内核 OOM kill：指标侧只能看到 restart 计数 +1，看不到原因
+          - alert: ContainerOOMKilled
+            expr: |
+              sum by (namespace, pod) (count_over_time({namespace=~".+"} |= "OOMKilled" [5m])) > 0
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "{{ $labels.namespace }}/{{ $labels.pod }} 发生 OOMKilled"
+              description: "5 分钟内日志出现 OOMKilled；查 limit 与堆配置，别只看 restart 次数。"
+          # 崩溃类关键字：panic / FATAL / 段错误
+          - alert: AppPanicBurst
+            expr: |
+              sum by (namespace) (count_over_time({namespace=~".+"} |~ `(?i)panic:|FATAL|segmentation fault` [5m])) > 3
+            for: 2m
+            labels:
+              severity: warning
+            annotations:
+              summary: "{{ $labels.namespace }} 5 分钟内出现 {{ $value }} 条崩溃类日志"
+              description: "按 namespace 聚合的 panic/FATAL；用 Grafana Explore 打开该 ns 的 Loki 日志定位 Pod。"
+          # 下游不可达：连接拒绝 / DNS 解析失败
+          - alert: UpstreamConnRefused
+            expr: |
+              sum by (namespace) (count_over_time({namespace=~".+"} |~ `(?i)connection refused|no such host` [5m])) > 10
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "{{ $labels.namespace }} 5 分钟内 {{ $value }} 条连接拒绝/域名解析失败"
+              description: "先确认是目标 Service 没 Endpoints，还是 NetworkPolicy/网关挡了。"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -100,7 +159,7 @@ metadata:
   namespace: monitoring
   labels: {app: loki}
 spec:
-  replicas: 1
+  replicas: 0  # 阶段二下线：日志只走 ELK，Loki 保留清单便于回滚
   strategy:
     type: Recreate
   selector:
@@ -138,6 +197,7 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/loki, readOnly: true}
             - {name: data, mountPath: /loki}
+            - {name: rules, mountPath: /etc/loki/rules, readOnly: true}
       volumes:
         - name: config
           configMap:
@@ -145,6 +205,13 @@ spec:
             items:
               - key: loki.yaml
                 path: loki.yaml
+        # ruler 的规则目录：挂成 fake/<file> 是因为 auth_enabled=false 时 tenant 固定为 fake
+        - name: rules
+          configMap:
+            name: loki-rules
+            items:
+              - key: corp-logs.yml
+                path: fake/corp-logs.yml
         - name: data
           persistentVolumeClaim:
             claimName: loki-data

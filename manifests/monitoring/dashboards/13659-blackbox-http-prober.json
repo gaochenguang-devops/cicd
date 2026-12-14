@@ -21,7 +21,7 @@
  "links": [],
  "panels": [
   {
-   "datasource": "prom-main",
+   "datasource": "thanos-main",
    "description": "",
    "fieldConfig": {
     "defaults": {
@@ -418,7 +418,7 @@
      "refId": "A"
     },
     {
-     "expr": "probe_http_ssl{job=~\"$job\", instance=~\"$instance\"} > 0",
+     "expr": "probe_http_ssl{job=~\"$job\", instance=~\"$instance\"} > 0 or vector(0)",
      "format": "table",
      "instant": true,
      "interval": "",
@@ -434,7 +434,7 @@
      "refId": "C"
     },
     {
-     "expr": "probe_http_status_code{job=~\"$job\", instance=~\"$instance\"} > 0",
+     "expr": "probe_http_status_code{job=~\"$job\", instance=~\"$instance\"} > 0 or vector(0)",
      "format": "table",
      "instant": true,
      "interval": "",
@@ -584,7 +584,7 @@
    "bars": false,
    "dashLength": 10,
    "dashes": false,
-   "datasource": "prom-main",
+   "datasource": "thanos-main",
    "description": "Returns how long the probe took to complete in seconds",
    "fieldConfig": {
     "defaults": {
@@ -682,7 +682,7 @@
   },
   {
    "collapsed": true,
-   "datasource": "prom-main",
+   "datasource": "thanos-main",
    "gridPos": {
     "h": 1,
     "w": 24,
@@ -696,7 +696,7 @@
      "bars": false,
      "dashLength": 10,
      "dashes": false,
-     "datasource": "prom-main",
+     "datasource": "thanos-main",
      "description": "Duration of http request by phase, summed over all redirects",
      "fieldConfig": {
       "defaults": {
@@ -816,7 +816,7 @@
    {
     "allValue": ".+",
     "current": {},
-    "datasource": "prom-main",
+    "datasource": "thanos-main",
     "definition": "label_values(probe_success, job)",
     "error": null,
     "hide": 0,
@@ -839,7 +839,7 @@
    {
     "allValue": ".+",
     "current": {},
-    "datasource": "prom-main",
+    "datasource": "thanos-main",
     "definition": "label_values(probe_success{job=~\"$job\"}, instance)",
     "error": null,
     "hide": 0,

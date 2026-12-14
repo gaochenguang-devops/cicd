@@ -66,23 +66,6 @@
  "liveNow": false,
  "panels": [
   {
-   "collapsed": false,
-   "datasource": {
-    "type": "prometheus",
-    "uid": "${datasource}"
-   },
-   "gridPos": {
-    "h": 1,
-    "w": 24,
-    "x": 0,
-    "y": 0
-   },
-   "id": 67,
-   "panels": [],
-   "title": "Overview",
-   "type": "row"
-  },
-  {
    "datasource": {
     "type": "prometheus",
     "uid": "${datasource}"
@@ -510,7 +493,7 @@
       "type": "prometheus",
       "uid": "${datasource}"
      },
-     "expr": "sum(kube_statefulset_labels{cluster=\"$cluster\"})",
+     "expr": "sum(kube_statefulset_created{cluster=\"$cluster\"})",
      "interval": "",
      "legendFormat": "Statefulsets",
      "refId": "G"
@@ -520,7 +503,7 @@
       "type": "prometheus",
       "uid": "${datasource}"
      },
-     "expr": "sum(kube_daemonset_labels{cluster=\"$cluster\"})",
+     "expr": "sum(kube_daemonset_created{cluster=\"$cluster\"})",
      "interval": "",
      "legendFormat": "Daemonsets",
      "refId": "H"
@@ -540,7 +523,7 @@
       "type": "prometheus",
       "uid": "${datasource}"
      },
-     "expr": "sum(kube_hpa_labels{cluster=\"$cluster\"})",
+     "expr": "sum(kube_horizontalpodautoscaler_info{cluster=\"$cluster\"})",
      "interval": "",
      "legendFormat": "Horizontal Pod Autoscalers",
      "refId": "J"
@@ -570,7 +553,7 @@
       "type": "prometheus",
       "uid": "${datasource}"
      },
-     "expr": "sum(kube_networkpolicy_labels{cluster=\"$cluster\"})",
+     "expr": "sum(kube_networkpolicy_created{cluster=\"$cluster\"})",
      "interval": "",
      "legendFormat": "Network Policies",
      "refId": "M"
@@ -918,23 +901,6 @@
    ],
    "title": "Running Pods",
    "type": "stat"
-  },
-  {
-   "collapsed": false,
-   "datasource": {
-    "type": "prometheus",
-    "uid": "${datasource}"
-   },
-   "gridPos": {
-    "h": 1,
-    "w": 24,
-    "x": 0,
-    "y": 13
-   },
-   "id": 71,
-   "panels": [],
-   "title": "Resources",
-   "type": "row"
   },
   {
    "datasource": {
@@ -1706,7 +1672,7 @@
      },
      "editorMode": "code",
      "exemplar": true,
-     "expr": "sum(rate(container_cpu_cfs_throttled_seconds_total{image!=\"\", cluster=\"$cluster\"}[$__rate_interval])) by (namespace) > 0",
+     "expr": "sum(rate(container_cpu_cfs_throttled_seconds_total{image!=\"\", cluster=\"$cluster\"}[$__rate_interval])) by (namespace) > 0 or vector(0)",
      "interval": "$resolution",
      "legendFormat": "{{ namespace }}",
      "range": true,
@@ -1715,129 +1681,6 @@
    ],
    "title": "CPU Throttled seconds by namespace",
    "type": "timeseries"
-  },
-  {
-   "datasource": {
-    "type": "prometheus",
-    "uid": "${datasource}"
-   },
-   "description": "No data is generally a good thing here.",
-   "fieldConfig": {
-    "defaults": {
-     "color": {
-      "mode": "palette-classic"
-     },
-     "custom": {
-      "axisBorderShow": false,
-      "axisCenteredZero": false,
-      "axisColorMode": "text",
-      "axisLabel": "NB",
-      "axisPlacement": "auto",
-      "barAlignment": 0,
-      "barWidthFactor": 0.6,
-      "drawStyle": "line",
-      "fillOpacity": 25,
-      "gradientMode": "opacity",
-      "hideFrom": {
-       "legend": false,
-       "tooltip": false,
-       "viz": false
-      },
-      "insertNulls": false,
-      "lineInterpolation": "smooth",
-      "lineStyle": {
-       "fill": "solid"
-      },
-      "lineWidth": 2,
-      "pointSize": 5,
-      "scaleDistribution": {
-       "type": "linear"
-      },
-      "showPoints": "never",
-      "spanNulls": false,
-      "stacking": {
-       "group": "A",
-       "mode": "none"
-      },
-      "thresholdsStyle": {
-       "mode": "off"
-      }
-     },
-     "decimals": 2,
-     "mappings": [],
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "red",
-        "value": 80
-       }
-      ]
-     },
-     "unit": "none"
-    },
-    "overrides": []
-   },
-   "gridPos": {
-    "h": 8,
-    "w": 12,
-    "x": 12,
-    "y": 38
-   },
-   "id": 83,
-   "options": {
-    "legend": {
-     "calcs": [
-      "min",
-      "max",
-      "mean"
-     ],
-     "displayMode": "table",
-     "placement": "right",
-     "showLegend": true,
-     "sortBy": "Max",
-     "sortDesc": true
-    },
-    "tooltip": {
-     "mode": "multi",
-     "sort": "none"
-    }
-   },
-   "pluginVersion": "8.3.3",
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "${datasource}"
-     },
-     "editorMode": "code",
-     "exemplar": true,
-     "expr": "sum(rate(node_cpu_core_throttles_total{cluster=\"$cluster\", job=\"$job\"}[$__rate_interval])) by (instance)",
-     "interval": "$resolution",
-     "legendFormat": "{{ instance }}",
-     "range": true,
-     "refId": "A"
-    }
-   ],
-   "title": "CPU Core Throttled by instance",
-   "type": "timeseries"
-  },
-  {
-   "collapsed": false,
-   "gridPos": {
-    "h": 1,
-    "w": 24,
-    "x": 0,
-    "y": 46
-   },
-   "id": 86,
-   "panels": [],
-   "title": "Kubernetes",
-   "type": "row"
   },
   {
    "datasource": {
@@ -2157,7 +2000,7 @@
      },
      "editorMode": "code",
      "exemplar": true,
-     "expr": "sum(increase(container_oom_events_total{cluster=\"$cluster\"}[$__rate_interval])) by (namespace) > 0",
+     "expr": "sum(increase(container_oom_events_total{cluster=\"$cluster\"}[$__rate_interval])) by (namespace) > 0 or vector(0)",
      "interval": "",
      "legendFormat": "{{ namespace }}",
      "range": true,
@@ -2263,7 +2106,7 @@
      },
      "editorMode": "code",
      "exemplar": true,
-     "expr": "sum(increase(kube_pod_container_status_restarts_total{cluster=\"$cluster\"}[$__rate_interval])) by (namespace) > 0",
+     "expr": "sum(increase(kube_pod_container_status_restarts_total{cluster=\"$cluster\"}[$__rate_interval])) by (namespace) > 0 or vector(0)",
      "interval": "",
      "legendFormat": "{{ namespace }}",
      "range": true,
@@ -2272,23 +2115,6 @@
    ],
    "title": "Container Restarts by namespace",
    "type": "timeseries"
-  },
-  {
-   "collapsed": false,
-   "datasource": {
-    "type": "prometheus",
-    "uid": "${datasource}"
-   },
-   "gridPos": {
-    "h": 1,
-    "w": 24,
-    "x": 0,
-    "y": 65
-   },
-   "id": 69,
-   "panels": [],
-   "title": "Network",
-   "type": "row"
   },
   {
    "datasource": {
@@ -2977,9 +2803,9 @@
   "list": [
    {
     "current": {
-     "selected": false,
-     "text": "",
-     "value": ""
+     "selected": true,
+     "text": "Thanos",
+     "value": "thanos-main"
     },
     "hide": 0,
     "includeAll": false,

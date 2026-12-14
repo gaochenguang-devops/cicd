@@ -64,6 +64,18 @@ data:
           - target_label: cluster
             replacement: corp-single-node
 
+            # OTel spanmetrics 派生指标（span → RED）：collector 在本机 8890 暴露，
+      # 由 otelcol-contrib 进程直接监听，所以这里用 node IP 而不是 Service。
+      # 名字前缀是 traces_（collector 里 namespace: traces）：
+      #   traces_calls_total / traces_duration_milliseconds_bucket
+      - job_name: otel-spanmetrics
+        scrape_interval: 30s
+        honor_labels: true
+        static_configs:
+          - targets: ['192.168.200.12:8890']
+            labels:
+              cluster: corp-single-node
+
       # ArgoCD 自带 metrics 端点（8082 controller / 8083 server / 9001 notifications）
       - job_name: argocd-metrics
         static_configs:
@@ -111,13 +123,6 @@ data:
 
       # ── Loki：日志存储自身指标（ingester 内存、查询延迟、chunk 落盘） ──
       # 之前一直没抓，导致"Loki 挂了但没人知道"——日志查询报错才会被发现。
-      - job_name: loki
-        metrics_path: /metrics
-        static_configs:
-          - targets: ['loki.monitoring.svc.cluster.local:3100']
-            labels:
-              cluster: corp-single-node
-
       # 黑盒探测：每个对外入口一条 up 指标，覆盖所有服务的可达性
       # ── Jenkins 构建指标（prometheus 插件暴露 /prometheus，匿名可读，无需 basic_auth）──
       # 抓 jenkins-metrics:8080 而不是 jenkins:80：该集群里 Service jenkins 的 80→8080 转发会 Empty reply（实测），走 8080 直连的独立 Service 正常
@@ -147,7 +152,6 @@ data:
               - https://argocd.corp.local/
               - https://keycloak.corp.local/
               - https://ldapadmin.corp.local/
-              - https://podinfo.corp.local/
               - https://prometheus.corp.local/
               - https://alertmanager.corp.local/
               - https://thanos.corp.local/
@@ -222,13 +226,6 @@ data:
 
       # Tempo 自身指标：查询耗时、ingester 队列、block 落盘情况
       # 抓 3200（HTTP 口）上的 /metrics；9095 是内部 gRPC，抓了没东西
-      - job_name: tempo
-        static_configs:
-          - targets:
-              - tempo.monitoring.svc.cluster.local:3200
-            labels:
-              cluster: corp-single-node
-
       # ────────────────────────────────────────────────────────────────
       # 以下四组是"生产值班真正会看"的指标源，早期版本漏掉了，
       # 结果 dashboard 里凡是涉及容器 CPU、入口 QPS、控制面延迟的面板全是 No data。
@@ -302,6 +299,20 @@ data:
           # （verb × resource × scope × le），只留读请求的，写请求看 total 就够
           - source_labels: [__name__]
             regex: 'apiserver_(storage_data_key_generation|registry_.*_depth|longrunning_.*_count)'
+            action: drop
+          # 2026-12-13：直方图桶是整个 TSDB 最大的浪费源（三条合计 4.8 万条序列 = 41%）。
+          # 默认 24 个桶（0.005~60s），单节点集群只需 1 秒内的分辨率和 5 秒级慢请求阈值，
+          # 保留 0.1/0.2/0.4/0.6/0.8/1/5/+Inf，其余按 le drop。
+          # 实测：改后 apiserver_request_duration_seconds_bucket 18,408 → 6,136 条。
+          - source_labels: [__name__, le]
+            regex: 'apiserver_request_duration_seconds_bucket;(0\.005|0\.025|0\.05|1\.25|1\.5|2|3|4|6|8|10|15|20|30|45|60)'
+            action: drop
+          - source_labels: [__name__, le]
+            regex: 'apiserver_request_sli_duration_seconds_bucket;(0\.005|0\.025|0\.05|1\.25|1\.5|2|3|4|6|8|10|15|20|30|45|60)'
+            action: drop
+          # etcd_request_* 是 apiserver 作为 etcd 客户端自报的指标（不是 etcd 自己的），同一个 job 里
+          - source_labels: [__name__, le]
+            regex: 'etcd_request_duration_seconds_bucket;(0\.005|0\.025|0\.05|1\.25|1\.5|2|3|4|6|8|10|15|20|30|45|60)'
             action: drop
 
       # ===== CoreDNS：DNS 成功率与延迟，集群里最容易"看起来正常其实挂了"的一环
@@ -394,7 +405,7 @@ spec:
           args:
             - --config.file=/etc/prometheus/prometheus.yml
             - --storage.tsdb.path=/prometheus
-            - --storage.tsdb.retention.time=7d
+            - --storage.tsdb.retention.time=3d
             # Thanos 要求：本地块固定 2h，不再自行压实（压实后的块 sidecar 不上传）
             - --storage.tsdb.min-block-duration=2h
             - --storage.tsdb.max-block-duration=2h
@@ -486,3 +497,4 @@ spec:
     - {name: web, port: 9090, targetPort: 9090}
     # sidecar 的 StoreAPI，thanos-query 从这里读"最近 2h 之外还留在本地"的数据
     - {name: grpc, port: 10901, targetPort: 10901}
+

@@ -58,9 +58,11 @@ metadata:
   labels: {app: otel-collector}
 data:
   config.yaml: |
+    # OTel Collector —— 只做链路追踪（阶段二收敛后）
+    # 日志：已全部由 ELK（Filebeat → Logstash → ES）负责，本文件不再有 filelog / loki 出口
+    # 指标：已全部由 Prometheus 抓取（node-exporter / kube-state-metrics / cAdvisor / istio 等），
+    #       本文件不再有 hostmetrics / kubeletstats / prometheus 出口
     receivers:
-      # ── 应用侧接入口：应用只要按 OTLP 发到 otel-collector.monitoring:4317 即可 ──
-      # 现在没有应用接入，但先把口子留好，接入时不用改 DaemonSet
       otlp:
         protocols:
           grpc:
@@ -68,88 +70,12 @@ data:
           http:
             endpoint: 0.0.0.0:4318
 
-      # ── 节点指标：读宿主 /proc /sys（/hostfs 挂的是宿主机根）──
-      hostmetrics:
-        root_path: /hostfs
-        collection_interval: 30s
-        scrapers:
-          cpu:
-          disk:
-          load:
-          memory:
-          network:
-            # match_type 必填（0.160 起不填直接报 unrecognized match_type）
-            exclude:
-              match_type: regexp
-              interfaces:
-                - ^lo$
-                - ^docker.*
-                - ^cni.*
-                - ^veth.*
-                - ^cali.*
-                - ^tunl0$
-                - ^flannel.*
-          paging:
-          processes:
-          filesystem:
-            # 排除容器层和临时挂载，否则一条挂载点会变成十几条无用序列
-            exclude_mount_points:
-              match_type: regexp
-              mount_points:
-                - /var/lib/docker/.*
-                - /var/lib/containerd/.*
-                - /run/containerd/.*
-                - /var/lib/kubelet/pods/.*
-                - /var/lib/kubelet/plugins/.*
-                - /var/lib/kubelet/plugins_registry/.*
-                - /run/netns/.*
-                - /snap/.*
-
-      # ── 容器/Pod 指标：走 kubelet 的 10250，用 SA token 认证 ──
-      # 用 127.0.0.1 而不是节点 IP：实测从 Pod 网络访问 <nodeIP>:10250 会在 TLS 握手阶段被拒
-      # （TCP 可达，但 kubelet 直接 reset，Go 侧报 EOF、busybox 报 alert 47）。
-      # 配合下面 DaemonSet 的 hostNetwork，127.0.0.1 就是宿主机回环，握手正常。
-      kubeletstats:
-        collection_interval: 30s
-        auth_type: serviceAccount
-        endpoint: "https://127.0.0.1:10250"
-        insecure_skip_verify: true
-        metric_groups: [node, pod, container, volume]
-
-      # ── 容器日志：CRI 格式，container operator 会从路径解析出 ns/pod/container ──
-      filelog:
-        include:
-          - /var/log/pods/*/*/*.log
-        exclude:
-          # 不采自己，否则日志自激
-          - /var/log/pods/monitoring_otel-collector-*/*/*.log
-        start_at: end
-        include_file_path: true
-        include_file_name: false
-        operators:
-          - id: container-parser
-            type: container
-
     processors:
       memory_limiter:
         check_interval: 5s
-        limit_mib: 400
-        spike_limit_mib: 100
+        limit_mib: 300
+        spike_limit_mib: 80
 
-      # 补齐节点身份与集群名：容器 hostname 是 pod 名，拿不到宿主机名
-      resource/add_node:
-        attributes:
-          - key: host.name
-            value: ${env:K8S_NODE_NAME}
-            action: upsert
-          - key: k8s.node.name
-            value: ${env:K8S_NODE_NAME}
-            action: upsert
-          - key: cluster
-            value: corp-single-node
-            action: upsert
-
-      # 给日志补充 deployment 等元数据，便于在 Grafana 里按服务筛选
       k8sattributes:
         auth_type: serviceAccount
         extract:
@@ -178,42 +104,36 @@ data:
         send_batch_size: 1000
         send_batch_max_size: 2000
 
+    connectors:
+      # spanmetrics：把 trace 就地聚合成指标（calls_total / duration 直方图），
+      # 让「服务级 RED」在 Prometheus 里可查，同时链路仍只存 Jaeger。
+      # 它只消费 trace，不改变"OTel 只做链路"的定位。
+      spanmetrics:
+        namespace: traces
+        metrics_flush_interval: 15s
+        histogram:
+          explicit:
+            buckets: [5ms, 10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2.5s, 5s, 10s]
+        dimensions:
+          - name: http.method
+            default: GET
+          - name: http.status_code
+          - name: rpc.grpc.status_code
+
+      # servicegraph：把 client span 与 server span 配对，生成「服务间调用关系」指标
+      # （traces_service_graph_request_total / _failed_total / _server_duration_*）。
+      # 这些指标名与 Tempo 的 metrics-generator 完全一致，所以 otel-service-map 看板
+      # 在原 Tempo 下线后仍能靠本 connector 出数。
+      # store 是配对窗口：同一个 trace_id + 一对 client/server span 在 ttl 内到达才成边。
+      servicegraph:
+        store:
+          ttl: 15s
+          max_items: 5000
+        metrics_flush_interval: 15s
+
     exporters:
-      # trace 的第二个出口：Tempo 专门给 Grafana 用（反向跳日志要有它）。
-      # Jaeger 那条不动，历史 trace 和日志里已有的跳转链接都靠它。
-      # tls.insecure=true：集群内明文 gRPC，走 Service 名，不出节点。
-      otlp/tempo:
-        endpoint: tempo.monitoring.svc.cluster.local:4317
-        tls:
-          insecure: true
-        retry_on_failure:
-          enabled: true
-          initial_interval: 5s
-          max_interval: 30s
-      # 暴露成 /metrics 给 Prometheus 抓。resource_to_telemetry_conversion 必须有，
-      # 否则 pod/namespace 等维度会丢，所有序列挤成一条
-      prometheus:
-        endpoint: 0.0.0.0:8889
-        resource_to_telemetry_conversion:
-          enabled: true
-        send_timestamps: true
-        metric_expiration: 5m
-
-      # 日志出口：走 OTLP 推给 Loki 的 /otlp 端点。
-      # 注意：原生的 loki exporter 在 0.160 已被官方移除（换成 OTLP 接入），不要再写 loki:。
-      # label 由 Loki 侧 limits_config.otlp_config 决定，Collector 这边不控制。
-      otlphttp/loki:
-        endpoint: http://loki.monitoring.svc.cluster.local:3100/otlp
-        compression: gzip
-        timeout: 10s
-        retry_on_failure:
-          enabled: true
-          initial_interval: 5s
-          max_interval: 30s
-
-      # ── 追踪出口：把 traces 推给 tracing/jaeger（Jaeger v2 的 OTLP gRPC 4317）──
-      # tls.insecure 必须写：Jaeger 的 OTLP 接收口没开 TLS，不写会 x509 校验失败。
-      # sending_queue 必须开：Jaeger 重启的几十秒里，span 先排进队列而不是直接丢。
+      # 唯一 trace 后端：Jaeger v2（OTLP gRPC 4317）
+      # tls.insecure：Jaeger 的 OTLP 接收口没开 TLS；sending_queue：Jaeger 重启期间不丢 span
       otlp/jaeger:
         endpoint: jaeger.tracing.svc.cluster.local:4317
         tls:
@@ -227,31 +147,40 @@ data:
           enabled: true
           queue_size: 5000
 
+      # 只给 spanmetrics 用：0.0.0.0:8890，Prometheus 的 otel-spanmetrics job 抓它。
+      # resource_to_telemetry_conversion 把 service.name 等资源属性转成标签，
+      # 否则面板里取不到 service_name 维度（0.160 已标 deprecated，但仍可用）。
+      prometheus:
+        endpoint: 0.0.0.0:8890
+        resource_to_telemetry_conversion:
+          enabled: true
+
     service:
       telemetry:
         logs:
           level: info
           encoding: json
-        # 不配置 metrics：0.123 之后 service.telemetry.metrics.level 已移除，
-        # 自监控指标默认走 :8888，不影响业务抓取口 :8889
-      pipelines:
         metrics:
-          receivers: [hostmetrics, kubeletstats, otlp]
-          processors: [memory_limiter, resource/add_node, k8sattributes, batch]
-          exporters: [prometheus]
-        logs:
-          receivers: [filelog, otlp]
-          processors: [memory_limiter, k8sattributes, batch]
-          exporters: [otlphttp/loki]
-        # traces：应用把 span 发到本 Collector 的 4317/4318，这里再统一转发给 Jaeger。
-        # otlp receiver 被三条管道复用是安全的——OTel 按信号类型分流，
-        # metrics/logs 的数据不会误进 traces 管道。
-        # k8sattributes 放在 traces 里，是为了让每个 span 都带上 k8s.pod.name / namespace，
-        # 这样在 Jaeger UI 里能直接看出这条链路是哪个 Pod 发的。
+          # 0.123 之后旧的 level: detailed 已移除，改 readers/pull。
+          # 显式绑 0.0.0.0:8889：1) DaemonSet 探针就是打 8889/metrics；
+          # 2) 默认的 127.0.0.1:8888 在 hostNetwork 下 Prometheus 抓不到。
+          # 这里只暴露自身健康指标（otelcol_*），用于 TracePipelineBroken 判定。
+          readers:
+            - pull:
+                exporter:
+                  prometheus:
+                    host: 0.0.0.0
+                    port: 8889
+      pipelines:
         traces:
           receivers: [otlp]
           processors: [memory_limiter, k8sattributes, batch]
-          exporters: [otlp/jaeger, otlp/tempo]
+          # spanmetrics 作为 connector 挂在 traces 的出口上，同时是下面 metrics 管线的入口
+          exporters: [otlp/jaeger, spanmetrics, servicegraph]
+        # trace 派生指标：只在本机 8890 暴露，交给 Prometheus 抓
+        metrics/spanmetrics:
+          receivers: [spanmetrics, servicegraph]
+          exporters: [prometheus]
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -364,3 +293,4 @@ spec:
   selector: {app: otel-collector}
   ports:
     - {name: metrics, port: 8889, targetPort: 8889}
+

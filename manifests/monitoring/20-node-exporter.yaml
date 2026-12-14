@@ -26,6 +26,15 @@ spec:
             - --path.sysfs=/host/sys
             - --path.rootfs=/rootfs
             - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc|run/docker/.+|var/lib/containers/.+)($|/)
+            # 以下 3 个 collector 默认关闭，开启后补齐看板里的进程/线程/systemd/TCP 状态面板
+            #   processes  → node_processes_pids / _threads / _state（读 /host/proc）
+            #   tcpstat    → node_tcp_connection_states（读 /host/proc/net/tcp*）
+            #   systemd    → node_systemd_units / _socket_*（读 /run/systemd）
+            - --collector.processes
+            - --collector.tcpstat
+            - --collector.systemd
+            - --collector.interrupts
+            - --collector.systemd.unit-include=(docker|containerd|kubelet|ssh|chronyd|crond)\.service
           ports:
             - {name: metrics, containerPort: 9100, hostPort: 9100}
           resources:
@@ -39,6 +48,10 @@ spec:
             - {name: proc, mountPath: /host/proc, readOnly: true}
             - {name: sys, mountPath: /host/sys, readOnly: true}
             - {name: root, mountPath: /rootfs, readOnly: true}
+            # systemd collector 要读 host 上的 unit 状态
+            - {name: systemd, mountPath: /run/systemd, readOnly: true}
+            # systemd collector 走 D-Bus 查询 unit，socket 必须在容器内可见
+            - {name: dbus, mountPath: /var/run/dbus, readOnly: true}
       volumes:
         - name: proc
           hostPath: {path: /proc}
@@ -46,6 +59,10 @@ spec:
           hostPath: {path: /sys}
         - name: root
           hostPath: {path: /}
+        - name: systemd
+          hostPath: {path: /run/systemd, type: DirectoryOrCreate}
+        - name: dbus
+          hostPath: {path: /run/dbus, type: DirectoryOrCreate}
 ---
 apiVersion: v1
 kind: Service

@@ -41,10 +41,10 @@ kind: ResourceQuota
 metadata: {name: env-quota, namespace: test-app}
 spec:
   hard:
-    requests.cpu: "2"
-    requests.memory: 2Gi
-    limits.cpu: "4"
-    limits.memory: 4Gi
+    requests.cpu: "4"      # 2026-12-13 上调：HPA 扩容到 3 副本时被 limits.cpu=4 挡住
+    requests.memory: 4Gi
+    limits.cpu: "8"
+    limits.memory: 8Gi
     pods: "20"
 ---
 apiVersion: v1

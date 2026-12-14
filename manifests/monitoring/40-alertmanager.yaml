@@ -18,16 +18,38 @@ data:
       smtp_require_tls: true
 
     route:
-      # 主线：所有告警先给 AI 网关研判，再由网关回推钉钉（模型故障时网关自动原样转发兜底）
-      receiver: aiops
+      # 2026-12-12 修正：原先 receiver 指向 aiops（http://192.168.200.12:8095，网关从未部署、端口无监听），
+      # 结果是 100% 通知失败、告警全部静默丢弃。现在直连本地 dingtalk-bridge（实测 errcode=0 + 邮件 OK）。
+      receiver: dingtalk-ops
       group_by: ['alertname', 'namespace', 'instance']
       group_wait: 30s
       group_interval: 2m
       repeat_interval: 4h
       routes:
-        # critical 独立节奏：10s 就送 AI，30 分钟复报
+        # 心跳：每小时一条，唯一目的就是证明链路活着。
+        # 钉钉是当前唯一真正能送达人的通道，所以心跳必须走它；
+        # 企业微信填好 WECHAT_WEBHOOK_URL 后，第二条路由会自动双发。
+        - matchers: ['alertname="Watchdog"']
+          receiver: dingtalk-ops
+          group_wait: 5s
+          group_interval: 5m
+          repeat_interval: 1h
+          continue: true
+        - matchers: ['alertname="Watchdog"']
+          receiver: wechat-ops
+          group_wait: 5s
+          group_interval: 5m
+          repeat_interval: 1h
+
+        # critical：钉钉 + 企业微信双发。continue: true 让匹配继续往下走，
+        # 少了它第二个 critical 路由永远轮不到（Alertmanager 默认首个命中即停）。
         - matchers: ['severity="critical"']
-          receiver: aiops
+          receiver: dingtalk-ops
+          group_wait: 10s
+          repeat_interval: 30m
+          continue: true
+        - matchers: ['severity="critical"']
+          receiver: wechat-ops
           group_wait: 10s
           repeat_interval: 30m
       # 需要静默期/上班时间的告警可以在这里加 time_intervals，当前不做

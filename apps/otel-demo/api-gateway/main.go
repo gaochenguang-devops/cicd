@@ -74,8 +74,19 @@ func initTracer(ctx context.Context) (func(context.Context) error, error) {
 	endpoint := getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "otel-collector.monitoring.svc.cluster.local:4317")
 	insecure := getenv("OTEL_EXPORTER_OTLP_INSECURE", "true") == "true"
 
+	// endpoint 有两种合法写法，必须分开处理：
+	//   1) http://host:4317  —— 带 scheme，OCP/OTLP 规范的标准写法，用 WithEndpointURL
+	//   2) host:4317         —— 只有主机端口，用 WithEndpoint（它不接受 scheme，会报 too many colons）
+	// 混用会直接导致 exporter 初始化失败、span 一条都发不出去，所以这里显式判断。
+	var endpointOpt otlptracegrpc.Option
+	if strings.HasPrefix(endpoint, "http://") || strings.HasPrefix(endpoint, "https://") {
+		endpointOpt = otlptracegrpc.WithEndpointURL(endpoint)
+	} else {
+		endpointOpt = otlptracegrpc.WithEndpoint(endpoint)
+	}
+
 	opts := []otlptracegrpc.Option{
-		otlptracegrpc.WithEndpoint(endpoint),
+		endpointOpt,
 		// Collector 的 4317 没开 TLS，不写这行会一直报 handshake 失败
 		otlptracegrpc.WithTimeout(5 * time.Second),
 	}
