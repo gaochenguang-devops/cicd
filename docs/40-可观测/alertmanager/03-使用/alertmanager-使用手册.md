@@ -95,7 +95,7 @@ level=info msg="Notify success" receiver=dingtalk-critical
 ### 第 4 步：确认 bridge 通了
 
 ```bash
-kubectl -n monitoring get pod | grep -E 'dingtalk|wechat'
+kubectl -n monitoring get pod | grep dingtalk
 kubectl -n monitoring logs deploy/dingtalk-bridge --tail=30
 ```
 
@@ -254,4 +254,4 @@ Alertmanager **本身没有用户体系**，靠 gateway Basic Auth：
 | 告警重复两条 | `jq '.labels.alertname' \| sort \| uniq -d` | 两条规则同义 |
 | 改配置不生效 | `api/v2/status` | Secret 改了但没重启 |
 
-企业微信/钉钉接入细节见 [`07-配置/企业微信告警接入教程.md`](../07-配置/企业微信告警接入教程.md)。
+钉钉接入与桥接改造细节见 [`../10-运维/alertmanager-运维手册.md`](../10-运维/alertmanager-运维手册.md) §6；企业微信通道已于 2026-12-14 下线。

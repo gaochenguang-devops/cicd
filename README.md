@@ -413,7 +413,6 @@ python scripts\secrets\scan.py                        # 泄露扫描：SECRET �
 | 组件数据库口令 | Keycloak / Sonar / Artifactory / OpenProject | `*_DB_PASS` |
 | 钉钉告警机器人（加签） | webhook + 密钥 | `DINGTALK_WEBHOOK_URL` / `DINGTALK_SECRET` |
 | 告警邮件 | SMTP 账号 | `SMTP_AUTH_PASSWORD` |
-| 企业微信 | webhook | `WECHAT_WEBHOOK_URL` |
 
 ### 6.3 改口令时必须同步的位置
 
@@ -501,7 +500,6 @@ cicd/
 | 40-可观测 | [`OpenTelemetry可观测性.md`](docs/40-可观测/otel/08-设计/OpenTelemetry可观测性.md) | Collector 拓扑、OTLP 接入、资源属性规范 |
 | 40-可观测 | [`OpenTelemetry微服务实战.md`](docs/40-可观测/otel/08-设计/OpenTelemetry微服务实战.md) | 三语言微服务的埋点、跨服务 trace 与 RED 指标 |
 | 40-可观测 | [`Prometheus改造Thanos长期存储.md`](docs/40-可观测/thanos/02-安装/Prometheus改造Thanos长期存储.md) | sidecar→MinIO→store→query→compactor 与回滚 |
-| 40-可观测 | [`企业微信告警接入教程.md`](docs/40-可观测/alertmanager/07-配置/企业微信告警接入教程.md) | 复用 wechat-bridge，把 critical 接进企业微信 |
 | 40-可观测 | [`AI告警研判.md`](docs/40-可观测/alertmanager/07-配置/AI告警研判.md) | Ollama + 宿主网关：告警旁路研判、日志归因、模型坑 |
 | 30-交付流水线 | [`Nexus制品仓库.md`](docs/30-交付流水线/nexus/02-安装/Nexus制品仓库.md) | 仓库创建、Maven settings、proxy/release 策略 |
 | 50-业务与组件 | [`Rancher部署与汉化.md`](docs/50-业务与组件/rancher/02-安装/Rancher部署与汉化.md) | Helm 安装、证书、汉化与 Fleet 接入 |
@@ -682,7 +680,7 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 10. **TLS 只到入口层**：客户端到 VIP 是 https，集群内部仍是明文（Pod 间 http、LDAP 389）。另外 Alertmanager 的 SMTP 仍是 `smtp.example.com` 占位，即使把默认 receiver 切到 `email-ops` 也发不出去。
 11. **监控自身无 HA 且保留期短**：Prometheus 单副本、`retention.time=1w`（186687 条序列），历史靠 Thanos 转存 MinIO；Prometheus 挂掉期间指标不落盘。
 12. **Grafana 仍是本地 admin 登录**：未见 OIDC 配置，与其余 5 个系统的 Keycloak 统一登录不一致；`sonar.forceAuthentication=true` 导致匿名 API 一律 401，自动化脚本需带 token。
-13. **28 个 Pod 的镜像地址还指着已关闭的 NodePort**：`192.168.200.12:30090/...`（原来的 Harbor NodePort，现在 30090 已关）仍在 28 个 Pod 的 `image` 里——artifactory 两个、maven-demo 系列四个、ELK 四个、gateway 两个、keycloak 两个、metrics-server、metallb 两个、alertmanager、wechat-bridge、nexus、Jaeger、openldap。现在能跑是因为 containerd 配了 registry 别名（`192.168.200.12:30090` → `harbor.corp.local`）兜底，**但这是技术债**：别名一丢、或镜像只存在于旧地址，就 `ImagePullBackOff`。整改动作：把这些 Deployment 的 image 前缀批量换成 `harbor.corp.local/`，别名仅作过渡保留。
+13. **28 个 Pod 的镜像地址还指着已关闭的 NodePort**：`192.168.200.12:30090/...`（原来的 Harbor NodePort，现在 30090 已关）仍在 28 个 Pod 的 `image` 里——artifactory 两个、maven-demo 系列四个、ELK 四个、gateway 两个、keycloak 两个、metrics-server、metallb 两个、alertmanager、~~wechat-bridge~~（2026-12-14 已删除）、nexus、Jaeger、openldap。现在能跑是因为 containerd 配了 registry 别名（`192.168.200.12:30090` → `harbor.corp.local`）兜底，**但这是技术债**：别名一丢、或镜像只存在于旧地址，就 `ImagePullBackOff`。整改动作：把这些 Deployment 的 image 前缀批量换成 `harbor.corp.local/`，别名仅作过渡保留。
 14. **Elasticsearch 关着认证**：`manifests/elk/10-elasticsearch.yaml` 里 `xpack.security.enabled: "false"`、`enrollment.enabled: "false"`，匿名即可读写删除。因为 ES 只有 ClusterIP（`10.111.116.16:9200`，那个叫 `elasticsearch-nodeport` 的 Service 类型其实是 ClusterIP）且 NodePort 已全关，风险被收敛到「集群内可达」——比之前 30090 暴露时小得多，但仍意味着**任何能进集群的 Pod 都能删索引**。要开认证需同步改 Logstash/Filebeat/Kibana/Grafana 四处连接串。
 15. **Loki / Tempo 是 0 副本的存量**：`deployment.apps/loki`、`deployment.apps/tempo` 还在（0/0），Service 已删，ConfigMap `loki-config` / `loki-rules` / `tempo-config` 也在，Jaeger 的 badger PVC 仍占着 Longhorn 5Gi。要么彻底删掉（干净），要么保留清单当回滚预案（现状），别让新人误以为日志链路还在这两条上。
 16. **3 个 LoadBalancer 仍带隐式 nodePort**：详见 4.2 末段，14 条 `KUBE-NODEPORTS` 规则还在，`IP:3xxxx` 旁路理论可达。要彻底封掉需给这 3 个 Service 加 `spec.allocateLoadBalancerNodePorts: false`（有 1~2 秒规则重建抖动，域名访问不受影响）。**当前未做，等确认。**

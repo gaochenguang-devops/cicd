@@ -26,7 +26,7 @@ kubectl -n monitoring rollout status deploy/kube-state-metrics --timeout=150s
 kubectl -n monitoring rollout status ds/node-exporter --timeout=150s
 kubectl -n monitoring rollout status deploy/prometheus --timeout=200s
 kubectl -n monitoring rollout status deploy/alertmanager --timeout=150s
-kubectl -n monitoring rollout status deploy/wechat-bridge --timeout=150s || true
+kubectl -n monitoring rollout status deploy/dingtalk-bridge --timeout=150s || true
 
 echo "=== 5. 运行状态 ==="
 kubectl -n monitoring get pods -o wide

@@ -19,7 +19,7 @@ push quay.io/prometheus/prometheus:v2.55.1              prometheus v2.55.1
 push quay.io/prometheus/alertmanager:v0.27.0            alertmanager v0.27.0
 push quay.io/prometheus/node-exporter:v1.8.1            node-exporter v1.8.1
 push docker.m.daocloud.io/bitnamilegacy/kube-state-metrics:2.14.0 kube-state-metrics 2.14.0
-echo "=== python:3.11-alpine（企业微信桥接用） ==="
+echo "=== python:3.11-alpine（dingtalk-bridge 用；企业微信桥接已于 2026-12-14 下线） ==="
 podman pull -q docker.m.daocloud.io/library/python:3.11-alpine >/dev/null 2>&1 \
   && { podman tag docker.m.daocloud.io/library/python:3.11-alpine $HARBOR/library/python:3.11-alpine; \
        podman push -q --creds "$CRED" --tls-verify=false $HARBOR/library/python:3.11-alpine >/dev/null 2>&1 \

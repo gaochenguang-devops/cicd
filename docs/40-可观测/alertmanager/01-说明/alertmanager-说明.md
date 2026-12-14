@@ -14,7 +14,7 @@ paths: manifests/monitoring/
 
 ## 1. 一句话
 
-**告警的分发与去重中心**：Prometheus 算出「有问题」后把告警交给它，它负责**分组、抑制、静默、发给钉钉/企业微信**。
+**告警的分发与去重中心**：Prometheus 算出「有问题」后把告警交给它，它负责**分组、抑制、静默、发给钉钉（含邮件双发）**。
 
 没有它，Prometheus 要么不发通知，要么同一条问题刷屏几百遍。
 
@@ -25,7 +25,7 @@ paths: manifests/monitoring/
 | 分组（同一服务的 5 条告警合成 1 条） | 不判定告警（规则在 Prometheus） |
 | 抑制（节点挂了就别再报它上面的 20 个 Pod） | 不存指标 |
 | 静默（维护窗口内不说话） | 不做 AI 分析（那是 bridge 之外的事） |
-| 多渠道发送（钉钉 / 企业微信） | 不做值班排班 |
+| 多渠道发送（钉钉 / 邮件） | 不做值班排班 |
 
 **关键分工**：**「该不该报警」在 Prometheus，「报给谁、报几次」在 Alertmanager**。所以「告警反复触发」要分两头看：规则的条件（Prometheus）和分组的 `repeat_interval`（Alertmanager）。
 
@@ -36,13 +36,13 @@ Prometheus（规则命中，for: 2m）
    │ POST /api/v2/alerts
    ▼
 Alertmanager 0.27.0（ns monitoring）
-   ├── route: severity=critical → dingtalk-critical
-   ├── route: severity=warning  → wechat-warning
+   ├── route: 默认 severity=warning → dingtalk-ops（4h 重复）
+   ├── route: severity=critical    → dingtalk-ops（10s 起报，30m 重复）
    ├── inhibit_rules: TargetDown 抑制同实例的其它告警
    └── 静默（UI 手工创建，带过期时间）
    │
    ▼ webhook
-dingtalk-bridge / wechat-bridge（把 JSON 转成渠道格式）
+dingtalk-bridge（把 JSON 转成钉钉格式，同时发一封邮件）
    ▼
 群消息
 ```
@@ -74,7 +74,7 @@ dingtalk-bridge / wechat-bridge（把 JSON 转成渠道格式）
 | 关系 | 说明 |
 |---|---|
 | Prometheus | 唯一告警来源 |
-| dingtalk-bridge / wechat-bridge | 格式转换 + 发送 |
+| dingtalk-bridge | 格式转换 + 发送（钉钉 + 邮件） |
 | Grafana | 图上看标注（Annotation） |
 | gateway | 入口（Basic Auth） |
 | ELK | `es-alerts` 把日志告警也送进来 |
@@ -103,7 +103,7 @@ dingtalk-bridge / wechat-bridge（把 JSON 转成渠道格式）
 | 想知道 | 读 |
 |---|---|
 | 怎么看详情、怎么静默、怎么解决反复触发 | [`03-使用/alertmanager-使用手册.md`](../03-使用/alertmanager-使用手册.md) |
-| 怎么接企业微信 / 钉钉 | [`07-配置/企业微信告警接入教程.md`](../07-配置/企业微信告警接入教程.md) |
+| 怎么接新的通知渠道（钉钉/飞书/邮件） | [`07-配置/AI告警研判.md`](../07-配置/AI告警研判.md) 与 `alertmanager-运维手册.md` §6 |
 | AI 告警研判怎么用 | [`07-配置/AI告警研判.md`](../07-配置/AI告警研判.md) |
 | 告警怎么接入 | [`02-安装/告警接入.md`](../02-安装/告警接入.md) |
 | 规则怎么写 | [`../prometheus/07-配置/告警规则体系.md`](../../prometheus/07-配置/告警规则体系.md) |

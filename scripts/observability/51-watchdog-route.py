@@ -9,6 +9,11 @@
 
   python3 51-watchdog-route.py          # 应用
   python3 51-watchdog-route.py verify   # 只看现状
+
+!! 历史脚本，已执行过，**不要再跑**：2026-12-14 起企业微信通道（wechat-bridge /
+   wechat-ops 子路由 / receiver）已整体删除，本脚本的 OPT/B 步骤会把 wechat-ops
+   路由又写回去，导致 Alertmanager 找不到 receiver 而拒绝加载配置。
+   现行配置以 manifests/monitoring/40-alertmanager.yaml 为准。
 """
 import json
 import subprocess

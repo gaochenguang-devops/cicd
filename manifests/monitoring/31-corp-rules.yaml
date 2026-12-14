@@ -760,5 +760,5 @@ data:
             labels: {severity: none}
             annotations:
               summary: "告警链路心跳（本告警应长期 firing）"
-              description: "每小时应收到一次；超过 2 小时没有，说明 Alertmanager / bridge / 企业微信之间有断点。"
+              description: "每小时应收到一次；超过 2 小时没有，说明 Alertmanager / bridge / 钉钉之间有断点。"
 

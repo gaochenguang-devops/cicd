@@ -1373,7 +1373,7 @@ not kubernetes.namespace : ("kube-system" or "monitoring" or "longhorn-system")
 | 怎么从零部署这套 ELK（含镜像转存、Longhorn 阈值、12 个坑） | `docs/04-可观测与告警/ELK日志平台K8s部署与使用.md`      |
 | 和 Loki 怎么分工、要不要都留                     | 同上，§10                                   |
 | 生产化还缺什么（TLS、认证、高可用）                   | 同上，§9                                    |
-| 告警怎么接                                 | `docs/04-可观测与告警/告警接入.md`、`企业微信告警接入教程.md` |
+| 告警怎么接                                 | `docs/40-可观测/alertmanager/10-运维/alertmanager-运维手册.md` §6 |
 
 ### 9.5 配套验证脚本
 

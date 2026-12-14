@@ -10,6 +10,11 @@
   python3 50-stage1-quickwins.py check # 只看现状
 
 在服务器上以 root 执行（需要 kubectl）。
+
+!! 历史脚本，`de` 子命令**不要再跑**：2026-12-14 起企业微信通道（wechat-bridge /
+   wechat-ops 子路由 / receiver）已整体删除，`de` 会把 wechat-ops 路由写回去，
+   Alertmanager 找不到 receiver 会拒绝加载配置。现行配置见
+   manifests/monitoring/40-alertmanager.yaml。
 """
 import json
 import subprocess

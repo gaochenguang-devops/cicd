@@ -56,7 +56,6 @@ $MapText = @'
 06-安全与发布/发布冻结与基线操作手册.md|30-交付流水线/release/runbook/发布冻结与基线操作手册.md
 04-可观测与告警/告警规则体系.md|40-可观测/prometheus/config/告警规则体系.md
 04-可观测与告警/告警接入.md|40-可观测/alertmanager/install/告警接入.md
-04-可观测与告警/企业微信告警接入教程.md|40-可观测/alertmanager/config/企业微信告警接入教程.md
 04-可观测与告警/AI告警研判.md|40-可观测/alertmanager/config/AI告警研判.md
 04-可观测与告警/TargetDown排查手册.md|40-可观测/prometheus/runbook/TargetDown排查手册.md
 04-可观测与告警/Prometheus改造Thanos长期存储.md|40-可观测/thanos/install/Prometheus改造Thanos长期存储.md

@@ -75,7 +75,7 @@ updated: 2026-12-13
 | harbor | harbor-core / registry / jobservice / database / redis | 10.96.129.219 / 10.100.119.222 / 10.109.66.124 / 10.108.136.104 / 10.102.119.171 | 80 / 5000 / 80 / 5432 / 6379 |
 | jenkins | jenkins | 10.96.84.76 | 80,50000 |
 | keycloak | keycloak / keycloak-db | 10.102.197.7 / 10.98.113.113 | 80 / 5432 |
-| monitoring | prometheus / alertmanager / ksm / node-exporter / wechat-bridge / grafana / blackbox-exporter | 10.98.134.245 / 10.103.87.112 / 10.107.70.178 / 10.102.182.61 / 10.101.25.208 / 10.106.157.157 / 10.103.101.121 | 9090 / 9093 / 8080 / 9100 / 8080 / 3000 / 9115 |
+| monitoring | prometheus / alertmanager / ksm / node-exporter / dingtalk-bridge / grafana / blackbox-exporter | 10.98.134.245 / 10.103.87.112 / 10.107.70.178 / 10.102.182.61 / — / 10.106.157.157 / 10.103.101.121 | 9090 / 9093 / 8080 / 9100 / 8080 / 3000 / 9115 |
 | sonar | sonarqube / sonar-db | 10.96.49.186 / 10.97.5.233 | 9000 / 5432 |
 | artifactory | artifactory-router / artifactory-db | 10.109.31.47 / 10.106.193.165 | 8082 / 5432 |
 | podinfo | podinfo / redis | 10.108.211.77 / 10.102.204.126 | 80 / 6379 |
@@ -240,7 +240,7 @@ containerd 看到镜像名 192.168.200.12:30090/...
 | Keycloak ↔ DB | → keycloak-db:5432 | | |
 | metrics-server | kubelet → metrics-server:443 | | HPA 数据源 |
 | Prometheus 抓取 | prometheus → localhost:9090、ksm:8080、node-exporter:9100、alertmanager:9093、argocd-metrics:8082、argocd-server-metrics:8083、argocd-notifications:9001 | ClusterIP http | 6/6 up |
-| 告警外发 | alertmanager → wechat-bridge:8080 → 企业微信 webhook（**公网，当前仍是占位 URL**） | https 出网 | 真实外发未打通 |
+| 告警外发 | alertmanager → dingtalk-bridge:8080 → 钉钉机器人 webhook（公网 https） + QQ SMTP:465 | https 出网 | 通；企业微信通道 2026-12-14 已下线 |
 | 镜像转存 | 宿主 podman → `docker.m.daocloud.io`（公网）→ tag → push 域名 | https | quay/k8s.io 在本环境不可达 |
 
 ---

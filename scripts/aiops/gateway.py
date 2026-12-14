@@ -206,8 +206,9 @@ def save_record(kind: str, record: dict):
 
 
 def notify_verdict(payload: dict, verdict: dict, model: str = "", ms: int = 0):
-    """把研判结论按 Alertmanager 载荷格式回推到 bridge（钉钉/企业微信共用同一渲染）。
+    """把研判结论按 Alertmanager 载荷格式回推到 bridge（钉钉 dingtalk-bridge 渲染）。
 
+    注：2026-12-14 起企业微信通道已下线，NOTIFY_URL 只应指向 dingtalk-bridge。
     默认只推 noise=false；AIOPS_NOTIFY_NOISE=1 时噪声条也推（标注为噪声）。
     """
     if not NOTIFY_URL:

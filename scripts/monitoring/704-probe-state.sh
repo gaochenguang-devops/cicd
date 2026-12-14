@@ -6,7 +6,7 @@ echo
 echo "=== 宿主机 8095 / aiops ==="
 ss -lntp 2>/dev/null | grep -E ':8095|:8096' || echo "  8095 无监听"
 echo
-echo "=== dingtalk-bridge / wechat-bridge Pod ==="
+echo "=== dingtalk-bridge Pod（企业微信通道 2026-12-14 已下线） ==="
 kubectl -n monitoring get pods | grep -E "bridge|alertmanager" || true
 echo
 echo "=== 关键指标现值 ==="

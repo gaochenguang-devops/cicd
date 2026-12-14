@@ -1,5 +1,6 @@
 # Alertmanager 路由：默认全部进钉钉群（经 dingtalk-bridge 转格式），critical 缩短重复间隔。
-# 企业微信 / 邮件 receiver 保留定义但不参与路由，等真实 webhook / SMTP 填好后把 route 切过去即可。
+# 企业微信通道已于 2026-12-14 整体移除（bridge/Service/CM/receiver/子路由全删，见文末说明）；
+# 邮件 receiver 保留定义但未参与路由，等真实 SMTP 账号填好后把 route 切过去即可。
 # 改完：kubectl apply -f 40-alertmanager.yaml && kubectl -n monitoring rollout restart deploy/alertmanager
 apiVersion: v1
 kind: ConfigMap
@@ -27,29 +28,19 @@ data:
       repeat_interval: 4h
       routes:
         # 心跳：每小时一条，唯一目的就是证明链路活着。
-        # 钉钉是当前唯一真正能送达人的通道，所以心跳必须走它；
-        # 企业微信填好 WECHAT_WEBHOOK_URL 后，第二条路由会自动双发。
+        # 钉钉是当前唯一真正能送达人的通道，所以心跳必须走它。
+        # 【2026-12-14】原来这里还有一条 `continue: true` → wechat-ops 的双发路由，
+        # 企业微信通道整体移除后一并删掉，否则 Alertmanager 会因找不到 receiver 拒绝加载配置
+        # （receiver 未定义是硬错误，不是告警，整个 AM 会起不来）。
         - matchers: ['alertname="Watchdog"']
           receiver: dingtalk-ops
-          group_wait: 5s
-          group_interval: 5m
-          repeat_interval: 1h
-          continue: true
-        - matchers: ['alertname="Watchdog"']
-          receiver: wechat-ops
           group_wait: 5s
           group_interval: 5m
           repeat_interval: 1h
 
-        # critical：钉钉 + 企业微信双发。continue: true 让匹配继续往下走，
-        # 少了它第二个 critical 路由永远轮不到（Alertmanager 默认首个命中即停）。
+        # critical：走钉钉，并把重复间隔压到 30 分钟（warning 仍按外层 4h）。
         - matchers: ['severity="critical"']
           receiver: dingtalk-ops
-          group_wait: 10s
-          repeat_interval: 30m
-          continue: true
-        - matchers: ['severity="critical"']
-          receiver: wechat-ops
           group_wait: 10s
           repeat_interval: 30m
       # 需要静默期/上班时间的告警可以在这里加 time_intervals，当前不做
@@ -119,11 +110,13 @@ data:
             send_resolved: true
             max_alerts: 8
 
-      # 以下两个保留但未路由（route 未引用），拿到真实配置后再启用
-      - name: wechat-ops
-        webhook_configs:
-          - url: 'http://wechat-bridge.monitoring.svc.cluster.local:8080/webhook'
-            send_resolved: true
+      # 以下 receiver 保留但未路由（route 未引用），拿到真实配置后再启用
+      # 【2026-12-14 删除】原 wechat-ops：
+      #   - name: wechat-ops
+      #     webhook_configs:
+      #       - url: 'http://wechat-bridge.monitoring.svc.cluster.local:8080/webhook'
+      # 企业微信通道整体下线（bridge Deployment/Service/ConfigMap 已删），receiver 与两处子路由同时移除。
+      # 要重新启用：恢复 42-wechat-bridge 清单 → 建 secret wechat-webhook → 在这里加回 receiver → 再加子路由。
       - name: email-ops
         email_configs:
           - to: 'ops@corp.local'

@@ -22,8 +22,9 @@ Prometheus（prometheus-rules 触发）
    │  POST /api/v2/alerts
    ▼
 Alertmanager（9093）──route──┬──► dingtalk-bridge ──► 钉钉群（加签）
-                             ├──► wechat-bridge   ──► 企业微信群
-                             └──► 邮件（secret alert-mailbox）
+                             └──► QQ 邮件（同一 bridge 内 smtp.qq.com:465）
+
+    企业微信（wechat-bridge / wechat-ops）已于 2026-12-14 整体下线。
 ```
 
 ## 2 上下游
@@ -32,7 +33,6 @@ Alertmanager（9093）──route──┬──► dingtalk-bridge ──► �
 |---|---|---|---|
 | 上游 | Prometheus | HTTP 9093 | 唯一的告警来源 |
 | 下游 | dingtalk-bridge | HTTP | `DINGTALK_SECRET` 加签 |
-| 下游 | wechat-bridge | HTTP | 企业微信 webhook |
 | 下游 | 邮件 | SMTP | `alert-mailbox` secret |
 | 入口 | gateway | `https://alertmanager.corp.local`（Basic `monitoring`） | → `10.103.87.112:9093` |
 | 被监控 | Prometheus | 9093 `/metrics` | job `alertmanager` |
@@ -92,7 +92,7 @@ curl -s -X POST http://alertmanager.monitoring:9093/api/v2/alerts \
 # 看到什么算成功：钉钉群 30 秒内收到「TestAlert」
 
 # ⑤ bridge 是否在跑
-kubectl -n monitoring get pod | grep -E 'dingtalk|wechat'
+kubectl -n monitoring get pod | grep dingtalk
 # 看到什么算成功：Running
 ```
 
@@ -109,7 +109,7 @@ kubectl -n monitoring get pod | grep -E 'dingtalk|wechat'
 
 - [alertmanager 说明](../01-说明/alertmanager-说明.md)
 - [告警接入](../02-安装/告警接入.md)
-- [企业微信告警接入教程](../07-配置/企业微信告警接入教程.md)
+- 钉钉/邮件桥接改造与排障：`../10-运维/alertmanager-运维手册.md` §6（企业微信通道已于 2026-12-14 下线）
 - [AI 告警研判](../07-配置/AI告警研判.md)
 - [监控与告警对接](../../../70-关联与对接/interop/07-配置/监控与告警对接.md)
 - [prometheus 对接](../../prometheus/09-对接/prometheus-对接.md)

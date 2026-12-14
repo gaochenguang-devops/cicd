@@ -32,11 +32,14 @@ echo "=== Alertmanager 已加载的 receiver ==="
 curl -s -k -u "$AUTH" --resolve alertmanager.corp.local:443:$VIP 'https://alertmanager.corp.local/api/v2/status' \
  | python3 -c 'import json,sys; d=json.load(sys.stdin); print("  cluster:", d["cluster"]["status"], "| uptime:", d["uptime"])' 2>/dev/null || echo "  status 解析失败"
 
-echo "=== 企业微信桥接自测（构造一条 AM 载荷） ==="
+echo "=== 钉钉桥接自测（构造一条 AM 载荷） ==="
 kubectl -n monitoring run bridge-test --rm -i --restart=Never --image=192.168.200.12:30090/library/python:3.11-alpine -- \
   python -c '
-import json,urllib.request
+import json,urllib.request,urllib.error
 p={"status":"firing","alerts":[{"labels":{"alertname":"NodeDiskUsageHigh","severity":"warning","instance":"192.168.200.12:9100"},"annotations":{"description":"根分区 76%"}}]}
-r=urllib.request.Request("http://wechat-bridge.monitoring.svc.cluster.local:8080/webhook",data=json.dumps(p).encode(),headers={"Content-Type":"application/json"})
-print("  bridge http:", urllib.request.urlopen(r,timeout=5).status)' 2>&1 | tail -3
-kubectl -n monitoring logs deploy/wechat-bridge --tail=3
+r=urllib.request.Request("http://dingtalk-bridge.monitoring.svc.cluster.local:8080/webhook",data=json.dumps(p).encode(),headers={"Content-Type":"application/json"})
+try:
+    print("  bridge http:", urllib.request.urlopen(r,timeout=5).status)
+except urllib.error.HTTPError as e:
+    print("  bridge http:", e.code, "(500=钉钉侧失败，看日志 errcode)")' 2>&1 | tail -3
+kubectl -n monitoring logs deploy/dingtalk-bridge --tail=3
