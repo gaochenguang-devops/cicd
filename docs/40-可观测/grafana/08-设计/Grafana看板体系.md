@@ -38,8 +38,16 @@ updated: 2026-12-13
 | Jenkins 流水线构建 | `jenkins-ci` | 构建结果、健康分、队列、阶段耗时 | 流水线失败时看 |
 | kube-state-metrics-v2 | `garysdevil-...` | **已修复**。Deployment/StatefulSet/Job/PVC 对象状态 | 查"副本数不对"时看 |
 | Node Exporter Full | `rYdddlPWk` | 社区标准模板，124 面板 | 查磁盘/网络细节时看 |
-| Kubernetes / Views / Global | `k8s_views_global` | 社区模板，命名空间维度 | 看多命名空间分布时看 |
+| Kubernetes / Views / Global | ~~`k8s_views_global`~~ | **已删除（2026-12-14）**，7 个独有面板合并进 `Kubernetes / 集群总览` | — |
 | Blackbox Exporter | `NEzutrbMk` | 原始探测详情 | 深挖单站点时看 |
+
+> **2026-12-14 最新口径（以此为准）**：`Kubernetes / 生产总览` 与 `Kubernetes / Views / Global`
+> 合并为一张 **`Kubernetes / 集群总览`**（uid 仍为 `k8s-prod-overview`，27 面板），
+> `15757-kubernetes-views-global.json` 已从 `grafana-dashboards` ConfigMap 删除，
+> **看板总数 12 → 11，查询面板 264 个，实测 262 有数据 / 0 空白 / 0 报错**。
+> 看板源已落库到 `manifests/monitoring/grafana-dashboards/`（11 个 json + `apply.sh`）。
+> 完整过程、provisioning 回写机制与复测脚本的四个坑见
+> [`Grafana看板梳理记录-2026-12-14.md`](Grafana看板梳理记录-2026-12-14.md)。
 
 ## 0.1 首页：带全局筛选的总览（2026-12-10 新增）
 

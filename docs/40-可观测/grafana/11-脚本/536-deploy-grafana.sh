@@ -1,4 +1,15 @@
 #!/bin/bash
+# ⚠️【历史脚本 · 2026-12-14 起仅作参考，勿直接执行】
+#
+# 本脚本第 2 步会从 grafana.com 拉 4 张社区看板（15757 / 1860 / 13332 / 13659），
+# 其中 15757 是 `Kubernetes / Views / Global`，已于 2026-12-14 合并进
+# `Kubernetes / 集群总览`(k8s-prod-overview) 并从集群删除。**再执行会把它拉回来**，
+# 且会用上游原始 JSON 覆盖掉已修好的变量默认值和 4 处表达式兜底。
+#
+# 看板源以仓库 `manifests/monitoring/grafana-dashboards/` 为准（11 张，权威）。
+# 重建 / 更新看板请执行：bash manifests/monitoring/grafana-dashboards/apply.sh
+# 机制说明见该目录 README.md 与 docs/40-可观测/grafana/08-设计/。
+#
 set -uo pipefail
 
 echo "=== 0. keycloak Service selector ==="
