@@ -184,6 +184,27 @@ api-gateway QPS 0.07、P95 190ms、错误率 0。
 > **Monitor 页空白但 trace 能正常查**：说明 trace 存储没问题，是 Prometheus 侧的
 > `traces_span_metrics_*` 别名缺失或数据不足 10 分钟。见运维手册 §10.2，别去重启 Jaeger。
 
+#### 表格里的 `< 0.1` 是什么意思（别误读成 0.1%）
+
+Monitor 下半部分的 **Operations metrics** 表格，Request rate 和 Error rate 两列在数值
+小于 0.1 时不会显示真实数字，而是统一写成 **`< 0.1 req/s`** 和 **`< 0.1%`**
+（源码里就是 `value < 0.1 ? '< 0.1' : value`，**0 也会显示成 `< 0.1%`**）。
+
+所以看到「两列都是 0.1」不代表错误率 0.1%，要看上方的图：
+
+| 你想知道 | 看哪里 |
+| --- | --- |
+| Request rate 真实值 | 上方 `Request rate (req/s)` 图，Y 轴刻度 + 曲线高度 |
+| Error rate 真实值 | 上方 `Error rate (%)` 图；曲线贴底 = 0，有粉色小尖 = 那一刻有错 |
+| 精确数字 | 命令行查 Prometheus（见上面三个 curl） |
+
+本环境（traffic-gen 每 30 秒 4 个请求）的 10 分钟均值就是 0.09 req/s 左右，
+必然触发 `< 0.1` 的下限显示，**属于正常**。想让数字好看点：
+
+```bash
+kubectl -n otel-demo set env deploy/traffic-gen INTERVAL=5   # 5 秒一轮 → 约 0.6 req/s
+```
+
 ### 任务 C：确认某个服务到底有没有接 OTel
 
 ```bash
