@@ -5,7 +5,7 @@ type: rollback
 env: [all]
 version: 2.592-jdk25
 status: active
-owner: 高晨光
+owner: Morning
 updated: 2026-12-13
 paths:
   - manifests/jenkins/

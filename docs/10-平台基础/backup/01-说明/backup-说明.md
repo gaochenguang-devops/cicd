@@ -5,7 +5,7 @@ type: guide
 env: [dev, test, prod]
 version: n/a
 status: active
-owner: 高晨光
+owner: Morning
 updated: 2026-12-13
 paths: scripts/backup/
 ---

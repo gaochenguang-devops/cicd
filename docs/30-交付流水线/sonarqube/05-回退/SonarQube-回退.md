@@ -5,7 +5,7 @@ type: rollback
 env: [all]
 version: 10.7-community
 status: active
-owner: 高晨光
+owner: Morning
 updated: 2026-12-13
 paths:
   - manifests/sonar/

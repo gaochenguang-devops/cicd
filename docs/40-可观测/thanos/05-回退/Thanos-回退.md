@@ -5,7 +5,7 @@ type: rollback
 env: [all]
 version: v0.36.1
 status: active
-owner: 高晨光
+owner: Morning
 updated: 2026-12-13
 paths:
   - manifests/monitoring/

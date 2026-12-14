@@ -5,7 +5,7 @@ type: interop
 env: [all]
 version: 26.6
 status: active
-owner: 高晨光
+owner: Morning
 updated: 2026-12-13
 paths:
   - manifests/keycloak/

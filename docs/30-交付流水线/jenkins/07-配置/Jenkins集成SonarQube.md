@@ -5,7 +5,7 @@ type: config
 env: [dev, test, prod]
 version: 2.592
 status: active
-owner: 高晨光
+owner: Morning
 updated: 2026-11-30
 ---
 

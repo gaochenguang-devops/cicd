@@ -13,7 +13,7 @@ $RepoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $DocsRoot = Join-Path $RepoRoot 'docs'
 
 $Types = @('install','upgrade','rollback','design','runbook','config')
-$Owner = '高晨光'
+$Owner = 'Morning'
 $today = (Get-Date).ToString('yyyy-MM-dd')
 
 # 域级 design 目录的虚拟服务名（其余一律取路径第 2 段）

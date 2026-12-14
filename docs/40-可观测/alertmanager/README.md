@@ -5,7 +5,7 @@ type: design
 env: [all]
 version: 0.27.0
 status: active
-owner: 高晨光
+owner: Morning
 updated: 2026-12-13
 ---
 

@@ -5,7 +5,7 @@ type: interop
 env: [all]
 version: all
 status: active
-owner: 高晨光
+owner: Morning
 updated: 2026-12-13
 paths:
   - manifests/otel/
