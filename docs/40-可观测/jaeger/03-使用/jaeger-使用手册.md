@@ -255,6 +255,77 @@ kubectl -n otel-sidecar rollout restart ds/otel-collector
 
 **注意**：采样率改低后，「某个报错请求查不到 trace」会变常见。**错误请求建议全采**（用 `tail_sampling` 按 `status_code=ERROR` 保留）。
 
+### 任务 D2：对比两条 trace（Compare 页）
+
+**用途**：同一个接口「慢的那条 vs 正常的那条」，一眼看出多出来的时间花在哪个 span 上。
+比看单条链路快得多。
+
+**前提**：两条 trace 要**可比**——同一接口、或同一请求在不同版本/实例上的两次执行。
+拿 `GET /api/products` 和 `POST /api/checkout` 对比没有意义（span 结构天然不同）。
+
+#### trace ID 从哪来（三个入口，后两个不用手输）
+
+| 入口 | 操作 | 是否需要 ID |
+| --- | --- | --- |
+| ① Search 结果页 | 勾选两条 → 点 `Compare Traces` | **不用**，最省事 |
+| ② Compare 页顶部 A/B 下拉 | 点 `Select a Trace...` 选最近的 trace | 不用 |
+| ③ 已知 ID | 顶部搜索框 `Lookup by Trace ID`，或直接拼 URL | 需要 |
+
+**入口 ①（推荐）**：
+
+1. Search 页选 `Service` + `Span Name` + `Lookback`
+2. `Find Traces`
+3. 表格左列勾选两条（右上角会显示 `2 Selected for comparison`）
+4. 点 `Compare Traces`
+
+**入口 ③（拼 URL，适合贴给别人）**：
+
+```
+https://jaeger.corp.local/trace/<ID-A>...<ID-B>?cohort=<ID-A>&cohort=<ID-B>
+```
+
+**trace ID 本身可以从这些地方拿**：
+
+```bash
+# a) traffic-gen（本环境演示流量，日志里直接打 trace_id）
+kubectl -n otel-demo logs deploy/traffic-gen --tail=20 | grep -o 'trace_id=[a-f0-9]*'
+
+# b) 任意 Pod 的应用日志（DM 的日志里带 trace_id 字段）
+kubectl -n otel-demo logs deploy/api-gateway --tail=50 | grep -o '"trace_id":"[a-f0-9]*"'
+
+# c) 直接问 Jaeger API（最近 20 条）
+curl -sk "https://jaeger.corp.local/api/traces?service=api-gateway&limit=20&lookback=1h" \
+  | jq -r '.data[].traceID'
+
+# d) ELK 里按业务字段反查（日志 → trace 的正向联动）
+#    Kibana: service.name:"api-gateway" and order_id:"ORD-xxx"   看 trace_id 字段
+```
+
+UI 里也有现成的复制按钮：trace 详情页标题旁、Compare 页 A/B 标题旁的复制图标。
+
+#### 结果怎么读
+
+| 视觉 | 含义 |
+| --- | --- |
+| 灰色 span | A、B 两条 trace 都有 |
+| **红色** span | 只在 **A** 里有（B 缺这个环节） |
+| **绿色** span | 只在 **B** 里有（A 缺这个环节） |
+| 表格 `-1 / -100%` | A 比 B 多 1 个该 span，占比差 100% |
+| 表格 `+1 / 100%` | B 比 A 多 1 个 |
+
+**典型发现**：慢的那条多出一段 `gateway.calc_discount` → 说明耗时在业务逻辑不在下游；
+或者 slow 那条的 `order-service POST /orders` 时长翻倍 → 问题在 order-service 内部。
+
+#### 本环境实测样例（2026-12-14）
+
+```
+A: 8eba761e09ec5b47beaa85b686103b17   POST /api/checkout   4.4ms  7 spans
+B: 72b898c889694b2b6c0f375764f3074e   GET  /api/products   29μs   2 spans
+```
+
+对比结果里 A 侧红色标出 `gateway.calc_discount`、`order-service POST /orders`、`order.place`
+等 7 个 span，B 侧绿色标出 `gateway.list_products`——正是两个接口的结构差异。
+
 ### 任务 E：存储满了
 
 ```bash
