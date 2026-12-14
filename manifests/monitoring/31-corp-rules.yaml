@@ -44,6 +44,51 @@ data:
   corp-rules.yml: |
     groups:
 
+      # ══ 0. Jaeger SPM 指标别名（recording rules，不是告警） ═══════════════════
+      # 为什么需要：Jaeger v2.23 的 Monitor 页面（Service Performance Monitoring）
+      # 内部固定查询下面这几个**旧命名**指标。下面是从 Jaeger 发出的原始请求里
+      # 逐字抄下来的（用转发代理抓的 body，不是猜的）：
+      #
+      #   sum(rate(traces_span_metrics_calls{service_name =~ "x",
+      #            span_kind =~ "SPAN_KIND_SERVER"}[10m])) by (service_name)
+      #
+      #   histogram_quantile(0.95, sum(rate(
+      #     traces_span_metrics_duration_milliseconds_bucket{service_name =~ "x",
+      #     span_kind =~ "SPAN_KIND_CLIENT"}[10m])) by (service_name,le))
+      #
+      #   sum(rate(traces_span_metrics_calls{service_name =~ "x",
+      #     status_code = "STATUS_CODE_ERROR"}[10m])) by (service_name)
+      #     / sum(rate(traces_span_metrics_calls{...}[10m])) by (service_name)
+      #
+      # 而本环境 OTel spanmetrics connector 实际产出的是 traces_calls_total /
+      # traces_duration_milliseconds_*，名字对不上 → Monitor 页面全空，
+      # 接口返回 200 但 metrics:[]。
+      #
+      # 踩过的三个坑：
+      #   1) 名字既不是 traces_calls_total 也不是 ..._latency_bucket，harness 写的是
+      #      traces_span_metrics_calls（span_metrics 带下划线、无 _total 后缀）和
+      #      traces_span_metrics_duration_milliseconds_bucket（保留 duration_milliseconds）。
+      #   2) /api/metrics/* 的 start/end 单位是**秒**，step 单位是**毫秒**。
+      #      手动调接口时 step 写 60 会被折算成 0.06 秒，直接 400
+      #      exceeded maximum resolution of 11,000 points；写 60000 才对。
+      #      （Jaeger UI 自己传的就是 60000，所以页面不受影响。）
+      #   3) span_kind 参数传 server/client/internal（小写）；传 SPAN_KIND_SERVER 会 400。
+      #
+      # 这里复制一份旧命名的别名，标签全部继承（service_name / span_name / span_kind /
+      # status_code / le 都在），Jaeger 直接能用。不动 collector，Grafana 的
+      # traces_* 看板也不受影响。
+      - name: jaeger-spm-alias
+        interval: 30s
+        rules:
+          - record: traces_span_metrics_calls
+            expr: traces_calls_total
+          - record: traces_span_metrics_duration_milliseconds_bucket
+            expr: traces_duration_milliseconds_bucket
+          - record: traces_span_metrics_duration_milliseconds_sum
+            expr: traces_duration_milliseconds_sum
+          - record: traces_span_metrics_duration_milliseconds_count
+            expr: traces_duration_milliseconds_count
+
       # ══ 1. 可用性：抓取目标掉线 / 入口探测失败 / 证书将过期 ═══════════════════
       - name: corp-availability
         rules:

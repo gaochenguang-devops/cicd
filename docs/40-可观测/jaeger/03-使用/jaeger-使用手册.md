@@ -133,21 +133,62 @@ kubectl -n elk exec elasticsearch-0 -- curl -s -u elastic:$ELASTIC_PASSWORD \
 curl -sk "https://jaeger.corp.local/api/dependencies?endTs=$(date +%s000)&lookback=3600000" | jq -r '.data[] | "\(.parent) -> \(.child) (\(.callCount))"'
 ```
 
-**输出示例**：
+**输出示例**（2026-12-14 实测）：
 
 ```
-api-gateway -> order-service (312)
-order-service -> payment-service (298)
-order-service -> redis (312)
+api-gateway -> order-service (4)
+order-service -> payment-service (2)
 ```
 
 **用途**：新服务上线后确认「有没有真的被调用到」；故障时确认「影响面有多大」。
 
+> **图是空的时候先别怀疑配置**：依赖图查的是 Prometheus 的 servicegraph 指标，
+> 只要近 5 分钟没有真实流量，序列就被判 stale 掉，图立刻变空。
+> 本环境有 `otel-demo/traffic-gen` 每 30 秒打一轮保底。排查见运维手册 §10.1。
+
+### 任务 B2：看 QPS、错误率、P95（Monitor 页）
+
+**UI 位置**：顶部菜单 `Monitor`。左边选服务，右上选 Span Kind 和时间窗。
+
+看三块：
+
+| 面板 | 含义 | 什么时候看 |
+| --- | --- | --- |
+| Request Rate | 每秒调用数 | 流量突增/突降、发布后是否还有请求 |
+| Error Rate | 错误占比（`STATUS_CODE_ERROR` / 全部） | 故障时最直观的一眼 |
+| P95 Latency | 95% 请求的耗时上限 | 用户抱怨"慢"、定位抖动 |
+
+**Span Kind 怎么选**：
+
+- `server`：这个服务**被调用**的视角（入口流量）——看"我这个服务对外表现如何"
+- `client`：这个服务**调下游**的视角——看"我依赖的下游慢不慢"
+- 叶子服务（如 payment-service）没有 client 数据，选了是空的，正常
+
+**命令行版**（注意 `step` 是**毫秒**、`spanKind` 要**小写**，写错会 400）：
+
+```bash
+J=$(kubectl -n tracing get svc jaeger-ui -o jsonpath='{.spec.clusterIP}')
+E=$(date +%s); S=$(( E - 3600 ))
+
+# QPS
+curl -s "http://$J:16686/api/metrics/calls?service=api-gateway&spanKind=server&start=$S&end=$E&step=60000&ratePerMinute=true"
+# 错误率
+curl -s "http://$J:16686/api/metrics/errors?service=api-gateway&spanKind=server&start=$S&end=$E&step=60000&ratePerMinute=true"
+# P95
+curl -s "http://$J:16686/api/metrics/latencies?service=api-gateway&spanKind=server&quantile=0.95&start=$S&end=$E&step=60000"
+```
+
+值是 `metrics[0].metricPoints[-1].gaugeValue.doubleValue`。2026-12-14 实测：
+api-gateway QPS 0.07、P95 190ms、错误率 0。
+
+> **Monitor 页空白但 trace 能正常查**：说明 trace 存储没问题，是 Prometheus 侧的
+> `traces_span_metrics_*` 别名缺失或数据不足 10 分钟。见运维手册 §10.2，别去重启 Jaeger。
+
 ### 任务 C：确认某个服务到底有没有接 OTel
 
 ```bash
-# ① Jaeger 里有没有它的 span
-curl -sk "https://jaeger.corp.local/api/services" | jq -r '.data[]' | grep <服务名>
+# ① Jaeger 里有没有它的 span（注意是 v3 路径，/api/services 在 v2.23 返回 404）
+curl -sk "https://jaeger.corp.local/api/v3/services" | jq -r '.services[]' | grep <服务名>
 
 # ② Pod 里有没有注入的环境变量
 kubectl -n prod-app get deploy maven-demo -o jsonpath='{.spec.template.spec.containers[0].env}' | grep -i otel

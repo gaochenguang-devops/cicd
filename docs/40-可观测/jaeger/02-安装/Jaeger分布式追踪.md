@@ -1041,17 +1041,52 @@ kubectl -n tracing exec deploy/jaeger -c jaeger -- \
 
 ### 14.7 `System Architecture` 显示 `No service dependencies found`
 
-**这是已知限制，不是配置错。**
+> **2026-12-14 更正**：本节旧结论「Badger 不支持依赖图，只能换 ES/Cassandra」是**错的**。
+> 实测 Jaeger v2.23 的依赖图**不走 badger**，而是查 Prometheus 里的 servicegraph 指标。
+> 只要 otel-collector 的 `servicegraph` connector 在产出、且**有真实流量**，图就有数据。
+> 完整验证过程见 [`../10-运维/jaeger-运维手册.md`](../10-运维/jaeger-运维手册.md) 第 11 节。
 
-Jaeger 的服务依赖图数据来自独立的 dependency store，需要在 span 写入时同步聚合。**Badger 后端不提供这个聚合**（v1 时代靠 `jaeger-spark-dependencies` 离线作业扫 ES/Cassandra，v2 的 Badger 路径没有等价实现）。
-
-接口是通的（`/api/dependencies` 返回 200），只是永远返回空：
+**症状**：接口 200 但数据空。
 
 ```json
 {"data":[],"total":0,"limit":0,"offset":0,"errors":null}
 ```
 
-**替代方案**：需要拓扑图就把后端换成 Elasticsearch/Cassandra，或者用 Prometheus 侧的 `spanmetrics` connector 在 Grafana 里画服务图。
+**两个原因，按顺序排查**：
+
+**① 没有流量（最常见）**。依赖图的数据源是 `traces_service_graph_request_total`，
+它是 servicegraph connector 基于 span 聚合出来的 **counter**。counter 序列只要 5 分钟
+没有增量，Prometheus 就判它 stale 并删除；序列没了，图就是空的。
+
+```bash
+# 看序列还在不在
+curl -s --get --data-urlencode 'query=count(traces_service_graph_request_total)' \
+  http://10.98.134.245:9090/api/v1/query
+# 返回 0 → 打一轮流量，90 秒后即可看到边
+```
+
+本环境已部署 `traffic-gen`（`otel-demo` 命名空间，每 30 秒打一轮真实业务请求）解决这个问题：
+
+```bash
+kubectl -n otel-demo get deploy traffic-gen          # 1/1 说明常驻流量在跑
+kubectl -n otel-demo scale deploy traffic-gen --replicas=0   # 不要图了可以关掉
+```
+
+**② `jaeger_query.storage.metrics` 没配或指错**。依赖图虽然数在 Prometheus 里，
+但 Jaeger 需要通过 `metric_backends` 连过去：
+
+```yaml
+extensions:
+  jaeger_query:
+    storage:
+      traces: badger_store
+      metrics: prometheus_store      # 少了这行，依赖图和 Monitor 都空
+  jaeger_storage:
+    metric_backends:
+      prometheus_store:
+        prometheus:
+          endpoint: http://prometheus.monitoring.svc.cluster.local:9090
+```
 
 ### 14.8 UI 里只有 `jaeger` 一个服务
 
@@ -1070,7 +1105,6 @@ Jaeger 的服务依赖图数据来自独立的 dependency store，需要在 span
 
 | 限制 | 影响 | 变通 |
 |---|---|---|
-| Badger 不支持服务依赖图 | System Architecture 页空 | 换 ES/Cassandra |
 | Badger 无 TTL | 数据只增不减，5Gi 写满后写入失败 | 定期重建 / Collector 侧降采样 / 换后端 |
 | 单副本 | Jaeger 重启期间（约 1 秒）trace 上报失败 | Collector 的 `sending_queue` 兜了 5000 批，基本无感 |
 | Badger 单写者 | 不能水平扩 query | 教学量级够用 |

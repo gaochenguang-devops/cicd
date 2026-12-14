@@ -1,0 +1,125 @@
+# ------------------------------------------------------------------
+# traffic-gen：给 otel-demo 业务链路提供常驻流量
+#
+# 为什么需要它：
+#   Jaeger 的「System Architecture（调用关系图）」查的是 Prometheus 里的
+#   traces_service_graph_request_total —— 这是 OTel Collector 的 servicegraph
+#   connector 基于 span 聚合出来的 counter。counter 序列只要 5 分钟没有增量，
+#   Prometheus 就把它判为 stale 并删除；序列没了，Jaeger 的依赖图就是空的。
+#
+#   实测：不打流量时 /api/dependencies 返回 {"data":[]}；打 90 秒流量后立刻
+#   出现 api-gateway→order-service(30)、order-service→payment-service(3)。
+#
+#   所以这不是"Jaeger 配错了"，是"没有流量"。本 Deployment 每 30 秒打一轮
+#   真实业务请求（GET /api/products + POST /api/checkout），让边一直新鲜。
+#   副作用：Grafana 的「下单量 / 支付成功率 / RED」面板也一直有数。
+#
+# 关掉它：kubectl -n otel-demo scale deploy traffic-gen --replicas=0
+# 改频率：改下面 INTERVAL 环境变量（秒），建议 ≤ 120，否则序列会断。
+# ------------------------------------------------------------------
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: traffic-gen-script
+  namespace: otel-demo
+  labels:
+    app: traffic-gen
+data:
+  gen.py: |
+    import json
+    import os
+    import random
+    import sys
+    import time
+    import urllib.error
+    import urllib.request
+
+    GW = os.environ.get("GATEWAY", "http://api-gateway.otel-demo.svc.cluster.local:8080")
+    INTERVAL = int(os.environ.get("INTERVAL", "30"))
+    SKUS = ["SKU-A100", "SKU-B200", "SKU-C300"]
+    PRICES = {"SKU-A100": 499.0, "SKU-B200": 1299.0, "SKU-C300": 89.9}
+
+
+    def call(method, path, body=None):
+        url = GW + path
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method)
+        req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=8) as r:
+                return r.status, r.read(200).decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, ""
+        except Exception as e:              # 网络抖动不应该让容器退出
+            return 0, str(e)
+
+
+    def main():
+        print("traffic-gen start gateway=%s interval=%ss" % (GW, INTERVAL), flush=True)
+        while True:
+            ok = fail = 0
+            for _ in range(3):              # 浏览商品：制造 user→api-gateway→order 的读流量
+                st, _ = call("GET", "/api/products")
+                ok, fail = (ok + 1, fail) if st == 200 else (ok, fail + 1)
+            sku = random.choice(SKUS)       # 下单：制造 order→payment、order→redis 的写流量
+            st, body = call("POST", "/api/checkout", {
+                "user_id": "traffic-gen",
+                "sku": sku,
+                "quantity": 1,
+                "price": PRICES[sku],
+            })
+            ok, fail = (ok + 1, fail) if st == 200 else (ok, fail + 1)
+            trace_id = ""
+            try:
+                trace_id = json.loads(body).get("trace_id", "")
+            except Exception:
+                pass
+            print("round products+checkout ok=%d fail=%d sku=%s trace_id=%s"
+                  % (ok, fail, sku, trace_id), flush=True)
+            time.sleep(INTERVAL)
+
+
+    if __name__ == "__main__":
+        sys.exit(main())
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traffic-gen
+  namespace: otel-demo
+  labels:
+    app: traffic-gen
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: traffic-gen
+  template:
+    metadata:
+      labels:
+        app: traffic-gen
+    spec:
+      containers:
+        - name: gen
+          image: harbor.corp.local/library/python:3.11-alpine
+          command: ["python3", "/scripts/gen.py"]
+          env:
+            - name: GATEWAY
+              value: http://api-gateway.otel-demo.svc.cluster.local:8080
+            - name: INTERVAL
+              value: "30"
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 65534
+            capabilities: {drop: ["ALL"]}
+      volumes:
+        - name: script
+          configMap:
+            name: traffic-gen-script
