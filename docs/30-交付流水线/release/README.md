@@ -18,7 +18,7 @@ updated: 2026-12-13
 | 项 | 值 |
 |---|---|
 | 当前版本 | 规范类（制品包结构 `release/`） |
-| 部署清单 | `release/`、`jenkins-pipeline/` |
+| 部署清单 | `release/`、`pipeline/jenkins/` |
 | 依赖 | GitLab Package Registry、Harbor |
 | 备份覆盖 | 见 `10-平台基础/backup/08-设计/全栈备份与恢复方案.md` |
 

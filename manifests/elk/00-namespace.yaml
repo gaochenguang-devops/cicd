@@ -1,0 +1,10 @@
+# ELK 日志平台 —— 命名空间
+# 与已有 observability（Loki/OTel）并存：Loki 走"按标签检索"，ES 走"全文检索 + 聚合分析"，
+# 两者不冲突，先都留着，后续按成本决定保留哪套。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: elk
+  labels:
+    name: elk
+    app.kubernetes.io/part-of: logging

@@ -1,0 +1,124 @@
+# ES 侧日志告警（阶段二新增）
+# 背景：Kibana 的告警规则要 Platinum 许可，本环境是 basic；Loki 下线后，
+#      原来 Loki ruler 的三条日志规则（OOMKilled / panic / connection refused）搬到这里，
+#      用 40 行 Python 轮询 ES 的 _count，结果推给 Alertmanager，复用现有钉钉+邮件链路。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: es-alerts-src
+  namespace: monitoring
+  labels:
+    app: es-alerts
+data:
+  app.py: |
+    #!/usr/bin/env python3
+    # -*- coding: utf-8 -*-
+    """ES 日志告警轮询器：查 ES _count -> 推 Alertmanager /api/v2/alerts。"""
+    import json
+    import os
+    import time
+    import urllib.request
+
+    ES = os.environ.get("ES_URL", "http://elasticsearch.elk.svc.cluster.local:9200")
+    INDEX = os.environ.get("ES_INDEX", "k8s-logs-*")
+    AM = os.environ.get("AM_URL", "http://alertmanager.monitoring.svc.cluster.local:9093")
+    INTERVAL = int(os.environ.get("INTERVAL", "30"))
+
+    RULES = [
+        {"alert": "ContainerOOMKilled", "severity": "critical", "window": 300, "threshold": 0,
+         "query": {"match_phrase": {"message": "OOMKilled"}},
+         "summary": "容器日志出现 OOMKilled",
+         "description": "5 分钟内日志出现 OOMKilled：查 limit 与堆配置，先看 kubectl describe pod 的 Last State。"},
+        {"alert": "AppPanicBurst", "severity": "warning", "window": 120, "threshold": 3,
+         "query": {"query_string": {"query": "message:(\"panic:\" OR FATAL OR \"segmentation fault\")"}},
+         "summary": "应用 panic / FATAL 日志突增",
+         "description": "2 分钟内 panic / FATAL / 段错误超过 3 条，去 Kibana 按 kubernetes.pod.name 过滤看栈。"},
+        {"alert": "UpstreamConnRefused", "severity": "warning", "window": 300, "threshold": 10,
+         "query": {"query_string": {"query": "message:(\"connection refused\" OR \"no such host\")"}},
+         "summary": "上游连接被拒 / DNS 解析失败",
+         "description": "5 分钟内 connection refused / no such host 超过 10 条：对端没起来或 Service/DNS 配错。"},
+    ]
+
+    def http(method, url, body=None, timeout=10):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method)
+        if data:
+            req.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read().decode()
+
+    def count(rule):
+        q = {"query": {"bool": {"filter": [
+            {"range": {"@timestamp": {"gte": "now-%ds" % rule["window"]}}},
+            rule["query"]]}}}
+        return int(json.loads(http("POST", "%s/%s/_count" % (ES, INDEX), q)).get("count", 0))
+
+    def push(rule, firing, value):
+        alert = {"labels": {"alertname": rule["alert"], "severity": rule["severity"],
+                            "source": "elk", "job": "es-alerts"},
+                 "annotations": {"summary": rule["summary"], "description": rule["description"],
+                                 "value": str(value)}}
+        if not firing:
+            alert["endsAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+        http("POST", AM + "/api/v2/alerts", [alert])
+        print("push %s firing=%s value=%s" % (rule["alert"], firing, value), flush=True)
+
+    def main():
+        state = {}
+        while True:
+            for rule in RULES:
+                try:
+                    n = count(rule)
+                    firing = n > rule["threshold"]
+                    if firing or state.get(rule["alert"]):
+                        push(rule, firing, n)
+                    state[rule["alert"]] = firing
+                except Exception as e:
+                    print("rule %s error: %s" % (rule["alert"], e), flush=True)
+            time.sleep(INTERVAL)
+
+    if __name__ == "__main__":
+        main()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: es-alerts
+  namespace: monitoring
+  labels:
+    app: es-alerts
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: es-alerts
+  template:
+    metadata:
+      labels:
+        app: es-alerts
+    spec:
+      containers:
+        - name: es-alerts
+          image: harbor.corp.local/library/python:3.11-alpine
+          command: ["python", "/app/app.py"]
+          env:
+            - name: ES_URL
+              value: http://elasticsearch.elk.svc.cluster.local:9200
+            - name: AM_URL
+              value: http://alertmanager.monitoring.svc.cluster.local:9093
+            - name: INTERVAL
+              value: "30"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 96Mi
+          volumeMounts:
+            - name: src
+              mountPath: /app
+      volumes:
+        - name: src
+          configMap:
+            name: es-alerts-src

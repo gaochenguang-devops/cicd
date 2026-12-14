@@ -1,0 +1,41 @@
+# 压测负载：在集群内起若干 Pod，对 test-app/maven-demo 的 HTTP 接口打请求
+# 用完即删：kubectl delete -f 20-load-test-app.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: load-maven-demo
+  namespace: test-app
+spec:
+  parallelism: 8
+  completions: 8
+  backoffLimit: 0
+  activeDeadlineSeconds: 240
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: load
+          image: harbor.corp.local/library/busybox:1.36
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "start load on $TARGET";
+              end=$(( $(date +%s) + 200 ));
+              n=0;
+              while [ "$(date +%s)" -lt "$end" ]; do
+                wget -q -O /dev/null "http://maven-demo.test-app.svc.cluster.local:8080/api/hello" || true;
+                n=$((n+1));
+              done;
+              echo "requests done: $n"
+          env:
+            - name: TARGET
+              value: maven-demo.test-app.svc.cluster.local:8080
+          resources:
+            requests:
+              cpu: 50m
+              memory: 16Mi
+            limits:
+              cpu: 300m
+              memory: 64Mi

@@ -64,7 +64,7 @@
 2. **信任内部 CA**：导入仓库根目录的 `corp-ca.crt`（`CORP Internal CA`）。
 3. 浏览器访问 `https://gitlab.corp.local`，点「Keycloak 统一登录」。
 
-完整步骤（Windows 证书导入、Host 头校验、421 排障）见 [`docs/01-入口与网络/访问层与证书.md`](docs/20-入口与安全/gateway/08-设计/访问层与证书.md) 第 7 节。
+完整步骤（Windows 证书导入、Host 头校验、421 排障）见 [`docs/20-入口与安全/gateway/08-设计/访问层与证书.md`](docs/20-入口与安全/gateway/08-设计/访问层与证书.md) 第 7 节。
 
 ### 2.2 本机跑命令
 
@@ -174,7 +174,7 @@ python scripts\tools\ssh_exec.py "curl -s -X POST -H 'Content-Type: application/
 | Jaeger | K8s `ns tracing` | `jaeger.corp.local`、NodePort `30686` | 1 |
 | OTel Collector 0.160.0 | K8s `ns monitoring`（DaemonSet） | `:4317/4318` | 1 |
 | metrics-server v0.7.2 | K8s `ns kube-system` | ClusterIP | 1 |
-| HPA（autoscaling/v2） | `hpa-demo/cpu-burner`（演示 1~5）、`test-app/maven-demo`（1~3，CPU 70%） | — | 见 [`docs/05-组件与测试/HPA自动扩缩容.md`](docs/10-平台基础/kubernetes/07-配置/HPA自动扩缩容.md) |
+| HPA（autoscaling/v2） | `hpa-demo/cpu-burner`（演示 1~5）、`test-app/maven-demo`（1~3，CPU 70%） | — | 见 [`docs/10-平台基础/kubernetes/07-配置/HPA自动扩缩容.md`](docs/10-平台基础/kubernetes/07-配置/HPA自动扩缩容.md) |
 
 ### 3.3 四条链路
 
@@ -192,7 +192,7 @@ Jenkins 当前 4 个 job：`maven-demo-pipeline`（构建号已到 66）、`mave
 
 **A2. GitLab CI 链路（代码与 Runner 就绪，运行态已下线）**
 
-`push main` → `quality-gate` → `build-image`（podman → Harbor）→ `artifact-publish`（Artifactory）→ `update-manifest`（回写 `deploy` 分支）→ ArgoCD 同步。`root/podinfo` 的 `deploy` 分支仍在，Runner 仍注册为 `podinfo-shell-podman`；但 `ns podinfo` / `ns webapp` 已无工作负载，ArgoCD 也没有对应 Application，**这条链路当前不产生部署**。恢复方法见 [`docs/02-流水线与交付/CI-CD流水线.md`](docs/30-交付流水线/jenkins/08-设计/CI-CD流水线.md)。
+`push main` → `quality-gate` → `build-image`（podman → Harbor）→ `artifact-publish`（Artifactory）→ `update-manifest`（回写 `deploy` 分支）→ ArgoCD 同步。`root/podinfo` 的 `deploy` 分支仍在，Runner 仍注册为 `podinfo-shell-podman`；但 `ns podinfo` / `ns webapp` 已无工作负载，ArgoCD 也没有对应 Application，**这条链路当前不产生部署**。恢复方法见 [`docs/30-交付流水线/jenkins/08-设计/CI-CD流水线.md`](docs/30-交付流水线/jenkins/08-设计/CI-CD流水线.md)。
 
 **B. GitOps 链路（ArgoCD，2 个应用在管）**
 
@@ -201,7 +201,7 @@ Jenkins 当前 4 个 job：`maven-demo-pipeline`（构建号已到 66）、`mave
 | `maven-helm-dev` | `demo-maven` → `helm/maven-demo` | `maven-gitops-dev` | Synced / Healthy |
 | `maven-helm-test` | `demo-maven` → `helm/maven-demo` | `maven-gitops-test` | Synced / Healthy |
 
-`repo-overlay/` 另有 `.gitlab-ci.yml` 与 kustomize overlay（`deploy/overlays/{dev,test,staging,prod}`，`prod` 带 `analysis.yaml`），是 Podinfo 链路的遗留资产与灰度参考。
+`pipeline/gitlab-overlay/` 另有 `.gitlab-ci.yml` 与 kustomize overlay（`manifests/kustomize/overlays/{dev,test,staging,prod}`，`prod` 带 `analysis.yaml`），是 Podinfo 链路的遗留资产与灰度参考。
 
 **C. 登录链路**
 
@@ -318,10 +318,10 @@ GitLab 侧另有 16 个本地账号（`root`、`lead01`、`lead02`、`ops01/02`�
 
 ## 6. 凭据与安全
 
-> **全域安全防护**见 [`docs/06-安全与发布/全域安全防护方案.md`](docs/20-入口与安全/security/08-设计/全域安全防护方案.md)：34 个组件实测总账（NodePort 24 端口、ES 匿名可删索引、prod 无 mTLS、零备份）、六层架构、逐组件加固手册、P0 八项、六维巡检（当前基线 **5/120**）。
+> **全域安全防护**见 [`docs/20-入口与安全/security/08-设计/全域安全防护方案.md`](docs/20-入口与安全/security/08-设计/全域安全防护方案.md)：34 个组件实测总账（NodePort 24 端口、ES 匿名可删索引、prod 无 mTLS、零备份）、六层架构、逐组件加固手册、P0 八项、六维巡检（当前基线 **5/120**）。
 > 巡检一条命令：`bash scripts/security/110-security-audit.sh`（只读，支持 `--json`）。
 >
-> **全栈备份与恢复**见 [`docs/06-安全与发布/全栈备份与恢复方案.md`](docs/10-平台基础/backup/08-设计/全栈备份与恢复方案.md)：15 个有状态组件的 RPO/RTO、分层备份（实测完整一份 **12G / 110s**，镜像层增量 **572K / 11s**）、6 个恢复场景、校验 21 项全过、临时库恢复演练（49 表/3 项目/47 仓库/82 制品）。
+> **全栈备份与恢复**见 [`docs/10-平台基础/backup/08-设计/全栈备份与恢复方案.md`](docs/10-平台基础/backup/08-设计/全栈备份与恢复方案.md)：15 个有状态组件的 RPO/RTO、分层备份（实测完整一份 **12G / 110s**，镜像层增量 **572K / 11s**）、6 个恢复场景、校验 21 项全过、临时库恢复演练（49 表/3 项目/47 仓库/82 制品）。
 > 备份落在一块独立的 100G 盘上（`/dev/sde` → LVM → `/backup`，95G XFS），与系统盘物理分离。
 > 备份一条命令：`bash scripts/backup/133-install-cron.sh`（装定时）或 `bash /root/bk/130.sh`（立即跑）。
 
@@ -395,118 +395,113 @@ python scripts\secrets\scan.py                        # 泄露扫描：SECRET �
 
 ### 7.1 目录
 
+**九个一级目录，每个只干一件事。新文件先按这张表判断放哪，不要在根上新建目录。**
+
+| 目录 | 放什么 | 会不会被运行时读到 |
+| --- | --- | --- |
+| `docs/` | 全部文档：00-规范 + 10~70 各域，27 个产品单元，217 篇正文 | 否 |
+| `scripts/` | 运维脚本：38 个产品分组 / 680 个 + 索引 | **是**（本地执行） |
+| `manifests/` | K8s 清单：19 个产品子目录 + `_archive/`（已下线对象） | **是**（apply / 部署脚本） |
+| `gateway/` | 网关**源**：`nginx.conf`（唯一可手改）、发布与漂移检查脚本、回归基线 | **是**（生成 ConfigMap 的源） |
+| `pipeline/` | CI/CD 配置与模板：Jenkins 共享库、示例工程、GitLab overlay、脚手架 | 否（**push 到 GitLab 才生效**） |
+| `apps/` | 应用源码：`otel-demo/` 三语言微服务 | 否（构建镜像用） |
+| `artifacts/` | 已下载的制品包（验收样本） | 否 |
+| `.githooks/` | pre-commit / pre-push 守卫（查明文凭据、查 md5） | **是**（git 钩子） |
+| `.tmp/` | 本地工作区：一次性脚本、备份（已 gitignore，不入库） | 否 |
+
 ```
 cicd/
-├── README.md                       # 本文件：现状总览（全量索引入口）
-├── .env / .env.example             # 真实凭据（忽略） / 模板（入库）
-├── .gitignore
-├── .githooks/                      # pre-commit / pre-push 守卫
-├── corp-ca.crt                     # 内部 CA 公钥证书（非私钥）
-├── docs/                           # 161 篇正文 + 27 个脚本目录，按「域/产品/类型」三层组织
-│   ├── README.md                   # 文档索引 + 阅读顺序 + 维护约定
-│   ├── 01-入口与网络/ 02-流水线与交付/ 03-身份与账号/ 04-可观测与告警/
-│   ├── 05-组件与测试/ 06-安全与发布/ 08-服务网格/
-├── manifests/                      # 104 个 K8s 清单（见 7.3）
-├── apps/                           # otel-demo 三语言微服务源码
-│   └── otel-demo/{api-gateway,order-service,payment-service,loadgen,k8s}/
-├── scripts/                        # 471 个脚本，28 个分组（见 7.4）
-├── jenkins-pipeline/               # demo-maven / hello-nexus / shared-library
-├── repo-overlay/                   # GitLab 侧 .gitlab-ci.yml、sonar-project.properties
-└── deploy/                         # kustomize base + overlays{dev,test,staging,prod}
+├── README.md  .env  .env.example  .gitignore  corp-ca.crt
+├── .githooks/                    pre-commit / pre-push 守卫
+├── docs/                         文档：00-规范 / 10-平台基础 / 20-入口与安全 /
+│                                 30-交付流水线 / 40-可观测 / 50-身份 / 60-中间件 / 70-关联与对接
+├── scripts/                      38 个产品目录 / 680 个脚本 + README 索引
+├── manifests/                    19 个产品清单 + README + _archive/
+│   └── kustomize/                base + overlays{dev,test,staging,prod}（灰度实验，非现役）
+├── gateway/                      nginx.conf（唯一源）+ apply.sh + drift-check.sh + expected-status.tsv
+├── pipeline/
+│   ├── jenkins/                  shared-library / demo-maven / hello-nexus
+│   ├── gitlab-overlay/           .gitlab-ci.yml、ci/publish-artifact.sh、sonar-project.properties
+│   └── templates/demo-maven/     新项目脚手架
+├── apps/otel-demo/               api-gateway(Go) / order-service(Java) / payment-service(Python) / loadgen / k8s
+└── artifacts/                    制品包验收样本 + README
 ```
 
-### 7.2 文档索引（精选，全量 161 篇见 [`docs/README.md`](docs/README.md)）
+历史变动：2026-12-14 把 `jenkins-pipeline/`、`repo-overlay/`、`ci-templates/` 合并成 `pipeline/`，`deploy/` 并入 `manifests/kustomize/`，4 个已下线对象的清单移入 `manifests/_archive/`。
+
+### 7.2 文档索引（精选，全量 217 篇见 [`docs/README.md`](docs/README.md)）
 
 | 分类 | 文档 | 一句话 |
 | --- | --- | --- |
 | 索引 | [`docs/README.md`](docs/README.md) | 7 个域、27 个产品单元、三张索引表（按服务/按环境/按类型）+ 审计记录 |
-| 01 入口与网络 | [`访问层与证书.md`](docs/20-入口与安全/gateway/08-设计/访问层与证书.md) | VIP + 内部 CA + nginx 网关，域名路由与客户端接入 |
-| 01 入口与网络 | [`CI-CD网络流量.md`](docs/10-平台基础/network/08-设计/CI-CD网络流量.md) | 一次 push 的 9 步链路与四层网络走向，排障五步 |
-| 02 流水线与交付 | [`CI-CD流水线.md`](docs/30-交付流水线/jenkins/08-设计/CI-CD流水线.md) | 4 个 stage 每一跳做什么、清单与踩坑 |
-| 02 流水线与交付 | [`GitOps与ArgoCD.md`](docs/30-交付流水线/argocd/08-设计/GitOps与ArgoCD.md) | `main`/`deploy` 分支模型、门禁、并发保护、回滚 |
-| 02 流水线与交付 | [`ArgoCD Helm部署.md`](docs/30-交付流水线/argocd/02-安装/ArgoCD-Helm部署.md) | Helm 化 Application、values 分层与同步策略 |
-| 02 流水线与交付 | [`ArgoCD 版本升级.md`](docs/30-交付流水线/argocd/04-升级/ArgoCD-3.6.6升级.md) | v3.5→v3.6 升级路径、CRD 兼容与回滚 |
-| 02 流水线与交付 | [`部署与回滚.md`](docs/30-交付流水线/release/06-排障/部署与回滚.md) | 从裸机到 GitLab×ArgoCD 跑通的全记录、拓扑与容量 |
-| 02 流水线与交付 | [`Jenkins部署.md`](docs/30-交付流水线/jenkins/02-安装/Jenkins部署.md) | Jenkins 部署、JCasC、OIDC 安全域、权限矩阵 |
-| 02 流水线与交付 | [`Jenkins流水线.md`](docs/30-交付流水线/jenkins/08-设计/Jenkins流水线.md) | Pipeline + Shared Library、stage 划分、构建排障表 |
-| 02 流水线与交付 | [`Jenkins主导CI-CD方案.md`](docs/30-交付流水线/jenkins/08-设计/Jenkins主导CI-CD方案.md) | 以 Jenkins 为唯一构建出口的完整方案与取舍 |
-| 02 流水线与交付 | [`Jenkins集成SonarQube.md`](docs/30-交付流水线/jenkins/07-配置/Jenkins集成SonarQube.md) | 插件级接入：JCasC 声明 → webhook 回调 → 质量门禁阻断 |
-| 02 流水线与交付 | [`Helm部署与八阶段流水线.md`](docs/30-交付流水线/jenkins/08-设计/Helm部署与八阶段流水线.md) | Helm chart 结构、8 阶段流水线、环境分层与审批 |
-| 02 流水线与交付 | [`Sonar与Artifactory.md`](docs/30-交付流水线/sonarqube/02-安装/Sonar与Artifactory.md) | 质量门禁 `cicd-gate`、制品上传与校验、故障速查 |
-| 02 流水线与交付 | [`JFrog制品库使用手册.md`](docs/30-交付流水线/artifactory/06-排障/JFrog制品库使用手册.md) | 仓库布局、上传下载、build-info 与清理策略 |
-| 02 流水线与交付 | [`OpenProject部署与集成.md`](docs/50-业务与组件/openproject/02-安装/OpenProject部署与集成.md) | PG + web/worker/cron 部署、四项集成与角色映射 |
-| 02 流水线与交付 | [`镜像与制品拉取.md`](docs/30-交付流水线/harbor/08-设计/镜像与制品拉取.md) | Harbor / Artifactory / Nexus 三处归档与拉取命令 |
-| 02 流水线与交付 | [`CI凭据治理.md`](docs/30-交付流水线/jenkins/07-配置/CI凭据治理.md) | 凭据审计、最小权限动作、轮换 SOP |
-| 02 流水线与交付 | [`流水线安全与构建监控.md`](docs/30-交付流水线/jenkins/08-设计/流水线安全与构建监控.md) | 构建凭证隔离、构建时长/成功率指标接入 |
-| 03 身份与账号 | [`统一身份SSO-Keycloak.md`](docs/20-入口与安全/keycloak/08-设计/统一身份SSO-Keycloak.md) | realm/LDAP 联邦/OIDC client，逐服务对接与回滚 |
-| 03 身份与账号 | [`OpenLDAP目录.md`](docs/20-入口与安全/openldap/08-设计/OpenLDAP目录.md) | 目录结构、组继承、权限矩阵、遗留条目清理 |
-| 03 身份与账号 | [`LDAP新增用户手册.md`](docs/20-入口与安全/openldap/06-排障/LDAP新增用户手册.md) | 建号 → 入组 → 同步 → 验证 → 离职 |
-| 04 可观测与告警 | [`可观测性.md`](docs/40-可观测/design/08-设计/可观测性.md) | 组件与抓取矩阵、能力边界、黑盒探测 |
-| 04 可观测与告警 | [`告警规则体系.md`](docs/40-可观测/prometheus/07-配置/告警规则体系.md) | 12 组 69 条规则的判定逻辑、阈值依据与误报治理 |
-| 04 可观测与告警 | [`告警接入.md`](docs/40-可观测/alertmanager/02-安装/告警接入.md) | 路由/分组/抑制、钉钉加签接入与 errcode 排障 |
-| 04 可观测与告警 | [`Grafana看板体系.md`](docs/40-可观测/grafana/08-设计/Grafana看板体系.md) | 13 张看板职责、provisioning 机制、首页全局筛选 |
-| 04 可观测与告警 | [`OpenTelemetry可观测性.md`](docs/40-可观测/otel/08-设计/OpenTelemetry可观测性.md) | Collector 拓扑、OTLP 接入、资源属性规范 |
-| 04 可观测与告警 | [`OpenTelemetry微服务实战.md`](docs/40-可观测/otel/08-设计/OpenTelemetry微服务实战.md) | 三语言微服务的埋点、跨服务 trace 与 RED 指标 |
-| 04 可观测与告警 | [`Prometheus改造Thanos长期存储.md`](docs/40-可观测/thanos/02-安装/Prometheus改造Thanos长期存储.md) | sidecar→MinIO→store→query→compactor 与回滚 |
-| 04 可观测与告警 | [`企业微信告警接入教程.md`](docs/40-可观测/alertmanager/07-配置/企业微信告警接入教程.md) | 复用 wechat-bridge，把 critical 接进企业微信 |
-| 04 可观测与告警 | [`AI告警研判.md`](docs/40-可观测/alertmanager/07-配置/AI告警研判.md) | Ollama + 宿主网关：告警旁路研判、日志归因、模型坑 |
-| 05 组件与测试 | [`Nexus制品仓库.md`](docs/30-交付流水线/nexus/02-安装/Nexus制品仓库.md) | 仓库创建、Maven settings、proxy/release 策略 |
-| 05 组件与测试 | [`Rancher部署与汉化.md`](docs/50-业务与组件/rancher/02-安装/Rancher部署与汉化.md) | Helm 安装、证书、汉化与 Fleet 接入 |
-| 05 组件与测试 | [`Rancher使用手册.md`](docs/50-业务与组件/rancher/06-排障/Rancher使用手册.md) | 集群导入、项目/角色、应用商店与日常操作 |
-| 05 组件与测试 | [`Jaeger分布式追踪.md`](docs/40-可观测/jaeger/02-安装/Jaeger分布式追踪.md) | Badger 存储、OTLP 接收、UI 检索与采样 |
-| 05 组件与测试 | [`节点磁盘扩容与容器存储迁移.md`](docs/10-平台基础/storage/06-排障/节点磁盘扩容与容器存储迁移.md) | 加盘 → LVM → containerd 目录迁移的完整步骤 |
-| 06 安全与发布 | [`凭据与泄露审计.md`](docs/20-入口与安全/security/08-设计/凭据与泄露审计.md) | 扫描处置、暴露面、钩子、匿名化、轮换优先级 |
-| 06 安全与发布 | [`发布冻结与基线操作手册.md`](docs/30-交付流水线/release/06-排障/发布冻结与基线操作手册.md) | 冻结/解冻/打基线/回滚 4 条命令 + 例外通道 |
-| 08 服务网格 | [`Istio服务网格.md`](docs/60-服务网格/istio/02-安装/Istio服务网格.md) | 安装、注入、mTLS、路由/灰度/故障注入验证 |
-| 08 服务网格 | [`Istio服务网格手册.md`](docs/60-服务网格/istio/06-排障/Istio服务网格手册.md) | 日常操作：VirtualService/DestinationRule/Gateway 模板 |
+| 20-入口与安全 | [`访问层与证书.md`](docs/20-入口与安全/gateway/08-设计/访问层与证书.md) | VIP + 内部 CA + nginx 网关，域名路由与客户端接入 |
+| 10-平台基础 | [`CI-CD网络流量.md`](docs/10-平台基础/network/08-设计/CI-CD网络流量.md) | 一次 push 的 9 步链路与四层网络走向，排障五步 |
+| 30-交付流水线 | [`CI-CD流水线.md`](docs/30-交付流水线/jenkins/08-设计/CI-CD流水线.md) | 4 个 stage 每一跳做什么、清单与踩坑 |
+| 30-交付流水线 | [`GitOps与ArgoCD.md`](docs/30-交付流水线/argocd/08-设计/GitOps与ArgoCD.md) | `main`/`deploy` 分支模型、门禁、并发保护、回滚 |
+| 30-交付流水线 | [`ArgoCD Helm部署.md`](docs/30-交付流水线/argocd/02-安装/ArgoCD-Helm部署.md) | Helm 化 Application、values 分层与同步策略 |
+| 30-交付流水线 | [`ArgoCD 版本升级.md`](docs/30-交付流水线/argocd/04-升级/ArgoCD-3.6.6升级.md) | v3.5→v3.6 升级路径、CRD 兼容与回滚 |
+| 30-交付流水线 | [`部署与回滚.md`](docs/30-交付流水线/release/06-排障/部署与回滚.md) | 从裸机到 GitLab×ArgoCD 跑通的全记录、拓扑与容量 |
+| 30-交付流水线 | [`Jenkins部署.md`](docs/30-交付流水线/jenkins/02-安装/Jenkins部署.md) | Jenkins 部署、JCasC、OIDC 安全域、权限矩阵 |
+| 30-交付流水线 | [`Jenkins流水线.md`](docs/30-交付流水线/jenkins/08-设计/Jenkins流水线.md) | Pipeline + Shared Library、stage 划分、构建排障表 |
+| 30-交付流水线 | [`Jenkins主导CI-CD方案.md`](docs/30-交付流水线/jenkins/08-设计/Jenkins主导CI-CD方案.md) | 以 Jenkins 为唯一构建出口的完整方案与取舍 |
+| 30-交付流水线 | [`Jenkins集成SonarQube.md`](docs/30-交付流水线/jenkins/07-配置/Jenkins集成SonarQube.md) | 插件级接入：JCasC 声明 → webhook 回调 → 质量门禁阻断 |
+| 30-交付流水线 | [`Helm部署与八阶段流水线.md`](docs/30-交付流水线/jenkins/08-设计/Helm部署与八阶段流水线.md) | Helm chart 结构、8 阶段流水线、环境分层与审批 |
+| 30-交付流水线 | [`Sonar与Artifactory.md`](docs/30-交付流水线/sonarqube/02-安装/Sonar与Artifactory.md) | 质量门禁 `cicd-gate`、制品上传与校验、故障速查 |
+| 30-交付流水线 | [`JFrog制品库使用手册.md`](docs/30-交付流水线/artifactory/06-排障/JFrog制品库使用手册.md) | 仓库布局、上传下载、build-info 与清理策略 |
+| 50-业务与组件 | [`OpenProject部署与集成.md`](docs/50-业务与组件/openproject/02-安装/OpenProject部署与集成.md) | PG + web/worker/cron 部署、四项集成与角色映射 |
+| 30-交付流水线 | [`镜像与制品拉取.md`](docs/30-交付流水线/harbor/08-设计/镜像与制品拉取.md) | Harbor / Artifactory / Nexus 三处归档与拉取命令 |
+| 30-交付流水线 | [`CI凭据治理.md`](docs/30-交付流水线/jenkins/07-配置/CI凭据治理.md) | 凭据审计、最小权限动作、轮换 SOP |
+| 30-交付流水线 | [`流水线安全与构建监控.md`](docs/30-交付流水线/jenkins/08-设计/流水线安全与构建监控.md) | 构建凭证隔离、构建时长/成功率指标接入 |
+| 20-入口与安全 | [`统一身份SSO-Keycloak.md`](docs/20-入口与安全/keycloak/08-设计/统一身份SSO-Keycloak.md) | realm/LDAP 联邦/OIDC client，逐服务对接与回滚 |
+| 20-入口与安全 | [`OpenLDAP目录.md`](docs/20-入口与安全/openldap/08-设计/OpenLDAP目录.md) | 目录结构、组继承、权限矩阵、遗留条目清理 |
+| 20-入口与安全 | [`LDAP新增用户手册.md`](docs/20-入口与安全/openldap/06-排障/LDAP新增用户手册.md) | 建号 → 入组 → 同步 → 验证 → 离职 |
+| 40-可观测 | [`可观测性.md`](docs/40-可观测/design/08-设计/可观测性.md) | 组件与抓取矩阵、能力边界、黑盒探测 |
+| 40-可观测 | [`告警规则体系.md`](docs/40-可观测/prometheus/07-配置/告警规则体系.md) | 12 组 69 条规则的判定逻辑、阈值依据与误报治理 |
+| 40-可观测 | [`告警接入.md`](docs/40-可观测/alertmanager/02-安装/告警接入.md) | 路由/分组/抑制、钉钉加签接入与 errcode 排障 |
+| 40-可观测 | [`Grafana看板体系.md`](docs/40-可观测/grafana/08-设计/Grafana看板体系.md) | 13 张看板职责、provisioning 机制、首页全局筛选 |
+| 40-可观测 | [`OpenTelemetry可观测性.md`](docs/40-可观测/otel/08-设计/OpenTelemetry可观测性.md) | Collector 拓扑、OTLP 接入、资源属性规范 |
+| 40-可观测 | [`OpenTelemetry微服务实战.md`](docs/40-可观测/otel/08-设计/OpenTelemetry微服务实战.md) | 三语言微服务的埋点、跨服务 trace 与 RED 指标 |
+| 40-可观测 | [`Prometheus改造Thanos长期存储.md`](docs/40-可观测/thanos/02-安装/Prometheus改造Thanos长期存储.md) | sidecar→MinIO→store→query→compactor 与回滚 |
+| 40-可观测 | [`企业微信告警接入教程.md`](docs/40-可观测/alertmanager/07-配置/企业微信告警接入教程.md) | 复用 wechat-bridge，把 critical 接进企业微信 |
+| 40-可观测 | [`AI告警研判.md`](docs/40-可观测/alertmanager/07-配置/AI告警研判.md) | Ollama + 宿主网关：告警旁路研判、日志归因、模型坑 |
+| 30-交付流水线 | [`Nexus制品仓库.md`](docs/30-交付流水线/nexus/02-安装/Nexus制品仓库.md) | 仓库创建、Maven settings、proxy/release 策略 |
+| 50-业务与组件 | [`Rancher部署与汉化.md`](docs/50-业务与组件/rancher/02-安装/Rancher部署与汉化.md) | Helm 安装、证书、汉化与 Fleet 接入 |
+| 50-业务与组件 | [`Rancher使用手册.md`](docs/50-业务与组件/rancher/06-排障/Rancher使用手册.md) | 集群导入、项目/角色、应用商店与日常操作 |
+| 40-可观测 | [`Jaeger分布式追踪.md`](docs/40-可观测/jaeger/02-安装/Jaeger分布式追踪.md) | Badger 存储、OTLP 接收、UI 检索与采样 |
+| 10-平台基础 | [`节点磁盘扩容与容器存储迁移.md`](docs/10-平台基础/storage/06-排障/节点磁盘扩容与容器存储迁移.md) | 加盘 → LVM → containerd 目录迁移的完整步骤 |
+| 20-入口与安全 | [`凭据与泄露审计.md`](docs/20-入口与安全/security/08-设计/凭据与泄露审计.md) | 扫描处置、暴露面、钩子、匿名化、轮换优先级 |
+| 30-交付流水线 | [`发布冻结与基线操作手册.md`](docs/30-交付流水线/release/06-排障/发布冻结与基线操作手册.md) | 冻结/解冻/打基线/回滚 4 条命令 + 例外通道 |
+| 60-服务网格 | [`Istio服务网格.md`](docs/60-服务网格/istio/02-安装/Istio服务网格.md) | 安装、注入、mTLS、路由/灰度/故障注入验证 |
+| 60-服务网格 | [`Istio服务网格手册.md`](docs/60-服务网格/istio/06-排障/Istio服务网格手册.md) | 日常操作：VirtualService/DestinationRule/Gateway 模板 |
 
-### 7.3 manifests 目录（104 个文件）
+### 7.3 manifests（19 个产品子目录，126 个文件，全量见 [`manifests/README.md`](manifests/README.md)）
 
-| 目录 | 文件数 | 内容 |
+| 目录 | 文件 | 内容 |
 | --- | --- | --- |
-| `argocd/` | 6 | install、app、project、rbac、notifications、repo 凭据 |
-| `argocd-zh/` | 3 | 中文代理（nginx 注词库） |
-| `monitoring/` | 24 + 13 json | Prometheus/Alertmanager/规则/blackbox/Grafana/看板/Loki/Tempo/OTel/Thanos |
-| `jenkins/` | 12 | JCasC、RBAC、agent、共享库、SMTP、webhook |
-| `istio/` | 9 | istiod、ingressgateway、PeerAuth、VirtualService、DestinationRule |
-| `podinfo/` | 9 | 遗留示例应用的基线清单（工作负载已下线） |
-| `gateway/` | 4 | namespace+endpoints、nginx conf、deployment/service、CoreDNS 区 |
-| `openproject/` | 3 | base、PG、cache/cron |
-| `tracing/` | 3 | Jaeger、storage、service |
-| `demo-app/` | 4 | 演示应用 |
-| `keycloak/` `nexus/` `rollouts/` `sonar/` `artifactory/` `webapp/` | 各 2 | 组件基础清单 |
-| `harbor/` `infra/` | 各 1 | Harbor values、基础设施杂项 |
+| `monitoring/` | 34 | Prometheus / Alertmanager / 规则 / blackbox / Grafana 看板 / Loki / Tempo / OTel / Thanos |
+| `_archive/` | 16 | 已下线对象（podinfo / webapp / demo-app / rollouts）的历史清单，**不要 apply** |
+| `jenkins/` | 13 | JCasC、RBAC、agent、共享库、SMTP、webhook |
+| `istio/` | 12 | istiod、ingressgateway、PeerAuth、VirtualService、DestinationRule |
+| `kustomize/` | 9 | base + overlays，Argo Rollouts 灰度实验，**非现役** |
+| `argocd/` `argocd-zh/` | 5 / 3 | 安装与 app 定义；中文代理覆盖层 |
+| `elk/` `gateway/` | 5 / 4 | ES/Kibana/Filebeat/Logstash；网关 CM、Deployment、CoreDNS 区 |
+| `hpa/` `openproject/` `tracing/` | 3 / 3 / 3 | 扩缩容、OpenProject、Jaeger |
+| `artifactory/` `keycloak/` `nexus/` `sonar/` | 各 2 | 组件基础清单 |
+| `harbor/` `infra/` `otel-sidecar/` | 各 1 | Harbor values、基础设施杂项、OTel sidecar 模板 |
 | 根目录 | 4 | `argocd-install.yaml`、`calico.yaml`、`gitlab.rb`、`kubeadm-config.yaml` |
 
-### 7.4 scripts 分组（471 个脚本 / 28 组）
+### 7.4 scripts（38 个分组 / 680 个脚本，全量见 [`scripts/README.md`](scripts/README.md)）
 
-| 分组 | 数量 | 用途 |
-| --- | --- | --- |
-| `monitoring/` | 60 | Prometheus/规则/看板/Loki/Tempo/OTel 部署与校验 |
-| `jenkins/` | 58 | Jenkins 部署、JCasC、共享库、流水线调试 |
-| `mysql-ha/` | 42 | MySQL 高可用演练、ha-agent 构建与验收 |
-| `pipeline/` | 23 | 端到端发版与并发场景验证 |
-| `sonar-jfrog/` | 24 | Sonar / Artifactory 接入与账号审计 |
-| `argocd/` | 18 | 安装、app 定义、同步与回滚 |
-| `gateway/` | 114 | 域名路由、证书、后端 IP 校验（`432-check-backend-ips.sh`） |
-| `ldap/` | 14 | 建号、建组、dump、同步 |
-| `harbor/` `runner/` `k8s/` | 11 / 11 / 11 | 仓库配置、Runner 注册、集群初始化 |
-| `gitlab/` `keycloak/` `openproject/` | 10 / 10 / 9 | 平台侧配置与集成 |
-| `gitops/` `istio/` | 6 / 6 | GitOps 引导、网格治理 |
-| `ci/` `secrets/` `tools/` | 5 / 6 / 5 | 凭据审计、渲染与扫描、`ssh_exec.py` |
-| `app/` `nexus/` `tracing/` `aiops/` `verify/` `rancher/` `otel-demo/` `jfrog/` `probe/` | 4/4/3/3/7/2/2/1/1 | 各组件专项 |
+`gateway/` 157、`monitoring/` 90、`jenkins/` 84、`mysql-ha/` 42（方案已弃用，留档）、`observability/` 37、`sonar-jfrog/` 24、`pipeline/` 23、`argocd/` 18、`istio/` 16、`ldap/` 14、`ci/` 14、`backup/` 13、`elk/` 13、`harbor/` 11、`runner/` 11、`k8s/` 11、`gitops/` 11、`gitlab/` 10、`keycloak/` 10、`openproject/` 9、`otel-sidecar/` 7、`verify/` 7、`secrets/` 6、`hpa/` 5、`tools/` 5、`nexus/` 4、`security/` 4、`app/` 4、`tracing/` 3、`docs/` 3、`maintenance/` 3、`aiops/` 3、`otel-demo/` 2、`rancher/` 2、`jfrog/` `ops/` `healthcheck/` `probe/` 各 1。
 
-根目录只有 `scripts/README.md`（分组索引、执行方式、凭据占位约定）。
+**按产品目录找，不要按文件名前的数字找**——那串数字是历史执行批次号，不代表调用顺序。
 
 ### 7.5 其他代码目录
 
-- `apps/otel-demo/`：**34 个文件**。`api-gateway`（Go）、`order-service`（Java + `opentelemetry-javaagent.jar`）、`payment-service`（Python）、`loadgen/load.py`、`k8s/`（namespace/redis/payment/order/api-gateway 五段清单）。
-- `jenkins-pipeline/`：**1360 个文件**。`demo-maven/`（Maven 工程 + `Jenkinsfile` + `helm/maven-demo` chart）、`hello-nexus/`、`shared-library/`（`platform-lib` 全局库）。
-- `repo-overlay/`：`.gitlab-ci.yml`（4 stage 定义）、`sonar-project.properties`。
-- `deploy/`：`ci/publish-artifact.sh`、`base/{kustomization,rollout,services}.yaml`、`overlays/{dev,test,staging,prod}/`（`prod/analysis.yaml` 灰度分析、`dev/patch.json6902.yaml` 定点改镜像）。
-
----
-
+- `apps/otel-demo/`：34 个文件。`api-gateway`（Go + `otelhttp`）、`order-service`（Java + `opentelemetry-javaagent.jar`）、`payment-service`（Python 自动埋点）、`loadgen/load.py`、`k8s/`（namespace/redis/payment/order/api-gateway 五段）。
+- `pipeline/jenkins/`：1360 个文件。`demo-maven/`（Maven 工程 + `Jenkinsfile` 12 阶段 + `helm/maven-demo` chart）、`hello-nexus/`（1312 文件，早期 Nexus 链路验证，查历史用）、`shared-library/`（`vars/` 12 个阶段步骤）。
+- `pipeline/gitlab-overlay/`：`.gitlab-ci.yml`、`ci/publish-artifact.sh`、`sonar-project.properties`——要 push 到 GitLab 项目仓库才生效，MR 流水线靠这套。
+- `gateway/`：`nginx.conf` 是 20 个 server 段的唯一源，`manifests/gateway/20-nginx-config.yaml` 由它生成（`scripts/gateway/448-gen-configmap.sh`）。**改入口配置只改这里，不要手改集群 ConfigMap。**
 ## 8. 日常运维
 
 ### 8.1 发版（Jenkins 主链路）
@@ -643,7 +638,7 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 4. **单节点全栈，无高可用**：控制面、GitLab、Harbor、Keycloak、Prometheus 全单实例；节点重启即全站中断。Pod 密度原为 110/110（撞 `max-pods`），2026-12-12 已把 kubelet `maxPods` 调到 250（当前 110 个 Pod，占用 44%）。
 5. **存储双轨且 Longhorn 未收敛**：16 个 PVC 仍绑 `local-*` hostPath PV（迁移节点要同步 `/data`），只有 Jaeger 用了 Longhorn；且单节点下 Longhorn 默认 3 副本导致卷 `degraded`，应把 `default-replica-count` 改为 1。
 6. **备份只有目录，没有调度证据**：`/data/backups` 793M，但未见 CronJob / systemd timer 在做定期备份，更没做过恢复演练。这是单节点环境下最该补的一项。
-7. **GitLab CI 链路运行态下线**：`root/podinfo` 的 `deploy` 分支、Runner、`repo-overlay/.gitlab-ci.yml` 都在，但容器侧无负载、ArgoCD 无对应 Application。当前实际发版走 Jenkins + Helm。
+7. **GitLab CI 链路运行态下线**：`root/podinfo` 的 `deploy` 分支、Runner、`pipeline/gitlab-overlay/.gitlab-ci.yml` 都在，但容器侧无负载、ArgoCD 无对应 Application。当前实际发版走 Jenkins + Helm。
 8. **LDAP 目录有越权遗留**：Base 下直接建了 `cn=test` 组（不在 `ou=groups`），`cn=gao fei` 的 DN 含空格，另有一个中文名条目编码异常。经 Keycloak 会带出非预期组。清理步骤见 [`OpenLDAP目录.md`](docs/20-入口与安全/openldap/08-设计/OpenLDAP目录.md) 2.3。
 9. **Artifactory OSS 限制**：无 OIDC、无 REST 建仓、无法按仓库授权（`/api/security/*` 返回 Pro-only），只能继续用 `admin` + LDAP 直连。
 10. **TLS 只到入口层**：客户端到 VIP 是 https，集群内部仍是明文（Pod 间 http、LDAP 389）。另外 Alertmanager 的 SMTP 仍是 `smtp.example.com` 占位，即使把默认 receiver 切到 `email-ops` 也发不出去。

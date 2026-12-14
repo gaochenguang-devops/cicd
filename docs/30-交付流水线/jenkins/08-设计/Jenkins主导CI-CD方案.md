@@ -33,7 +33,7 @@ updated: 2026-12-01
 | 环境选择 | Jenkins 构建参数 | `ENVIRONMENT` 下拉：`dev / test / prod` |
 | 生产卡点 | Jenkins `input` | 30 分钟无人审批自动失败 |
 
-> ArgoCD 现在管的 `demo-nginx`（`deploy/overlays/*`，仓库 `cicd-demo`）和本流水线部署的 `maven-demo` 是**不同对象**，同处 `dev-app/test-app/prod-app` 不会互相覆盖。后续若要让 ArgoCD 只做只读面板，把对应 Application 的 `automated` 去掉即可，本方案不依赖它。
+> ArgoCD 现在管的 `demo-nginx`（`manifests/kustomize/overlays/*`，仓库 `cicd-demo`）和本流水线部署的 `maven-demo` 是**不同对象**，同处 `dev-app/test-app/prod-app` 不会互相覆盖。后续若要让 ArgoCD 只做只读面板，把对应 Application 的 `automated` 去掉即可，本方案不依赖它。
 
 ---
 
@@ -381,9 +381,9 @@ kubectl -n prod-app scale deploy/maven-demo --replicas=0
 ```
 manifests/jenkins/30-deploy-rbac.yaml          # SA + 三环境 Role/RoleBinding（新）
 manifests/jenkins/10-deployment.yaml           # + serviceAccountName + kubectl hostPath（改）
-jenkins-pipeline/shared-library/vars/deployService.groovy   # 按环境部署 + 冒烟（已推 jenkins-shared-library）
-jenkins-pipeline/shared-library/vars/sonarScan.groovy        # 扫描 + 门禁 + jacoco 报告路径（已推）
-jenkins-pipeline/demo-maven/Jenkinsfile         # 参数化流水线模板（与 demo-maven 仓库同步）
+pipeline/jenkins/shared-library/vars/deployService.groovy   # 按环境部署 + 冒烟（已推 jenkins-shared-library）
+pipeline/jenkins/shared-library/vars/sonarScan.groovy        # 扫描 + 门禁 + jacoco 报告路径（已推）
+pipeline/jenkins/demo-maven/Jenkinsfile         # 参数化流水线模板（与 demo-maven 仓库同步）
 ```
 
 应用仓库（GitLab `root/demo-maven`）：

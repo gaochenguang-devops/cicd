@@ -1,0 +1,71 @@
+# Kibana 8.15.3 —— 日志检索与可视化入口
+#
+# 入口用 NodePort 而不是 ingress：集群里 ingress-nginx 的地址是 192.168.200.201，
+# 与 gateway（.210）不是同一条链路，先保证能打开；要挂域名见文档"接入统一入口"。
+apiVersion: v1
+kind: Service
+metadata:
+  name: kibana
+  namespace: elk
+  labels: {app: kibana}
+spec:
+  # 唯一对外入口是 gateway（https://kibana.corp.local，443 + Basic Auth）。
+  # 2026-12-11 收回 NodePort 30601：否则用 IP:30601 直连就绕过网关认证，
+  # 而 ELK 没开 xpack.security —— 等于任何能连到 30601 的人都能删索引。
+  # clusterIP 显式钉住：gateway 的 nginx.conf 按 ClusterIP 写后端（不用域名，
+  # 静态 upstream 启动期解析 + 主机侧 DNS 会拿到 198.18.0.x 伪地址 → 502）。
+  # 若将来重建本 Service 导致 IP 变化，跑 scripts/gateway/432-check-backend-ips.sh 对齐。
+  type: ClusterIP
+  clusterIP: 10.99.63.50
+  selector: {app: kibana}
+  ports:
+    - {name: http, port: 5601, targetPort: 5601}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kibana
+  namespace: elk
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate        # 单副本 + 本地缓存，滚动没意义
+  selector:
+    matchLabels: {app: kibana}
+  template:
+    metadata:
+      labels: {app: kibana}
+    spec:
+      containers:
+        - name: kibana
+          image: 192.168.200.12:30090/library/kibana:8.15.3
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 5601}
+          env:
+            - {name: ELASTICSEARCH_HOSTS, value: "http://elasticsearch.elk.svc.cluster.local:9200"}
+            - {name: SERVER_HOST, value: "0.0.0.0"}
+            - {name: SERVER_NAME, value: "kibana.corp.local"}
+            # 走 https 反代（gateway）后必须显式声明对外地址：
+            # 否则 Kibana 按「进来时的 X-Forwarded-* 头」推断，分享链接、报告、告警里的链接
+            # 可能拼成 http:// 或内部地址；不一致时首页还会挂一条「建议配置 server.publicBaseUrl」告警
+            - {name: SERVER_PUBLICBASEURL, value: "https://kibana.corp.local"}
+            - {name: XPACK_SECURITY_ENABLED, value: "false"}
+            - {name: XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY, value: "elk-demo-32bytes-key-000000000000"}
+            - {name: TELEMETRY_OPTIN, value: "false"}
+            - {name: I18N_LOCALE, value: "zh-CN"}
+          resources:
+            requests: {cpu: 200m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1536Mi}
+          readinessProbe:
+            httpGet:
+              path: /api/status
+              port: 5601
+            initialDelaySeconds: 40
+            periodSeconds: 15
+            failureThreshold: 30
+          livenessProbe:
+            tcpSocket: {port: 5601}
+            initialDelaySeconds: 120
+            periodSeconds: 30
+            failureThreshold: 5

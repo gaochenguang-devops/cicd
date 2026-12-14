@@ -82,7 +82,7 @@ Jib 已下线（`pom.xml` 不再有 `jib-maven-plugin`）。镜像定义统一�
 ## 3. 代码结构：编排在 Jenkinsfile，细节全在共享库
 
 ```
-jenkins-pipeline/
+pipeline/jenkins/
 ├── demo-maven/                      ← GitLab: root/demo-maven (id 4)
 │   ├── Jenkinsfile                  ← 只有编排 + 传参，无业务细节
 │   ├── Dockerfile                   ← 运行时镜像定义（Kaniko 按它构建）

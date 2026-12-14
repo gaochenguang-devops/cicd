@@ -22,7 +22,7 @@ updated: 2026-12-10
 | | 路径 A（既有） | 路径 B（本文新增） |
 |---|---|---|
 | 仓库 | `root/cicd-demo` | `root/demo-maven` |
-| 内容 | `deploy/overlays/<env>` 下的纯 YAML 清单 | `helm/maven-demo` 下的 Helm chart |
+| 内容 | `manifests/kustomize/overlays/<env>` 下的纯 YAML 清单 | `helm/maven-demo` 下的 Helm chart |
 | ArgoCD 怎么处理 | 当作目录直接 apply（Kustomize 风格） | 跑 `helm template` 渲染后再 apply |
 | 谁在写这些文件 | CI 流水线构建后写回 `deploy` 分支 | 开发者提交，chart 随代码一起走版本 |
 | Application | `demo-dev` / `demo-test` / `demo-staging` / `demo-prod` | `maven-helm-dev` |

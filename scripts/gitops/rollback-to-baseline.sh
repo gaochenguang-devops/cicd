@@ -21,7 +21,7 @@ fi
 git rev-parse "$TARGET" >/dev/null || { echo "找不到 tag $TARGET"; exit 1; }
 echo ">>> 目标基线：$TARGET ($(git rev-parse --short "$TARGET"))"
 
-git checkout "$TARGET" -- deploy/overlays/prod
+git checkout "$TARGET" -- manifests/kustomize/overlays/prod
 git add -A
 git -c user.name=gitops-bot -c user.email=deploy@corp.local commit -q -m "rollback(prod): return to $TARGET" || echo "（清单无变化，跳过提交）"
 git push -q origin HEAD:main

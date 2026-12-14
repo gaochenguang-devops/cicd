@@ -62,7 +62,7 @@ LDAP 参数（关键：**DN 相对 searchBase**）：`searchBase=dc=corp,dc=loca
 ## 4. Jenkins 集成
 
 1. 凭据：JCasC 里新增 `usernamePassword id: nexus-deployer`（`manifests/jenkins/casc/00-credentials.yaml`），值来自 Secret `jenkins-casc-secrets` 的 `NEXUS_SVC_USER` / `NEXUS_SVC_PASS`。
-2. 共享库：`jenkins-pipeline/shared-library/vars/publishToNexus.groovy`（GitLab 项目 3 `root/jenkins-shared-library` main 分支）。
+2. 共享库：`pipeline/jenkins/shared-library/vars/publishToNexus.groovy`（GitLab 项目 3 `root/jenkins-shared-library` main 分支）。
 
 ```groovy
 publishToNexus(appName: 'nexus-demo', version: "1.0.${env.BUILD_NUMBER}", jar: 'target/nexus-demo.jar')

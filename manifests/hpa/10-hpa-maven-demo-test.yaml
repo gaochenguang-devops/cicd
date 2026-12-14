@@ -1,0 +1,36 @@
+# 业务应用（test-app/maven-demo）的 HPA
+# 前提：容器必须声明 resources.requests.cpu，否则 HPA 无法算"使用率百分比"
+# 说明：原 request 50m 对 JVM 太小（空闲 1m 都会让利用率算得离谱），先提到 200m 再挂 HPA
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: maven-demo
+  namespace: test-app
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: maven-demo
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      selectPolicy: Max
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 30
+    scaleDown:
+      stabilizationWindowSeconds: 120
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60

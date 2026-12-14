@@ -1,0 +1,73 @@
+# OTel Collector **sidecar** 配置：每个业务 Pod 里跑一份，只负责把本 Pod 的 OTLP 转出去
+#
+# 与 DaemonSet 的分工：
+#   sidecar   → 只做 traces（本 Pod 应用一次性转发，不经节点网络）
+#   DaemonSet → 继续采节点指标 / 容器指标 / 容器日志（那些数据天生属于节点，sidecar 干不了）
+#
+# 关键点：
+#   1. receiver 只监听 127.0.0.1 —— 端口不外露，不会和同节点其它 Pod 抢端口，也不进 Istio 的流量劫持范围
+#   2. 不加 k8sattributes —— sidecar 用的是 Pod 自己的 ServiceAccount，默认没有 list pods 权限；
+#      身份信息由应用侧 OTEL_RESOURCE_ATTRIBUTES + OTEL_SERVICE_NAME 给，够用且不需要 RBAC
+#   3. 两个出口双写：Jaeger（看瀑布图）+ Tempo（Grafana 里 trace↔log 关联），与 DaemonSet 的 pipeline 保持一致
+#   4. sending_queue 打开：后端重启时 span 先落内存队列（5000 条），不直接丢
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-sidecar-config
+  namespace: otel-demo
+  labels:
+    app.kubernetes.io/part-of: otel-sidecar
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 127.0.0.1:4317
+          http:
+            endpoint: 127.0.0.1:4318
+
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 128
+        spike_limit_mib: 32
+      batch:
+        send_batch_size: 512
+        timeout: 2s
+
+    exporters:
+      otlp/jaeger:
+        endpoint: jaeger.tracing.svc.cluster.local:4317
+        tls:
+          insecure: true
+        retry_on_failure:
+          enabled: true
+          initial_interval: 5s
+          max_interval: 30s
+        sending_queue:
+          enabled: true
+          queue_size: 5000
+      otlp/tempo:
+        endpoint: tempo.monitoring.svc.cluster.local:4317
+        tls:
+          insecure: true
+        retry_on_failure:
+          enabled: true
+          initial_interval: 5s
+          max_interval: 30s
+        sending_queue:
+          enabled: true
+          queue_size: 5000
+
+    service:
+      telemetry:
+        logs:
+          level: info
+        metrics:
+          level: normal
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlp/jaeger, otlp/tempo]

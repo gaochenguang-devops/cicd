@@ -1,0 +1,142 @@
+# Filebeat 8.15.3 —— 每台节点一个 Pod，采集容器 stdout 日志
+#
+# 为什么 Filebeat 而不是 Fluent Bit：这套是 ELK，Filebeat 与 Logstash/ES 同版本同生态，
+#   容器日志自动补 kubernetes.* 元数据（namespace/pod/container/labels），
+#   换成其他采集器就得自己写解析。日志量级很大时再考虑 Fluent Bit 省内存。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: filebeat
+  namespace: elk
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: filebeat
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces", "pods", "nodes"]
+    verbs: ["get", "watch", "list"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: filebeat
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: filebeat
+subjects:
+  - kind: ServiceAccount
+    name: filebeat
+    namespace: elk
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: filebeat-config
+  namespace: elk
+data:
+  filebeat.yml: |
+    filebeat.inputs:
+      - type: filestream
+        id: k8s-container-logs
+        enabled: true
+        # /var/log/containers/*.log 是指向 /var/log/pods/... 的软链，必须允许跟随
+        prospector.scanner.symlinks: true
+        paths:
+          - /var/log/containers/*.log
+        parsers:
+          # 容器运行时格式：首段是时间戳，后面才是应用真正打的那行
+          - container: ~
+        # 坑：不要用 ignore_older 过滤历史。filebeat 扫描的是 /var/log/containers/*.log
+        # 这些软链，ignore_older 比对的是软链自身的 mtime（等于容器创建时间），
+        # 于是所有"创建超过 1 小时"的老容器日志会被整批跳过 —— 实测 prod-app / sonar
+        # 的日志一条都进不来。首次上线会回灌容器生命周期内的历史日志，属于预期行为。
+
+    processors:
+      # 从日志路径反查 pod/namespace/labels，填进 kubernetes.* 字段。
+      # 只保留 logs_path 匹配器：/var/log/containers/{pod}_{ns}_{container}-{id}.log
+      # 文件名里自带命名空间和 Pod 名，不依赖容器运行时 ID 长度是否对得上。
+      - add_kubernetes_metadata:
+          host: ${NODE_NAME}
+          default_matchers.enabled: false
+          matchers:
+            - logs_path:
+                logs_path: "/var/log/containers/"
+      # 不采自己：Filebeat/Logstash/Kibana/ES 的日志进来会形成"日志的日志"自激
+      - drop_event:
+          when:
+            equals:
+              kubernetes.namespace: "elk"
+
+    output.logstash:
+      hosts: ["logstash.elk.svc.cluster.local:5044"]
+      # 单节点时 loadbalance 不生效，写上是为了将来扩 Logstash 副本
+      loadbalance: true
+      # Logstash 短暂不可用时先攒在本地队列，别丢
+      bulk_max_size: 2048
+
+    # 磁盘队列：Logstash 重启/ES 写入阻塞时，事件先落到本地盘，不丢；
+    # 上层目录挂的是 hostPath /var/lib/filebeat-data，所以 Pod 重建队列也还在。
+    queue.disk:
+      max_size: 1GB
+      path: ${path.data}/diskqueue
+
+    logging.level: info
+    logging.to_files: false
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: filebeat
+  namespace: elk
+spec:
+  selector:
+    matchLabels: {app: filebeat}
+  template:
+    metadata:
+      labels: {app: filebeat}
+    spec:
+      serviceAccountName: filebeat
+      # 日志目录属主是 root，非 root 读不了
+      securityContext:
+        runAsUser: 0
+      tolerations:
+        - operator: Exists          # 单节点且可能带 taint，全容忍
+      containers:
+        - name: filebeat
+          image: 192.168.200.12:30090/library/filebeat:8.15.3
+          imagePullPolicy: IfNotPresent
+          args: ["-c", "/etc/filebeat.yml", "-e"]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef: {fieldPath: spec.nodeName}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 300m, memory: 384Mi}
+          securityContext:
+            runAsUser: 0
+          volumeMounts:
+            - {name: config, mountPath: /etc/filebeat.yml, subPath: filebeat.yml, readOnly: true}
+            - {name: varlogcontainers, mountPath: /var/log/containers, readOnly: true}
+            - {name: varlogpods, mountPath: /var/log/pods, readOnly: true}
+            - {name: varlibdockercontainers, mountPath: /var/lib/docker/containers, readOnly: true}
+            - {name: data, mountPath: /usr/share/filebeat/data}
+      volumes:
+        - name: config
+          configMap:
+            name: filebeat-config
+            defaultMode: 0640
+        - name: varlogcontainers
+          hostPath: {path: /var/log/containers}
+        - name: varlogpods
+          hostPath: {path: /var/log/pods}
+        - name: varlibdockercontainers
+          hostPath: {path: /var/lib/docker/containers, type: DirectoryOrCreate}
+        - name: data
+          hostPath: {path: /var/lib/filebeat-data, type: DirectoryOrCreate}

@@ -1,0 +1,146 @@
+# ============================================================================
+# 合并请求门禁流水线（MR Gate）
+#
+# 触发：任何人往 demo-maven 提 MR（或往 MR 分支推新提交）都会自动跑
+# 顺序：check(编译检查) → test(单测+覆盖率) → scan(Sonar 质量门禁) → notify(回写 MR 评论)
+# 展示：MR 页面「Pipelines」显示四阶段状态，「Tests」显示每个用例，覆盖率显示在 MR 摘要里
+# 阻断：项目已开启 only_allow_merge_if_pipeline_succeeds，任一阶段红即不能合并
+#
+# 为什么不用 Jenkins 跑这一段：GitLab CE(免费版) 没有 Premium 的 External Status Checks，
+# Jenkins 回写的 commit status 在 CE 里既不能阻断合并、展示也不完整。
+# 用 GitLab CI 原生跑，MR 页面才有阶段/Tests/覆盖率，且「流水线必须成功」可强制。
+# Jenkins 仍然负责 tag 触发的构建、推 Harbor、部署那一段（互不干扰）。
+# ============================================================================
+
+stages:
+  - check
+  - test
+  - scan
+  - notify
+
+variables:
+  MAVEN_IMAGE: "docker.io/library/maven:3.9-eclipse-temurin-21"
+  NEXUS_HOST: "nexus.nexus.svc.cluster.local"
+  MAVEN_OPTS: "-Dmaven.repo.local=/m2/repo -Dstyle.color=never"
+  SONAR_PROJECT_KEY: "com.corp:maven-demo"
+  # 用完整坐标调 sonar 插件：Nexus 的 maven-public 没有插件组前缀元数据，写 sonar:sonar 会报
+  # No plugin found for prefix 'sonar'
+  SONAR_PLUGIN: "org.sonarsource.scanner.maven:sonar-maven-plugin:3.11.0.3922:sonar"
+  # 只拉当前提交，加快速度
+  GIT_DEPTH: "20"
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - when: never
+
+# ---------------------------------------------------------------------------
+# 公共模板：本机 GitLab Runner 是 shell 执行器（root），Maven 跑在 podman 容器里
+# Nexus / Sonar 只有集群内 DNS，容器里用 --add-host 指到 ClusterIP
+# ---------------------------------------------------------------------------
+.mr-job:
+  tags: ["demo-maven"]
+  interruptible: true
+  before_script:
+    - export NEXUS_IP=$(kubectl -n nexus get svc nexus -o jsonpath='{.spec.clusterIP}')
+    - export SONAR_IP=$(kubectl -n sonar get svc sonarqube -o jsonpath='{.spec.clusterIP}')
+    - mkdir -p /root/.m2
+    - |
+      mvn_in_container() {
+        podman run --rm \
+          --security-opt label=disable \
+          --add-host "${NEXUS_HOST}:${NEXUS_IP}" \
+          -v "$CI_PROJECT_DIR":/src \
+          -v /root/.m2:/m2 \
+          -w /src \
+          -e NEXUS_USER -e NEXUS_PASS -e MAVEN_OPTS \
+          "$MAVEN_IMAGE" \
+          mvn -B -ntp -s settings.xml "$@"
+      }
+
+# ---------------------------------------------------------------------------
+# ① 代码检查：能不能编译过 + 依赖能不能解析（编译失败/依赖缺失在这里就红）
+# ---------------------------------------------------------------------------
+code-check:
+  extends: .mr-job
+  stage: check
+  script:
+    - echo "编译 + 依赖解析（$CI_COMMIT_SHORT_SHA）"
+    - mvn_in_container -DskipTests compile
+  artifacts:
+    paths:
+      - target/classes/
+    expire_in: 1 day
+
+# ---------------------------------------------------------------------------
+# ② 单元测试：surefire 报告给 MR 的 Tests 页签，JaCoCo 出覆盖率
+# ---------------------------------------------------------------------------
+unit-test:
+  extends: .mr-job
+  stage: test
+  needs: ["code-check"]
+  script:
+    - mvn_in_container test
+    - |
+      python3 - <<'PY'
+      import csv, os
+      path = "target/site/jacoco/jacoco.csv"
+      covered = missed = 0
+      if os.path.exists(path):
+          with open(path) as f:
+              for row in csv.DictReader(f):
+                  covered += int(row["LINE_COVERED"])
+                  missed += int(row["LINE_MISSED"])
+      total = covered + missed
+      pct = round(covered * 100.0 / total, 2) if total else 0.0
+      with open("coverage.env", "w") as f:
+          f.write(f"COVERAGE={pct}\n")
+      print(f"TOTAL_COVERAGE: {pct}%  ({covered}/{total} 行)")
+      PY
+  coverage: '/TOTAL_COVERAGE: ([0-9.]+)%/'
+  artifacts:
+    when: always
+    reports:
+      junit: target/surefire-reports/TEST-*.xml
+      dotenv: coverage.env
+    paths:
+      - target/surefire-reports/
+      - target/site/jacoco/
+    expire_in: 1 week
+
+# ---------------------------------------------------------------------------
+# ③ 代码扫描：SonarQube 质量门禁，门禁不过 job 直接失败（qualitygate.wait=true）
+# ---------------------------------------------------------------------------
+sonar-scan:
+  extends: .mr-job
+  stage: scan
+  needs: ["unit-test"]
+  script:
+    - |
+      mvn_in_container "${SONAR_PLUGIN}" \
+        -Dsonar.host.url="http://${SONAR_IP}:9000" \
+        -Dsonar.token="${SONAR_TOKEN}" \
+        -Dsonar.projectKey="${SONAR_PROJECT_KEY}" \
+        -Dsonar.projectName="maven-demo" \
+        -Dsonar.projectVersion="${CI_COMMIT_SHORT_SHA}" \
+        -Dsonar.scm.disabled=true \
+        -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml \
+        -Dsonar.qualitygate.wait=true \
+        -Dsonar.qualitygate.timeout=300
+  artifacts:
+    when: always
+    paths:
+      - target/sonar/
+    expire_in: 1 week
+
+# ---------------------------------------------------------------------------
+# ④ 汇总：把各阶段结果 + 覆盖率 + Sonar 链接写成一条 MR 评论（重复跑会更新同一条）
+# ---------------------------------------------------------------------------
+mr-summary:
+  extends: .mr-job
+  stage: notify
+  needs: ["code-check", "unit-test", "sonar-scan"]
+  when: always
+  script:
+    - python3 ci/mr-summary.py

@@ -52,7 +52,7 @@ jar 体积 5386 B，Artifactory 远端与本地 sha256 一致。#66 的审批日
 
 ## 三、代码与配置在哪
 
-### 流水线仓库（`root/demo-maven`，本地镜像在 `jenkins-pipeline/demo-maven/`）
+### 流水线仓库（`root/demo-maven`，本地镜像在 `pipeline/jenkins/demo-maven/`）
 
 | 文件 | 作用 |
 | --- | --- |
@@ -66,7 +66,7 @@ jar 体积 5386 B，Artifactory 远端与本地 sha256 一致。#66 的审批日
 
 `fullnameOverride` 固定为 `maven-demo` 是刻意的：Deployment 的 `spec.selector` 不可变，历史 selector 就是 `app: maven-demo`，改名会在升级时报 `field is immutable`。
 
-### 共享库（`root/jenkins-shared-library`，本地镜像在 `jenkins-pipeline/shared-library/`）
+### 共享库（`root/jenkins-shared-library`，本地镜像在 `pipeline/jenkins/shared-library/`）
 
 | 文件 | 作用 |
 | --- | --- |
@@ -196,7 +196,7 @@ helm -n dev-app rollback maven-demo 1      # 回到指定 revision
 
 三个环境的 Deployment 与 Service 都带 `app.kubernetes.io/managed-by=Helm`，`helm history` 可查到全部 revision，回滚不再依赖备份 YAML。
 
-**遗留**：仓库里 `deploy/deployment.yaml`、`deploy/service.yaml` 已不被流水线使用（ArgoCD 管理的是 `cicd-demo` 仓库的 `deploy/overlays/*`，与本仓库无关），确认无用后可删。
+**遗留**：仓库里 `deploy/deployment.yaml`、`deploy/service.yaml` 已不被流水线使用（ArgoCD 管理的是 `cicd-demo` 仓库的 `manifests/kustomize/overlays/*`，与本仓库无关），确认无用后可删。
 
 **注意**：三个命名空间都有 `ResourceQuota env-quota`，临时 Pod（比如手工冒烟容器）不声明 `resources` 会被直接拒绝，报
 `failed quota: env-quota: must specify limits.cpu`。`398` 脚本里的 overrides 已经带上了。

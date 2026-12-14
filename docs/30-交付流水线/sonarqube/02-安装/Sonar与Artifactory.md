@@ -651,7 +651,7 @@ CI 端文件（`root/podinfo` 仓库内）：
 - `ci/publish-artifact.sh`
 - 既有 `ci/verify-image.sh`、`ci/update-manifest.sh`
 
-本地同源副本：`repo-overlay/`。
+本地同源副本：`pipeline/gitlab-overlay/`。
 
 ---
 

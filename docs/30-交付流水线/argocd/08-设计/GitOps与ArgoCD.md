@@ -279,7 +279,7 @@ Harbor 里 `apps/podinfo` 的每个 tag 都是某次提交的不可变镜像，�
 
 ## 7. 已知限制与后续可选项
 
-1. **单环境**：现在只有 `deploy` 一条清单分支 = 只有一套环境。要 staging/prod 两级，就建 `deploy-staging` / `deploy-prod`（或 `deploy/overlays/{staging,production}` 两个 Application），流水线按分支写不同的清单分支。
+1. **单环境**：现在只有 `deploy` 一条清单分支 = 只有一套环境。要 staging/prod 两级，就建 `deploy-staging` / `deploy-prod`（或 `manifests/kustomize/overlays/{staging,production}` 两个 Application），流水线按分支写不同的清单分支。
 2. **tag 仍是可变的**：Harbor 允许同名 tag 覆盖。想彻底不可变可改推 digest（`@sha256:…`），kustomize 用 `newName: repo@sha256:…`；代价是清单可读性变差。
 3. **runner `concurrent = 1`**：构建串行，A/B 并发时 B 要排队。改成 2+ 后门禁 1 依然有效（它按 main HEAD 判定，不依赖并发度）。
 4. **没有自动清理旧 ReplicaSet/旧镜像**：`revisionHistoryLimit: 3` 只管 ReplicaSet；镜像靠 Harbor 保留策略。

@@ -1,0 +1,48 @@
+# 允许 Prometheus 抓取 kiali Pod 里 Envoy sidecar 的指标端口
+#
+# 背景：kiali-server chart 自带的 NetworkPolicy（istio-system/kiali）只放通 20001(UI) 和 9090(自身指标)，
+# 而 sidecar 注入后 Envoy 的 15020(/stats/prometheus)、15090(stats) 也被这条 Ingress 策略默认拒绝，
+# 表现为 Prometheus 抓取 10.x.x.x:15020 一直 context deadline exceeded，TargetDown 反复告警，
+# 但到宿主机上 curl 该端口却是 200（宿主机流量不走 NetworkPolicy，所以很容易误判成"Pod 正常"）。
+#
+# NetworkPolicy 是「并集」语义：新建一条策略不会覆盖 Helm 那条，且 helm upgrade 不会删掉它。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kiali-istio-metrics-allow
+  namespace: istio-system
+  labels:
+    app.kubernetes.io/part-of: kiali
+    purpose: allow-prometheus-scrape
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: kiali
+      app.kubernetes.io/name: kiali
+  policyTypes:
+    - Ingress
+  ingress:
+    # Prometheus 抓 sidecar 指标：15020(/stats/prometheus) + 15090(stats) + 15021(healthz)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 15020
+          protocol: TCP
+        - port: 15090
+          protocol: TCP
+        - port: 15021
+          protocol: TCP
+    # 同命名空间内（istiod / 网关）做健康检查与调试
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        - port: 15020
+          protocol: TCP
+        - port: 15090
+          protocol: TCP
+        - port: 15021
+          protocol: TCP

@@ -1,0 +1,23 @@
+# 网关验收基线：host <TAB> 期望状态码（可多个，逗号分隔；skip = 暂不校验）
+# 用途：apply.sh 每次改完配置按这张表回归，不匹配就自动回滚。
+# 维护：正常变更（比如 gitlab 从 302 改成 200）要一起改这张表，否则视为回归。
+# 2026-12-12：新增 longhorn（Basic Auth）；podinfo / webapp 两个命名空间已不存在，对应 server 段与基线一并删除（19 → 17）。
+gitlab	302	根路径跳 users/sign_in
+jenkins	403	匿名禁访（安全策略，不是故障）
+harbor	200	
+sonar	200	
+artifactory	200	
+argocd	200	
+keycloak	302	跳 /realms 登录
+ldapadmin	200	
+prometheus	401	Basic Auth
+alertmanager	401	Basic Auth
+thanos	401	Basic Auth
+grafana	302	自己的登录页
+kibana	401	Basic Auth
+jaeger	200	
+rancher	200	根路径返回 API root（浏览器会跳到 /dashboard）
+openproject	302	跳 /login
+nexus	200	
+longhorn	401	Basic Auth（Longhorn UI 本身无登录）
+kiali	401	Basic Auth（Kiali 侧 anonymous，认证在网关）

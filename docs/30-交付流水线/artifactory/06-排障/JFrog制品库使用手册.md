@@ -232,7 +232,7 @@ curl -s -u admin:'<ARTI_PASS>' \
 
 ### 9.1 Jenkins（主流水线 ⑤ 段）
 
-共享库 `jenkins-pipeline/shared-library/vars/publishArtifact.groovy` 已经封好，Jenkinsfile 里只写一行：
+共享库 `pipeline/jenkins/shared-library/vars/publishArtifact.groovy` 已经封好，Jenkinsfile 里只写一行：
 
 ```groovy
 env.ARTIFACT_PATH = publishArtifact(

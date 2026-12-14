@@ -1,6 +1,6 @@
 # release 脚本清单
 
-本目录收录 `release` 的安装与检查脚本，随文档一起归档，保证离线可交付。权威副本在仓库 `本目录自研（流水线侧逻辑在 jenkins-pipeline/shared-library/vars/）`，本目录是快照：改脚本请改源目录，再同步回本目录。
+本目录收录 `release` 的安装与检查脚本，随文档一起归档，保证离线可交付。权威副本在仓库 `本目录自研（流水线侧逻辑在 pipeline/jenkins/shared-library/vars/）`，本目录是快照：改脚本请改源目录，再同步回本目录。
 
 ## 1. 使用前提
 

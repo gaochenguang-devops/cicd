@@ -1,0 +1,45 @@
+# Kiali（Istio 官方配套 UI）部署参数
+# 版本：chart 2.36.0 / 镜像 v2.36.0（已转存到 Harbor，节点不直连 quay.io）
+
+auth:
+  strategy: anonymous       # 认证交给网关 Basic Auth（与本平台 Kibana/Longhorn 一致）；
+                            # 想用 ServiceAccount token 登录改成 token，想跟 Keycloak 统一改成 openshift/oidc（见文档第 7 节）
+
+deployment:
+  image_name: harbor.corp.local/apps/kiali
+  image_version: v2.36.0
+  image_pull_policy: IfNotPresent
+  image_pull_secrets:
+    - harbor-regcred
+  ingress:
+    enabled: false           # 统一走 gateway（kiali.corp.local），不用 chart 自带 Ingress
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 300m
+      memory: 512Mi
+
+server:
+  port: 20001
+  web_root: /
+  metrics_enabled: true
+
+external_services:
+  # 拓扑图/健康度/RS 指标都来自 Prometheus；地址必须是集群内 Service，不能填域名（网关里踩过 5.6 的坑）
+  prometheus:
+    url: http://prometheus.monitoring.svc.cluster.local:9090
+  # 2.36 起 in_cluster_url / url 已废弃，改用 internal_url（集群内直连）/ external_url（浏览器跳转）
+  grafana:
+    enabled: true
+    internal_url: http://grafana.monitoring.svc.cluster.local:3000
+    external_url: https://grafana.corp.local
+  tracing:
+    enabled: true
+    internal_url: http://jaeger.tracing.svc.cluster.local:16686
+    external_url: https://jaeger.corp.local
+    use_grpc: false
+
+# 注意：不要再关 kiali_feature_flags.clustering —— v2 前端启动时会读 status.clusters，
+# 关掉后页面永远停在 Loading...（实测踩过）
