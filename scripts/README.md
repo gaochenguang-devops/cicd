@@ -1,6 +1,6 @@
 # scripts/ —— 运维脚本库
 
-按**产品**分目录，一个目录对应一个组件或一条链路。当前 **38 个目录 / 680 个脚本**（+ 本索引）。
+按**产品**分目录，一个目录对应一个组件或一条链路。当前 **38 个目录 / 682 个脚本**（+ 本索引）。
 
 > 2026-11-26 做过一次精简：一次性排错/取证脚本（345 个）已从目录移除。原始全量快照在 `_archive\scripts-full-backup-20261126.zip`，需要查历史取证过程时解压。
 >
@@ -17,7 +17,7 @@
 | 目录 | 脚本 | 内容 |
 |---|---|---|
 | `gateway/` | 157 | 入口全生命周期：探测、MetalLB、证书、网关部署与重载、502/证书诊断、vhost 增改、NodePort→ClusterIP 收敛、CI 资产同步、流水线追踪 |
-| `monitoring/` | 90 | Prometheus、Alertmanager、Grafana、Thanos 的部署、规则、看板、校验 |
+| `monitoring/` | 91 | Prometheus、Alertmanager、Grafana、Thanos 的部署、规则、看板、校验 |
 | `jenkins/` | 84 | Jenkins 部署、JCasC、插件、OIDC、构建验证、流水线排障 |
 | `mysql-ha/` | 42 | MySQL 双节点高可用方案（含 agent 与 manifests，**方案已弃用**，留档） |
 | `observability/` | 37 | 看板审计与批量修复、数据源切换、面板取值校验、可观测性总验收 |
@@ -48,7 +48,7 @@
 | `docs/` | 3 | 文档迁移、文档审计、front-matter 注入 |
 | `maintenance/` | 3 | ceph/podman 残留清理、sde 盘初始化、备份迁盘 |
 | `aiops/` | 3 | AI 告警研判网关、诊断脚本 |
-| `otel-demo/` | 2 | 演示环境截图 |
+| `otel-demo/` | 3 | 演示环境截图 |
 | `rancher/` | 2 | Rancher 安装、界面汉化 |
 | `jfrog/` `ops/` `healthcheck/` `probe/` | 各 1 | Artifactory 中文插件、根盘清理、全栈体检、连通性探针 |
 
