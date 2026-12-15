@@ -6,7 +6,7 @@ env: [dev, test, prod]
 version: 1.31.5
 status: active
 owner: Morning
-updated: 2026-12-14
+updated: 2026-12-15
 paths: manifests/istio/
 ---
 
@@ -33,6 +33,7 @@ paths: manifests/istio/
 | 4 | 代理版本 | `istioctl version` | client 与 control plane 一致（1.31.5） | 不一致说明升级只做了一半 |
 | 5 | 代理同步 | `istioctl proxy-status` | 全部 `SYNCED` | `STALE` = 配置没下发 |
 | 6 | mTLS | `istioctl authn tls-check <pod>.<ns>` | `STRICT` | PERMISSIVE 说明策略没生效 |
+| 7 | 证书剩余 | `bash scripts/istio/806-check-certs.sh` | 全部 12~24 小时 | 掉到 6 小时以下 = 轮换停滞，见 `06-排障/证书轮换失效排查.md` |
 
 ## 3. 组件职责
 
@@ -72,6 +73,24 @@ kubectl -n <ns> rollout restart deploy
 # 查某个代理的证书
 istioctl proxy-config secret <pod> -n <ns> -o json | jq '.dynamicActiveSecrets[0].secret.tlsCertificate.certificateChain.inlineBytes' -r | base64 -d | openssl x509 -noout -dates
 ```
+
+### 5.1 判断"轮换是否停滞"的唯一正确姿势
+
+单看剩余时间会误判：`istio_agent_cert_expiry_seconds` 只反映时间，**不反映"能不能续"**。必须和 istiod 的签发计数配对看。
+
+| sidecar 剩余 | istiod `citadel_server_csr_count` 近 1h 增量 | 结论 | 处置 |
+| --- | --- | --- | --- |
+| 12~24h | — | 正常 | 无需处理 |
+| < 6h | **= 0** | sidecar 根本没在请求（SDS 连接半开） | 重建 Pod：`bash scripts/istio/807-rebuild-stalled-sidecars.sh` |
+| < 6h | > 0 | 请求了但没签成 | 查 `kubectl -n istio-system logs deploy/istiod \| grep -i csr` |
+| 全部同时衰减 | = 0 且 istiod 不健康 | 控制面问题 | 先修 istiod |
+
+**典型触发场景是主机重启**：gRPC 长连接被粗暴切断后，xdsproxy 会重连（`proxy-status` 全 SYNCED），但 SDS 证书通道不会，于是出现"xDS 一切正常、证书却不再续期"。这时 sidecar 日志完全静默、指标照常刷新，极易被误判成"没问题"。
+
+完整证据链、判据命令和踩坑记录见 [`06-排障/证书轮换失效排查.md`](../06-排障/证书轮换失效排查.md)。
+
+**主机重启后的标准动作**：等 5 分钟集群稳定后跑 `bash scripts/istio/806-check-certs.sh`；发现异常立刻 `bash scripts/istio/807-rebuild-stalled-sidecars.sh 20`——阈值放宽到 20 小时，正好把"重启前创建、没重建过"的老 Pod 一网打尽，又不会误伤刚续期的。
+
 
 ## 6. 常用操作
 

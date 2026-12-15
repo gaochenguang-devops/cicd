@@ -6,12 +6,12 @@ env: [all]
 version: all
 status: active
 owner: Morning
-updated: 2026-12-13
+updated: 2026-12-15
 ---
 
 # 文档索引（docs/）
 
-本目录共 **27 个文档单元 / 189 篇正文 / 78 个脚本**（26 个产品 + 1 个跨产品域 `70-关联与对接`），每个产品或域都带 `10-运维/`（日常运维手册）与 `11-脚本/`（安装与检查脚本），结构固定为 `docs/<域>/<产品>/<类型>/<文档>.md`，规范见 [`00-规范/文档归档架构规范.md`](00-规范/文档归档架构规范.md)。
+本目录共 **27 个文档单元 / 190 篇正文 / 80 个脚本**（26 个产品 + 1 个跨产品域 `70-关联与对接`），每个产品或域都带 `10-运维/`（日常运维手册）与 `11-脚本/`（安装与检查脚本），结构固定为 `docs/<域>/<产品>/<类型>/<文档>.md`，规范见 [`00-规范/文档归档架构规范.md`](00-规范/文档归档架构规范.md)。
 
 **目录只答「这份文档属于哪个产品」**。要按环境、按文档类型找，用下面三张索引表；表由 `scripts/docs/71-docs-audit.ps1` 校验，与目录不一致会报 ERROR。
 
@@ -50,7 +50,7 @@ updated: 2026-12-13
 | thanos | 40-可观测 | 6 | guide1 · install1 · usage1 · rollback1 · interop1 · ops1 | 2 个 | [thanos/README.md](40-可观测/thanos/README.md) |
 | openproject | 50-业务与组件 | 7 | guide1 · install1 · usage1 · upgrade1 · rollback1 · interop1 · ops1 | 3 个 | [openproject/README.md](50-业务与组件/openproject/README.md) |
 | rancher | 50-业务与组件 | 8 | guide1 · install1 · usage1 · upgrade1 · rollback1 · runbook1 · interop1 · ops1 | 2 个 | [rancher/README.md](50-业务与组件/rancher/README.md) |
-| istio | 60-服务网格 | 9 | guide1 · install1 · usage1 · rollback1 · runbook2 · config1 · interop1 · ops1 | 4 个 | [istio/README.md](60-服务网格/istio/README.md) |
+| istio | 60-服务网格 | 10 | guide1 · install1 · usage1 · rollback1 · runbook3 · config1 · interop1 · ops1 | 6 个 | [istio/README.md](60-服务网格/istio/README.md) |
 | interop | 70-关联与对接 | 12 | guide1 · usage1 · runbook1 · config7 · design1 · ops1 | 2 个 | [interop/README.md](70-关联与对接/interop/README.md) |
 
 ### 索引二 · 按环境
@@ -99,7 +99,7 @@ updated: 2026-12-13
 ## 30 分钟上手顺序
 
 1. 根 [`README.md`](../README.md)「服务全景」+「凭据总表」—— 先知道有哪些系统、谁能登、口令在哪；
-2. [`40-可观测/design/08-设计/可观测性.md`](40-可观测/design/08-设计/可观测性.md) —— 47 个 target / 13 组 74 条规则 / 12 张看板的家底，以及**当前告警发不出去**的断点在哪；
+2. [`40-可观测/design/08-设计/可观测性.md`](40-可观测/design/08-设计/可观测性.md) —— 48 个 target / 13 组 75 条规则 / 12 张看板的家底，以及**当前告警发不出去**的断点在哪；
 3. [`30-交付流水线/jenkins/08-设计/Jenkins主导CI-CD方案.md`](30-交付流水线/jenkins/08-设计/Jenkins主导CI-CD方案.md) —— **现役主链路**：GitLab 拉码 → Jenkins 构建 → Harbor → Helm chart 仓 → ArgoCD 同步；
 4. [`20-入口与安全/gateway/06-排障/流量走向与故障排查.md`](20-入口与安全/gateway/06-排障/流量走向与故障排查.md) —— **全域流量台账 + 六步分层排查法 + 10 个故障剧本**；配 [`访问层与证书.md`](20-入口与安全/gateway/08-设计/访问层与证书.md) 看 19 个域名怎么进来、证书谁签；
 5. 具体某个组件怎么用：先进它的 `01-说明/` 看说明（3 分钟），再进 `03-使用/` 照着做（8 分钟跑完一次真实操作）；
@@ -162,10 +162,10 @@ updated: 2026-12-13
 
 | 文档 | 一句话 | 什么时候看 |
 | --- | --- | --- |
-| [可观测性](40-可观测/design/08-设计/可观测性.md) | Prometheus / ksm / node-exporter / Alertmanager / Grafana / blackbox 总览：**48 个 target（26 job）、13 组 74 条规则、12 张看板**；含"为什么不用 kube-prometheus-stack"与当前告警出口断点 | 加抓取目标、看板空、容量告警 |
+| [可观测性](40-可观测/design/08-设计/可观测性.md) | Prometheus / ksm / node-exporter / Alertmanager / Grafana / blackbox 总览：**48 个 target（26 job）、13 组 75 条规则、12 张看板**；含"为什么不用 kube-prometheus-stack"与当前告警出口断点 | 加抓取目标、看板空、容量告警 |
 | [可观测性现状评估与优化](40-可观测/design/08-设计/可观测性现状评估与优化.md) | **2026-12-13 全量体检 + 三阶段优化路线**（体检时 42 target，收敛后 41）：体检时 target 全 up 但只"用了一半"——41.6% 序列（65,474 条）花在 apiserver 直方图桶、同一份容器日志被 Filebeat 与 OTel 各读一遍、trace 双写 Tempo+Jaeger、Thanos 归档 3.2G 却没接进 Grafana（只能查 7 天）、Loki 无 ruler（日志告警 0 条）、告警只有钉钉一条通道；给出 13 项按投入产出排序的动作、5 段可直接用的 YAML、验收阈值（序列 157k→<130k）与"明确不做"的三件事 | 想优化监控成本、要 30 天以上历史、想加日志告警/SLO、判断监控是不是"表面在工作" |
 | [一体化可观测平台](40-可观测/design/08-设计/一体化可观测平台.md) | **指标/日志/链路"一种信号一个栈"的总览**：采集统一（OTel 收 traces、Filebeat 收日志、Prometheus 抓指标）→ 存储分工（Thanos / ES / Jaeger）→ 查询分层（Grafana 2 个数据源、Kibana、Jaeger UI）→ 告警归一（74 条 + ES 3 条全进 AM）。含三条链路逐跳配置、trace_id 关联动线、容量保留矩阵、验收命令、7 项回滚与"明确不做"清单 | 改可观测架构、排跨组件故障、新人接手 |
-| [告警规则体系](40-可观测/prometheus/07-配置/告警规则体系.md) | **13 组 74 条规则（70 告警 + 4 recording）**（另 3 条日志规则在 `es-alerts`；2026-12-14 删 `corp-heartbeat` 后由 13 组 67 条降为 12 组 74 条）：三条设计原则、每组管什么、14 条阈值的物理依据、旧版 7 条失效规则怎么清、改规则的 6 步校验 | 加/调规则、规则不触发、告警没进群 |
+| [告警规则体系](40-可观测/prometheus/07-配置/告警规则体系.md) | **13 组 75 条规则（71 告警 + 4 recording）**（另 3 条日志规则在 `es-alerts`；2026-12-14 删 `corp-heartbeat` 后曾降为 12 组 66 条，补 Thanos 4 条 + 12-15 的 `IstioCertRotateStalled` 后为 13 组 75 条）：三条设计原则、每组管什么、14 条阈值的物理依据、旧版 7 条失效规则怎么清、改规则的 6 步校验 | 加/调规则、规则不触发、告警没进群 |
 | [告警接入](40-可观测/alertmanager/02-安装/告警接入.md) | 链路设计（规则 → AM 路由/分组/抑制 → bridge → 钉钉+邮件）、钉钉加签 4 步、9 类 errcode 排障 | 要接新通道、查钉钉 errcode |
 | [TargetDown排查手册](40-可观测/prometheus/06-排障/TargetDown排查手册.md) | **`istio-mesh` 抓不到 15020 的完整排查法**：按 IP 反查 Pod → 看 Prometheus 的 `lastError` → 查谁选中了它；两类根因（图表 NP 只放业务端口 / Pod 被驱逐重建后首次长出 sidecar）；`podSelector: {}` 会误伤无策略组件；附全量审计脚本 `audit-sidecar-scrape.py` 与本轮 argocd 驱逐链路实测 | 又收到 TargetDown、宿主机 curl 200 但 Prometheus 抓不到、告警 IP 老在变 |
 | [磁盘容量治理](10-平台基础/storage/06-排障/磁盘容量治理.md) | **`/` 90% → 67% 实录（释放 14G）**：podman 未用镜像 9.5G、Harbor Trivy 的 `.bak` 备份 3.3G、离线库传输副本 2.5G 各自怎么清；明确列出 Longhorn / Harbor blob / etcd 等**不能碰**的路径；三个增长源与每周维护 cron；kubelet 驱逐阈值实测点 | 盘满了、Pod 被驱逐、要清镜像、纠结哪些目录能删 |
@@ -236,7 +236,7 @@ updated: 2026-12-13
 | 机器规格 | `8C/16G`、`8C/22G`、`8C/31.5G`、`8C 32.9GB` | **16 核 / 31 GiB** |
 | 根盘 | 64G 用 52G（82%） | **64G 用 44G（69%）**，容器层已迁独立 100G 盘 |
 | Prometheus target | 13 / 21 / 25 / 26 / 30（多处不一致） | **48 个 target / 26 个 job，全 up** |
-| 告警规则 | 27 条 6 组 / 32 条 7 组 | **13 组 74 条** |
+| 告警规则 | 27 条 6 组 / 32 条 7 组 | **13 组 75 条** |
 | Grafana 看板 | 4 张官方看板；CM 531KB | **12 张；数据源 2 个（thanos-main / es-main）** |
 | Pod 数 | 49 个 | **113 个**（运行中实测） |
 | 入口域名 | 14 个（部分写 13 / 15 / 16） | **21 个已登记 DNS**：19 个走 gateway（`.210`，443+80，200/302/401/403）+ 2 个 `maven-demo-*` 走 istio（`.200`，仅 80） |
@@ -261,7 +261,7 @@ updated: 2026-12-13
 | 新增文档 | 先归到已有 7 类；确实开新类再用新编号，不要建"其他 / misc" |
 | 命名 | 中文、说清"是什么"，不超过 12 个字；不要用版本号或日期做文件名 |
 | 引用 | 一律写 `docs/分类/文件名.md`（正斜杠），不要写绝对路径 |
-| 数字 | 改完清单/脚本，同步改对应文档的"现状"行。**当前硬指标：21 域名（19 gateway + 2 istio）/ 48 target / 13 组 74 条 / 12 张看板 / 16 核 36 GiB**，别留旧值 |
+| 数字 | 改完清单/脚本，同步改对应文档的"现状"行。**当前硬指标：21 域名（19 gateway + 2 istio）/ 48 target / 13 组 75 条 / 12 张看板 / 16 核 36 GiB**，别留旧值 |
 | 删文档 | 删之前先确认"对象是否还存在"（`kubectl get`、`podman ps`、`systemctl status`），并把判据写进下面的审计记录 |
 | 凭据 | **一律不写明文**：文档写 `${VAR}`、清单写 `${VAR}`（envsubst）、脚本写 `__VAR__`（`python scripts/secrets/render.py` 渲染）；真实值只放根目录 `.env`（不入库），新增变量同步补到 `.env.example` |
 | 截图与日志 | 只贴可复现的命令与关键输出，不贴整屏截图 |
@@ -328,6 +328,7 @@ updated: 2026-12-13
 | 2026-12-15 | **抓取全部改服务发现：19 个 static job → kubernetes_sd_configs，顺手补上 coredns 盲区** | 改造前一半 job 用 `static_configs` 写死地址，其中 **3 处直接写死节点 IP**（kubelet/cAdvisor `192.168.200.12:10250`、otel-spanmetrics `:8890`）。后果是节点换 IP、组件换端口、多副本扩容全靠人记得改，忘了就静默漏采。按 role 分类改造：①`kubelet`/`kubelet-cadvisor` → **`role: node`**（`__address__` 用 `${1}:10250` 补端口，`instance` 自动变成节点名 `pxe-boot-test-1`）；②`otel-spanmetrics` → **`role: pod` + `app=otel-collector`** 过滤（hostNetwork 下 pod IP 即节点 IP，按 label 过滤保证"只有真跑了 collector 的节点才抓"）；③其余 18 个（ksm / node-exporter / coredns / alertmanager / ingress-nginx / istiod / grafana / keycloak / jenkins / jaeger / thanos×4 / minio / argocd×3 / kube-apiserver）→ **`role: endpoints`** + `{service_name};{port_name}` 精确过滤；④`prometheus`、`thanos-sidecar` 保留 `localhost`（抓同 Pod 的自己，SD 无意义）。**顺手修掉一个真实盲区**：`coredns` 2 副本但走 svc 只抓到 1 个后端，改 endpoints 后 2 个都在抓。**踩的坑（已写进文档）**：`role: endpoints` **没有** `__meta_kubernetes_endpoint_port_number`，只有 `port_name`；一开始给 ingress-nginx 按端口号 10254 过滤 → 该 job 全被静默 drop（`activeTargets` 里一条没有、`up` 里也看不出异常，只能翻 `droppedTargets`），改成 `port_name=metrics` 后恢复。另：`kubectl get svc` 的 PORT 列不显示端口名（ingress-nginx 显示 `80/443/10254` 全无名，endpoints 里其实是 `http/https/metrics`）。**实测**：target 47→**48 / 26 job / 0 个非 up**；规则 13 组 74 条不变。**一次性代价**：给 kubelet/cAdvisor 加 `node` 标签属标签集变更，同一指标新旧两套并存（`container_cpu_usage_seconds_total` 无 node 359 条 + 有 node 359 条），head 序列 14.2 万→**26.1 万**，约 1~2 小时 head 压实后回落。文档：`prometheus-运维手册` 新增 §5.4（SD 选型表 + 三个坑），同步 8 篇文档的 47→48 |
 | 2026-12-15 | **Prometheus 配置热加载上线（config-reloader sidecar），终结"改一句规则就重启"** | 推翻 12-14 那条"ConfigMap 更新后必须 `rollout restart`"的结论的一半：**能力一直在，缺的是触发器**。`--web.enable-lifecycle` 早就开着，手动 `POST /-/reload` 实测 `HTTP/1.1 200 OK` 且日志有 `Completed loading of configuration file`。真正的根因是 ConfigMap 走 **atomic-writer** 挂载：kubelet 更新时新建 `..2026_12_15_04_13_37.xxx/` 再把 `..data` 软链原子指过去，`prometheus.yml` **这个软链本身的 mtime 不变** → Prometheus 内建 file watcher 的 inotify 收不到任何事件。因此添了一个 `config-reloader` sidecar（复用 prometheus 镜像自带 busybox 的 `md5sum`/`wget`，不引入新镜像），每 15s 对 `prometheus.yml` + `corp-rules.yml` 取 md5，变化后稳 2s 再复核一次，然后 `wget --post-data='' http://127.0.0.1:9090/-/reload`。**实测闭环**：加临时 `job_name: reload-probe` → 30s 后 `/api/v1/status/config` 出现该 job（Pod 未重建，仍是 `prometheus-59d786f7d4-mk8n5`）；删掉 → 75s 后消失；reloader 日志两条 `config changed -> reload: HTTP/1.1 200 OK`（04:19:11 / 04:20:43）。**回归**：规则 13 组 74 条（70 告警 + 4 recording）、target 47 / 26 job 全 up、firing 0、sidecar 占用 1m CPU / 0Mi。**验证踩的两个坑**：①`/api/v1/status/config` 返回的是解析后**重新序列化**的 YAML，注释必丢，拿它 grep 注释会得出"reload 没生效"的假结论；②`prometheus_config_last_reload_successful=1` 只代表"最后一次语法没问题"，不代表新内容已加载。代价：引入 sidecar 属 Pod 模板变更，`strategy: Recreate` 下重建了一次（抓取中断约 40s），**之后改 CM 都不再中断**。文档：重写 `prometheus-运维手册` §5（含三条坑与"什么情况才要重启"对照表），同步修正其 `20-prometheus-config.yaml`→`30-prometheus.yaml`、保留期 `1w`→`3d`、序列 18.7 万→14.2 万、target 41→47 等过时数字，改 `thanos-运维手册` §10 |
 | 2026-12-14 | **补齐 Thanos 存储层采集（此前完全盲区）+ 新看板** | 体检发现 22 个抓取 job 里**一条 thanos 指标都没有**：sidecar 停止上传 = 30 天归档静默断流、compactor 熔断、store 加载为 0，这三种都`up=1`，`TargetDown` 永远发现不了。改动：①`30-prometheus.yaml` 新增 **5 个 job**（`thanos-sidecar` 走 `localhost:10902`、`-query`/`-store`/`-compactor` 走各自 svc、`minio` 走 `/minio/v2/metrics/cluster`），四个组件**故意拆独立 job**——`thanos_status` 自带 `component="compact"`，统一加 component 标签会把它挤成 `exported_component`；②`32-minio.yaml` 加 `MINIO_PROMETHEUS_AUTH_TYPE=public`（原端点 403，只有这个方式能免鉴权抓，端点仍只在 ClusterIP）；③`31-corp-rules.yaml` 新增 **4 条告警**（`ThanosBucketUploadStalled` 3h / `ThanosCompactorHalted` / `ThanosCompactorFailing` / `ThanosStoreBlocksEmpty`），`up=0` 不重复加（`TargetDown` 已覆盖）；④新看板 **`thanos-storage`（uid 同名，47 面板 / 6 节）**，源 `manifests/monitoring/grafana-dashboards/thanos-storage.json`。实测：target 42→**47**、job 22→**26**、序列 135,727→**141,801**、`up{job=~"thanos-.*\|minio"}` **5/5 全 1**、MinIO 桶 **3.85 GB** / 可用 22.3 GB / health=1、规则 **13 组 74 条（70 告警 + 4 recording）**、看板 **12 张**、firing **0 条**。踩坑记录：ConfigMap 更新后 Prometheus **不会**热加载（`--config.file` 是 symlink，inotify 不触发），必须 `rollout restart deploy/prometheus`（**已于 2026-12-15 用 config-reloader 解决**）|
+| 2026-12-15 | **sidecar 证书轮换失效：定位到主机重启引发的 SDS 半开，并补上提前预警** | 现象：11 个 sidecar 剩余时间两极分化，`argocd-repo-server` **-0.86h 已过期**，另有 4 个只剩 4.6~6.5h，而 6 个还在 21~22.7h。**六项排除**：root CA 到 2036-12-07（剩 3645 天）、信任链 4 类共 7 处 sha256 完全一致、节点时钟偏移 0 秒、istiod `restartCount=0`、全部 Pod 无 TTL 覆盖（annotation/env/MeshConfig 全是标准值）、`citadel_server_csr_count` 累计 54 / `success` 累计 54 **零失败**。**定位**：近 1 小时 `csr_count` 与 `success_cert_issuance_count` 增量都是 **0** —— istiod 根本没收到请求，不是拒绝也不是签发失败；sidecar 侧 12-14 14:00 之后**一条证书日志都没有**，只剩每 30 分钟一次的 xdsproxy 重连（那是 istiod `keepaliveMaxServerConnectionAge` 的默认行为，不是故障）；`istioctl proxy-config secret` 显示异常侧 `VALID CERT=false`。**决定性对照表**：把 pod 创建时间和证书剩余放一起，分界线正好是宿主机 `uptime -s` 给的 **2026-12-13 22:52:19** —— 重启前创建且未重建的 Pod 全部异常，重启后重建（`prod-app` 05:18、`order/api-gateway/payment` 04:59）的全部正常。**根因**：主机重启把 istiod↔pilot-agent 的 gRPC 长连接粗暴切断，xdsproxy 会重连（`proxy-status` 全 SYNCED），但 **SDS 证书通道没有重建**，进入半开状态，续期请求永远送不出去；此后只剩"证书真过期后由 Envoy 报错触发的被动续期"在工作，所以有 mTLS 流量的 Pod 很快自愈、流量少的 `argocd-repo-server` 长期停在过期。**修复**：`rollout restart` 5 个 Deployment，10 个 sidecar 全部回到 **20.8~24.0h**，istiod 近 10 分钟恢复 2 次签发，`IstioCertExpiringSoon` 立即停止 firing。**踩坑**：`dev-app/maven-demo` 滚动被 ResourceQuota 卡死（`env-quota` limits.cpu=4，已用 3300m，`maxSurge 25%` 要再起一个 2500m），临时放宽到 6 核也没绕过，最终用 `scale 0 → 1` 完成。**加固**：新增告警 `IstioCertRotateStalled`（剩余 < 6h，warning，比 critical 早 5 小时）、脚本 `scripts/istio/806-check-certs.sh`（巡检）/ `807-rebuild-stalled-sidecars.sh`（重建，支持 `--dry-run`）、排障文档《证书轮换失效排查》（四判据 + 完整证据链 + 主机重启 SOP），`istio-运维手册` 加巡检第 7 项与 §5.1「轮换停滞判据」；规则 **13 组 74 条 → 13 组 75 条（71 告警 + 4 recording）** |
 
 
 

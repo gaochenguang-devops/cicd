@@ -570,6 +570,18 @@ data:
               summary: "网格 P95 延迟 {{ $value }}ms > 500ms"
               description: "排除个别慢接口后仍高，说明是基础设施问题（节点负载、DNS、连接池）。用 traces 按 service 拆分定位，别只看平均值。"
 
+          # 提前预警（2026-12-15 新增）：正常轮换在剩余约 12 小时就完成，掉到 6 小时说明轮换已停滞。
+          # 实测案例：主机重启后 pilot-agent 的 SDS 连接半开 —— xDS 正常（proxy-status 全同步）、
+          # istiod 侧 CSR 计数为 0、sidecar 日志静默，证书从 24h 一路线性衰减到过期。
+          # 判据：min < 6h 且 citadel_server_csr_count 近 1h 增量为 0 → 重建该 sidecar 即恢复。
+          - alert: IstioCertRotateStalled
+            expr: min(istio_agent_cert_expiry_seconds) < 21600
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "sidecar 证书轮换停滞（剩余 {{ $value | humanizeDuration }}）"
+              description: "正常应在剩余 12 小时左右完成续期。先查 istiod 的 citadel_server_csr_count 近 1 小时增量：为 0 说明 sidecar 根本没在请求（不是被拒绝），典型原因是主机重启后 SDS 连接半开，重建对应 sidecar 即可恢复；不为 0 则查签发失败原因。详见 06-排障/证书轮换失效排查.md。"
+
           # sidecar 证书默认 TTL 是 24 小时、在约 50% 时就轮换，所以「剩余 < 3 天」永远成立 ——
           # 第一版就踩了这个坑（实测 6 个 sidecar 剩余 0.6~0.97 天，属于完全正常）。
           # 正确的判据是「轮换没发生」：只剩不到 1 小时说明已经错过了 11 个轮换窗口，下一步就是全部 503。
