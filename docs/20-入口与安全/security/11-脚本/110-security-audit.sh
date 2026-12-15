@@ -36,8 +36,13 @@ if [ "$es_w" = "200" ]; then
 fi
 th=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://$NODE:30097/api/v1/query?query=up" 2>/dev/null)
 [ "$th" = "200" ] && { s_auth=$((s_auth-3)); add_gap "认证：Thanos 30097 匿名可查指标（-3）"; }
+# 2026-12-15 起 istio-ingressgateway(200) / ingress-nginx(201) 已回收，31738 应返回 000/connection refused。
+# 这里改成反向判定：端口若还能通，说明有东西又把入口挂回来了，属于新暴露面。
 ig=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://$NODE:31738/healthz" 2>/dev/null)
-[ "$ig" = "200" ] && { s_auth=$((s_auth-3)); add_gap "认证：istio-ingressgateway 31738 直通业务（-3）"; }
+case "$ig" in
+  000|"") : ;;
+  *) s_auth=$((s_auth-3)); add_gap "认证：31738 又被监听（应为已回收，现返回 $ig，-3）" ;;
+esac
 hb=$(curl -s -m 5 "http://$NODE:30090/api/v2.0/projects?public=true" 2>/dev/null | python3 -c 'import json,sys
 try: print(len(json.load(sys.stdin)))
 except Exception: print(0)')

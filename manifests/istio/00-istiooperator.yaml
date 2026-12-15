@@ -38,14 +38,13 @@ spec:
         resources:
           requests: {cpu: 100m, memory: 256Mi}
           limits: {cpu: 500m, memory: 1Gi}
+    # 2026-12-15 回收：对外入口已全部收敛到 Gateway API 的 Gateway/corp（ns gateway，VIP 192.168.200.210）。
+    # 原来挂在 .200 上的 demo-gateway / demo-gateway-prod 已迁成 HTTPRoute
+    # （manifests/gateway-api/33-routes-maven-demo.yaml，maven-demo-{dev,prod}.corp.local 同时支持 http/https）。
+    # 这里必须显式 enabled: false —— 否则 istioctl install -f 会把 ingressgateway 重新建回来、再占一个 VIP。
     ingressGateways:
       - name: istio-ingressgateway
-        enabled: true
-        k8s:
-          replicaCount: 1
-          resources:
-            requests: {cpu: 100m, memory: 128Mi}
-            limits: {cpu: 500m, memory: 512Mi}
+        enabled: false
     # 不需要 egressGateway：出口统一走宿主机网关，装了反而多一跳
   values:
     pilot:

@@ -37,6 +37,7 @@ echo "=== 4) 路由 ==="
 kubectl apply -f "$DIR/30-routes-redirect.yaml"
 kubectl apply -f "$DIR/31-routes-public.yaml"
 kubectl apply -f "$DIR/32-routes-auth.yaml"
+kubectl apply -f "$DIR/33-routes-maven-demo.yaml"
 
 echo "=== 5) 等待 Gateway Programmed ==="
 for i in $(seq 1 24); do

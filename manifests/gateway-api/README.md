@@ -13,6 +13,7 @@
 | `30-routes-redirect.yaml` | `HTTPRoute/http-to-https` | 80 一律 301 到 https |
 | `31-routes-public.yaml` | 13 条 HTTPRoute | 无需认证的 12 个业务 + rancher |
 | `32-routes-auth.yaml` | 6 条 HTTPRoute | 全部指向 `gateway/auth-proxy` |
+| `33-routes-maven-demo.yaml` | 2 条 HTTPRoute（dev/prod） | `maven-demo-{dev,prod}.corp.local`，**同时挂 http 与 https 两个 listener**（从 `.200` istio-ingressgateway 迁来） |
 
 一次性应用：
 
@@ -32,12 +33,15 @@ bash scripts/gateway/552-rollback-gateway-api.sh   # 回滚到 nginx
    Deployment gateway/corp-istio（istio-proxy:1.31.5，1 副本）
         ├─ 12 站点 → 直连后端 Service
         ├─ 6 站点  → gateway/auth-proxy（Basic Auth）→ 后端
-        └─ rancher → gateway/auth-proxy（TLS 转发）→ rancher:443
+        ├─ rancher → gateway/auth-proxy（TLS 转发）→ rancher:443
+        └─ maven-demo-{dev,prod} → maven-demo:8080（80 与 443 都接，保持旧的 http 访问方式）
 ```
 
 ## 必须知道的约束
 
-1. **业务 HTTPRoute 必须写 `sectionName: https`**。不写就会同时挂到 80 端口，该域名的 http 请求会被业务处理而不是 301 跳转。
+1. **业务 HTTPRoute 一般只写 `sectionName: https`**。不写就会同时挂到 80 端口，该域名的 http 请求会被业务处理而不是 301 跳转。
+   **唯一例外是 `33-routes-maven-demo.yaml`**：它同时引用 `http` 与 `https` 两个 section，因为 maven-demo 原来只有 http、客户端 hosts 写的是 `http://`；
+   Gateway API 规定「带 hostname 的路由优先于无 hostname 的路由」，所以它能盖过 `http-to-https` 的全捕获 301（实测 http 200、非 301）。
 2. **跨命名空间 backendRef 必须显式写 `namespace: gateway`**，且 `20-auth-proxy.yaml` 里的 ReferenceGrant 要覆盖来源命名空间。少了任意一半都会报 `ResolvedRefs=False`，表现为 500。
 3. **不要在 auth-proxy 的 nginx.conf 里写 `daemon off;`**。官方镜像 CMD 已带 `-g "daemon off;"`，重复会 `[emerg] "daemon" directive is duplicate` 崩溃。
 4. **auth-proxy 的探针用 tcpSocket**。kubelet 用 Pod IP 访问 `/healthz` 会命中 default_server 的 404，httpGet 探针永远不 Ready。
@@ -52,3 +56,17 @@ bash scripts/gateway/552-rollback-gateway-api.sh   # 回滚到 nginx
 | 请求体上限 | 全局 1G（kiali 64M） | Envoy 默认不限制，比旧配置更宽松 |
 | 后端寻址 | 硬编码 ClusterIP | 直接引 Service 名（EDS），无需维护 IP |
 | 加一个站点 | 改 nginx.conf + 重启 + reload | 加一个 HTTPRoute，热生效 |
+
+## 入口收敛（最终形态）
+
+2026-12-15 之后，全集群只剩 **一个对外入口**：
+
+| 曾经的入口 | 现状 |
+|---|---|
+| `.210` nginx gateway（19 站点） | 已换成 `Gateway/corp`（本目录） |
+| `.201` ingress-nginx（只服务 `longhorn.corp.local`） | **已卸载**（`helm uninstall ingress-nginx`），那个 Ingress 已删；longhorn 改走 `.210` + auth-proxy 的 Basic Auth |
+| `.200` istio-ingressgateway（`maven-demo-{dev,prod}.corp.local`） | **已回收**（deploy/svc/hpa/sa/role/rolebinding 全删）；域名迁到 `33-routes-maven-demo.yaml`，http 与 https 都可用 |
+| `.213` 旧 nginx Service（`deploy/gateway` 副本 0） | 保留，仅回滚用（`552-rollback-gateway-api.sh`） |
+
+配套要求：`manifests/istio/00-istiooperator.yaml` 里 `components.ingressGateways[].enabled` 已改 **false**，
+**不要再用 istioctl 把 ingressgateway 装回来**，否则会重新占一个 VIP、并与 Gateway API 入口形成双入口。

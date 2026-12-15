@@ -54,7 +54,7 @@
 - **GitOps 双应用**：ArgoCD `maven-helm-dev` / `maven-helm-test` 指向 `helm/maven-demo`，状态 `Synced + Healthy`。
 - **三条链各一个后端（2026-12-13 收敛）**：指标 = Prometheus 抓取 + Thanos 长期存储，Grafana 是唯一看板出口；日志 = ELK（Filebeat → Logstash → ES → Kibana）；链路 = OTel Collector → Jaeger v2。**Loki / Tempo 已缩容到 0 副本**，清单与 ConfigMap 留着但不参与。看板 12 张、告警 67 条规则 + 4 个 receiver。
 - **服务网格**：Istio 1.31.5（istiod + ingressgateway），`dev-app` / `otel-demo` / `staging-app` 三个命名空间已开启 sidecar 注入，mTLS 与流量治理已验证。
-- **统一入口**：内部 CA 签发的通配符证书（`*.corp.local`，2029-03 到期），MetalLB L2 提供 3 个 VIP。
+- **统一入口**：内部 CA 签发的通配符证书（`*.corp.local`，2029-03 到期），MetalLB L2 只保留 **1 个在役 VIP**（`.210`；`.200` / `.201` 已于 2026-12-15 收敛）。
 
 ---
 
@@ -164,13 +164,13 @@ python scripts\tools\ssh_exec.py --script scripts\otel-demo\10-checkout-smoke.sh
 | Sonatype Nexus 3 | K8s `ns nexus` | 经网关 `nexus.corp.local` | 1 |
 | OpenProject 15 | K8s `ns openproject` | 经网关 `openproject.corp.local` | web/worker/cron/cache/db = 5 |
 | podinfo / webapp | **已下线**（网关 server 段、证书 SAN、探测目标均已移除，2026-12-12） | — | 0 |
-| maven-demo | K8s `ns dev-app` / `test-app` / `prod-app` | 经 Istio ingressgateway（VIP `192.168.200.200`） | 1 / 1 / 2 |
+| maven-demo | K8s `ns dev-app` / `test-app` / `prod-app` | `maven-demo-{dev,prod}.corp.local`（VIP `192.168.200.210`，http 与 https 均可） | 1 / 1 / 2 |
 | otel-demo | K8s `ns otel-demo` | 仅集群内 ClusterIP `api-gateway:8080`（无对外域名） | api-gateway/order/payment/redis = 4 |
 | MetalLB v0.14.9 | K8s `ns metallb-system` | VIP 池 `192.168.200.200-215` | controller + speaker = 2 |
 | **Gateway API v1.2.1 + Istio 1.31.5** | K8s `ns gateway`（`Gateway/corp`，Istio 自动派生 `corp-istio`） | VIP `192.168.200.210:80/443` | corp-istio 1 + auth-proxy 2 |
-| ingress-nginx v1.15.1 | K8s `ns ingress-nginx` | VIP `192.168.200.201` | 1 |
+| ~~ingress-nginx v1.15.1~~ | **已卸载**（2026-12-15）；longhorn 改走 `.210` 的 HTTPRoute + Basic Auth | — | 0 |
 | cert-manager v1.21.3 | K8s `ns cert-manager` | — | 3 |
-| Istio 1.31.5 | K8s `ns istio-system` | VIP `192.168.200.200` | istiod + ingressgateway = 2 |
+| Istio 1.31.5 | K8s `ns istio-system` | 控制面只留 istiod（ingressgateway 已回收） | istiod + egressgateway = 2 |
 | Kiali v2.36.0（Istio UI） | K8s `ns istio-system` | 网关 `https://kiali.corp.local`（Basic Auth） | 1 |
 | Longhorn v1.12.2 | K8s `ns longhorn-system` | `longhorn.corp.local`（经 gateway） | 19 个 Pod |
 | Rancher v2.13.3 | K8s `ns cattle-*`（含 Fleet / Turtles / CAPI） | `rancher.corp.local`（后端 `rancher:443`） | 8 个 Pod |
@@ -301,13 +301,14 @@ python scripts\tools\ssh_exec.py --script scripts\gateway\551-verify-gateway-api
 | 确认某个老端口真关了 | `ssh root@192.168.200.12 "ss -lntp \| grep 30090"` → **无输出**才算关 |
 | 确认集群没有 NodePort | `kubectl get svc -A \| awk '$3=="NodePort"'` → **无输出** |
 
-唯一的三个对外 VIP：
+唯一的对外 VIP（2026-12-15 收敛为 **1 个在役入口 + 1 个回滚态**）：
 
 | VIP | 指向 | 用途 |
 | --- | --- | --- |
-| `192.168.200.200` | istio-ingressgateway | 服务网格入口（maven-demo 灰度） |
-| `192.168.200.201` | ingress-nginx | Ingress 类资源（当前无业务域名） |
-| `192.168.200.210` | `Gateway/corp`（`corp-istio`） | **主入口，19 个域名** |
+| `192.168.200.210` | `Gateway/corp`（`corp-istio`） | **唯一在役入口**：19 个站点 + `maven-demo-{dev,prod}` |
+| `192.168.200.213` | 旧 `gateway` Service（副本 0） | 仅回滚用，无 Ready 后端，不可访问 |
+| ~~`192.168.200.200`~~ | ~~istio-ingressgateway~~ | **已回收**（2026-12-15）：maven-demo 已迁到 `.210` 的 HTTPRoute |
+| ~~`192.168.200.201`~~ | ~~ingress-nginx~~ | **已卸载**（2026-12-15）：longhorn 已走 `.210` + Basic Auth |
 
 为什么不留 NodePort 应急：NodePort 暴露 30000-32767 全段，绕过网关的 TLS、Basic Auth、Host 白名单，之前「ES 匿名可删索引」和一批扫描告警就是这么来的。应急请用 `port-forward`——它只在 SSH 会话内生效，断开自动回收。
 
@@ -331,8 +332,8 @@ python scripts\tools\ssh_exec.py --script scripts\gateway\551-verify-gateway-api
 | 8090 | phpLDAPadmin | 网页管账号 |
 | 6443 | kube-apiserver | kubectl |
 | 8095 | AI 研判网关（`aiops-gateway`） | **当前无监听**，见 [11. 已知缺口](#11-已知缺口) |
-| .200 | MetalLB → istio-ingressgateway | 服务网格入口 |
-| .201 | MetalLB → ingress-nginx | Ingress 类入口（Longhorn） |
+| ~~.200~~ | ~~MetalLB → istio-ingressgateway~~ | **已回收**（2026-12-15），maven-demo 迁到 `.210` |
+| ~~.201~~ | ~~MetalLB → ingress-nginx~~ | **已卸载**（2026-12-15），longhorn 迁到 `.210` |
 | .210 | MetalLB → `corp-istio`（`Gateway/corp`） | **主入口，19 个域名** |
 
 ---

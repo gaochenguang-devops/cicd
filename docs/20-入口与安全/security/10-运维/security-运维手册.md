@@ -29,7 +29,7 @@ paths: scripts/secrets/, docs/20-入口与安全/security/
 | # | 检查项 | 命令 | 期望 | 异常动作 |
 | --- | --- | --- | --- | --- |
 | 1 | NodePort 仍为 0 | `kubectl get svc -A --field-selector spec.type=NodePort` | 无输出 | 有输出立刻查是谁建的 |
-| 2 | 暴露的 LB | `kubectl get svc -A --field-selector spec.type=LoadBalancer` | 只有 3 个（gateway / ingress-nginx / istio） | 多出来的要确认来源 |
+| 2 | 暴露的 LB | `kubectl get svc -A --field-selector spec.type=LoadBalancer` | 只有 2 个（`corp-istio` = 210 在役 / 旧 `gateway` = 213 回滚态），且 `kubectl get ingress -A` 为 0 | 多出来的要确认来源 |
 | 3 | 明文凭据 | `python scripts/secrets/scan.py` | 0 命中 | 有命中先撤掉再处理 |
 | 4 | `.env` 没进库 | `git ls-files \| grep -x '.env'` | 无输出 | 立刻 `git rm --cached .env` |
 | 5 | 证书剩余 | `openssl s_client -connect 192.168.200.210:443 -servername gitlab.corp.local </dev/null 2>/dev/null \| openssl x509 -noout -dates` | 2029-03 前 | < 60 天就要换 |

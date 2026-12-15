@@ -1,0 +1,59 @@
+# maven-demo 对外入口：从 .200 istio-ingressgateway 迁到 .210 Gateway/corp
+# 目的：回收 istio-ingressgateway（VIP 192.168.200.200）
+#
+# 说明：
+#   - 同一 hostname 同时挂 http(80) 与 https(443) 两个 listener，保留原来的 http 访问方式，
+#     同时补齐 https（旧 .200 入口没有 443，客户端只能写 http://）。
+#   - 80 端口上还有一条无 hostname 的 http-to-https 全捕获路由；
+#     Gateway API 规定「带 hostname 的路由优先于无 hostname 的路由」，因此这两条会胜出，不会被 301 抢走。
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: maven-demo-dev
+  namespace: dev-app
+  labels:
+    app.kubernetes.io/part-of: corp-entry
+spec:
+  parentRefs:
+    - name: corp
+      namespace: gateway
+      sectionName: http
+    - name: corp
+      namespace: gateway
+      sectionName: https
+  hostnames:
+    - maven-demo-dev.corp.local
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: maven-demo
+          port: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: maven-demo-prod
+  namespace: prod-app
+  labels:
+    app.kubernetes.io/part-of: corp-entry
+spec:
+  parentRefs:
+    - name: corp
+      namespace: gateway
+      sectionName: http
+    - name: corp
+      namespace: gateway
+      sectionName: https
+  hostnames:
+    - maven-demo-prod.corp.local
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: maven-demo
+          port: 8080
