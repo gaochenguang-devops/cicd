@@ -6,7 +6,7 @@ env: [dev, test, prod]
 version: v0.36.1
 status: active
 owner: Morning
-updated: 2026-12-14
+updated: 2026-12-15
 paths: manifests/monitoring/
 ---
 

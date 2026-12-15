@@ -28,6 +28,7 @@ data:
       - /etc/prometheus/rules/corp-rules.yml
 
     scrape_configs:
+      # 保留 static：抓的是同一个 Pod 里的自己，SD 在这里没有意义
       - job_name: prometheus
         static_configs:
           - targets: ['localhost:9090']
@@ -36,16 +37,26 @@ data:
             replacement: corp-single-node
 
       - job_name: kube-state-metrics
-        static_configs:
-          - targets: ['kube-state-metrics.monitoring.svc.cluster.local:8080']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [monitoring]}
         relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: kube-state-metrics;http-metrics
           - target_label: cluster
             replacement: corp-single-node
 
       - job_name: node-exporter
-        static_configs:
-          - targets: ['node-exporter.monitoring.svc.cluster.local:9100']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [monitoring]}
         relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: node-exporter;metrics
           - target_label: cluster
             replacement: corp-single-node
 
@@ -74,50 +85,85 @@ data:
       - job_name: otel-spanmetrics
         scrape_interval: 30s
         honor_labels: true
-        static_configs:
-          - targets: ['192.168.200.12:8890']
-            labels:
-              cluster: corp-single-node
+        # role: pod + label 过滤：只有真跑了 collector 的节点才被抓。
+        # hostNetwork 下 pod IP 就是节点 IP，所以不必关心是哪台机器（原写死 192.168.200.12:8890）
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces: {names: [monitoring]}
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: otel-collector
+          # pod SD 的 __address__ 是裸 IP，spanmetrics 监听 8890
+          - source_labels: [__address__]
+            regex: '([^:]+)(?::\d+)?'
+            replacement: '${1}:8890'
+            target_label: __address__
+          - target_label: cluster
+            replacement: corp-single-node
 
       # ArgoCD 自带 metrics 端点（8082 controller / 8083 server / 9001 notifications）
       - job_name: argocd-metrics
-        static_configs:
-          - targets: ['argocd-metrics.argocd.svc.cluster.local:8082']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [argocd]}
         relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: argocd-metrics;metrics
           - target_label: cluster
             replacement: corp-single-node
       - job_name: argocd-server-metrics
-        static_configs:
-          - targets: ['argocd-server-metrics.argocd.svc.cluster.local:8083']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [argocd]}
         relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: argocd-server-metrics;metrics
           - target_label: cluster
             replacement: corp-single-node
       - job_name: argocd-notifications-metrics
-        static_configs:
-          - targets: ['argocd-notifications-controller-metrics.argocd.svc.cluster.local:9001']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [argocd]}
         relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: argocd-notifications-controller-metrics;metrics
           - target_label: cluster
             replacement: corp-single-node
 
       - job_name: grafana
-        static_configs:
-          - targets: ['grafana.monitoring.svc.cluster.local:3000']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [monitoring]}
         relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: grafana;http
           - target_label: cluster
             replacement: corp-single-node
 
       - job_name: keycloak
         metrics_path: /metrics
-        static_configs:
-          - targets: ['keycloak-metrics.keycloak.svc.cluster.local:9000']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [keycloak]}
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: keycloak-metrics;management
         metric_relabel_configs:
           # Keycloak 的 vendor_jgroups_* 指标自带 cluster="ISPN"（Infinispan 集群名），
           # 与运维语义上的 k8s 集群重名，抓取时被重命名为 exported_cluster，这里丢弃
           - regex: exported_cluster
             action: labeldrop
-        relabel_configs:
-          - target_label: cluster
-            replacement: corp-single-node
+          # cluster 目标标签在上一段 relabel_configs 里已经统一加过，这里不再重复
 
       # MySQL 双节点 HA 抓取已移除（2026-12-10）：
       # mysql-ha 命名空间与 HaAgent 早已删除，但抓取配置留着，
@@ -133,9 +179,14 @@ data:
       - job_name: jenkins
         metrics_path: /prometheus
         scrape_interval: 60s
-        static_configs:
-          - targets: ['jenkins-metrics.jenkins.svc.cluster.local:8080']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [jenkins]}
         relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: jenkins-metrics;http-metrics
           - target_label: cluster
             replacement: corp-single-node
 
@@ -206,9 +257,14 @@ data:
       # ===== Istio 控制面：istiod 的 pilot_* 指标
       - job_name: istio-istiod
         metrics_path: /metrics
-        static_configs:
-          - targets: ['istiod.istio-system.svc:15014']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [istio-system]}
         relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: istiod;http-monitoring
           - target_label: cluster
             replacement: corp-single-node
 
@@ -219,9 +275,14 @@ data:
       #   otelcol_exporter_send_failed_spans   > 0 说明发不到 Jaeger（后端挂了或地址写错）
       # Jaeger 里查不到 trace 时，先确认 up{job="jaeger"} == 1，再看上面三条。
       - job_name: jaeger
-        static_configs:
-          - targets: ['jaeger.tracing.svc.cluster.local:8888']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [tracing]}
         relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: jaeger;metrics
           - target_label: cluster
             replacement: corp-single-node
 
@@ -245,10 +306,19 @@ data:
           insecure_skip_verify: true
         authorization:
           credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
-        static_configs:
-          - targets: ['192.168.200.12:10250']
-            labels:
-              cluster: corp-single-node
+        # role: node —— 节点增减自动跟随，不再写死节点 IP（原 target 192.168.200.12:10250）
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          # node SD 给的 __address__ 是节点地址、不带端口，kubelet 监听 10250
+          - source_labels: [__address__]
+            regex: '([^:]+)(?::\d+)?'
+            replacement: '${1}:10250'
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: node
+          - target_label: cluster
+            replacement: corp-single-node
         metric_relabel_configs:
           # 只留节点级资源指标，容器级的给下面的 cadvisor job。
           # volume_stats 必须留着：PVC 使用率告警全靠它，漏了就只能看着磁盘写满。
@@ -265,10 +335,18 @@ data:
           insecure_skip_verify: true
         authorization:
           credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
-        static_configs:
-          - targets: ['192.168.200.12:10250']
-            labels:
-              cluster: corp-single-node
+        # role: node —— 同上，新节点加进来就自动开始抓 cAdvisor
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - source_labels: [__address__]
+            regex: '([^:]+)(?::\d+)?'
+            replacement: '${1}:10250'
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: node
+          - target_label: cluster
+            replacement: corp-single-node
         metric_relabel_configs:
           # cAdvisor 单节点就有几万条序列，不裁剪迟早把 Prometheus 撑爆。
           # 只 drop 确定没人看的：spec 描述、blkio 细节、已废弃的 memory 别名。
@@ -291,10 +369,16 @@ data:
           insecure_skip_verify: true
         authorization:
           credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
-        static_configs:
-          - targets: ['kubernetes.default.svc.cluster.local:443']
-            labels:
-              cluster: corp-single-node
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [default]}
+        relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: kubernetes;https
+          - target_label: cluster
+            replacement: corp-single-node
         metric_relabel_configs:
           # apiserver 指标里 apiserver_request_duration_seconds_bucket 基数极高
           # （verb × resource × scope × le），只留读请求的，写请求看 total 就够
@@ -319,19 +403,31 @@ data:
       # ===== CoreDNS：DNS 成功率与延迟，集群里最容易"看起来正常其实挂了"的一环
       - job_name: coredns
         metrics_path: /metrics
-        static_configs:
-          - targets: ['kube-dns.kube-system.svc.cluster.local:9153']
-            labels:
-              cluster: corp-single-node
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [kube-system]}
+        relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: kube-dns;metrics
+          - target_label: cluster
+            replacement: corp-single-node
 
       # ===== Alertmanager：告警通道自身健康状况
       # 这条看不出来，告警天天"发不出去"也不会有人发现
       - job_name: alertmanager
         metrics_path: /metrics
-        static_configs:
-          - targets: ['alertmanager.monitoring.svc.cluster.local:9093']
-            labels:
-              cluster: corp-single-node
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [monitoring]}
+        relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: alertmanager;web
+          - target_label: cluster
+            replacement: corp-single-node
 
       # ===== ingress-nginx
       # 坑：这个 controller 默认 metrics 端口只暴露 go_*/process_*，
@@ -340,10 +436,18 @@ data:
       # 依赖 Lua 打点），所以入口错误率改从 blackbox + istio 侧拿。
       - job_name: ingress-nginx
         metrics_path: /metrics
-        static_configs:
-          - targets: ['ingress-nginx-controller.ingress-nginx.svc.cluster.local:10254']
-            labels:
-              cluster: corp-single-node
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [ingress-nginx]}
+        relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免 80/443/10254 三个端口被抓成三个 target。
+          # 注意：endpoints 只有 __meta_kubernetes_endpoint_port_name，
+          # 没有 port_number 这个标签（那是 process/pod SD 才有的），用 number 过滤会全 drop。
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: ingress-nginx-controller;metrics
+          - target_label: cluster
+            replacement: corp-single-node
 
       # ══ Thanos 四组件自监控（2026-12-14 补）═════════════════════════════════
       # 补之前 22 个 job 里一条 thanos 都没有，后果是"存储层坏了不自知"：
@@ -353,6 +457,7 @@ data:
       # 不要用统一的 component 标签——thanos_status 自带 component="compact"（不是 compactor），
       # 强行覆盖会把它挤成 exported_component，面板查询全乱。
       - job_name: thanos-sidecar
+        # 保留 static：sidecar 与 prometheus 同 Pod、共享网络命名空间
         static_configs:
           # sidecar 与 prometheus 同 Pod、共享网络命名空间，直接走 127.0.0.1
           - targets: ['localhost:10902']
@@ -361,23 +466,38 @@ data:
             replacement: corp-single-node
 
       - job_name: thanos-query
-        static_configs:
-          - targets: ['thanos-query.monitoring.svc.cluster.local:10902']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [monitoring]}
         relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: thanos-query;http
           - target_label: cluster
             replacement: corp-single-node
 
       - job_name: thanos-store
-        static_configs:
-          - targets: ['thanos-store.monitoring.svc.cluster.local:10902']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [monitoring]}
         relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: thanos-store;http
           - target_label: cluster
             replacement: corp-single-node
 
       - job_name: thanos-compactor
-        static_configs:
-          - targets: ['thanos-compactor.monitoring.svc.cluster.local:10902']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [monitoring]}
         relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: thanos-compactor;http
           - target_label: cluster
             replacement: corp-single-node
 
@@ -389,9 +509,14 @@ data:
       #          minio_s3_requests_rejected_*（凭据/签名问题会先在这里冒头）
       - job_name: minio
         metrics_path: /minio/v2/metrics/cluster
-        static_configs:
-          - targets: ['minio.monitoring.svc.cluster.local:9000']
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces: {names: [monitoring]}
         relabel_configs:
+          # 按 Service 名 + 端口名精确锁定，避免多端口 Service 被抓成多个 target
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: minio;s3
           - target_label: cluster
             replacement: corp-single-node
 

@@ -12,7 +12,7 @@ paths: manifests/monitoring/
 
 # Prometheus 运维手册
 
-> 指标的唯一采集与告警引擎：**47 个抓取目标全 up、74 条 rules（70 告警 + 4 recording）/ 13 组**。它挂了不会让业务中断，但你会立刻失去所有告警能力，而且 Grafana 的指标图全部断在挂掉的那一刻。
+> 指标的唯一采集与告警引擎：**48 个抓取目标全 up、74 条 rules（70 告警 + 4 recording）/ 13 组**。它挂了不会让业务中断，但你会立刻失去所有告警能力，而且 Grafana 的指标图全部断在挂掉的那一刻。
 
 ## 1. 运维边界
 
@@ -41,7 +41,7 @@ paths: manifests/monitoring/
 | ClusterIP | `10.98.134.245:9090` |
 | 保留期 | `retention.time=3d`（长期数据在 Thanos） |
 | 序列数 | 约 14.2 万（141,801） |
-| 抓取目标 | **47 / 26 job**（kubelet / cAdvisor / ksm / node-exporter / 各产品 / blackbox / 业务 Pod / thanos 四组件 + minio） |
+| 抓取目标 | **48 / 26 job**（kubelet / cAdvisor / ksm / node-exporter / 各产品 / blackbox / 业务 Pod / thanos 四组件 + minio） |
 | 告警规则 | 70 条告警 + 4 条 recording / 13 组（CM `prometheus-rules` 的 `corp-rules.yml`） |
 
 ## 4. target 掉了怎么查（最高频）
@@ -115,6 +115,40 @@ kubectl -n monitoring exec deploy/prometheus -c prometheus -- \
 > ⚠️ **坑 2：`/api/v1/status/config` 查不到注释。** 这个接口返回的是 Prometheus 把 YAML **解析后重新序列化**的内容，注释、缩进、键序全丢。用它验证注释会得到"reload 没生效"的假结论。要验证就加真实语义（临时加个 `- job_name: reload-probe` + `static_configs: []`，看它出不出来，验证完删掉）。
 >
 > ⚠️ **坑 3：`prometheus_config_last_reload_successful=1` 只说明"最后一次 reload 语法没问题"**，不代表新内容已经加载。真正的判据是 `/api/v1/status/config` 里能不能搜到新加的东西，或 `/api/v1/targets` / `/api/v1/rules` 的计数变化。
+
+### 5.4 新增抓取一律用服务发现，不要写死地址
+
+2026-12-15 做了一次全量改造：改造前有一半 job 是 `static_configs` 写死地址，其中 3 处直接写死节点 IP。后果是节点换 IP、组件换端口、多副本扩容都得靠人记得改配置，忘了就是**静默漏采**——要么没序列，要么 `up=1` 但抓的是别人的数据。
+
+现在除两个"抓自己"的 job，全部走 `kubernetes_sd_configs`：
+
+| 抓什么 | 用哪种 SD | 为什么这么选 |
+| --- | --- | --- |
+| kubelet、cAdvisor（10250） | `role: node` | 跟着节点走，加节点自动开始抓；`instance` 自动变成节点名（`pxe-boot-test-1`），比 IP 好认 |
+| otel-spanmetrics（8890） | `role: pod` + `app=otel-collector` 过滤 | hostNetwork 下 pod IP 就是节点 IP，按 label 过滤保证"只有真跑了 collector 的节点才被抓"，多节点不会冒出一堆 up=0 |
+| 其余所有 Service 背后的 Pod | `role: endpoints` | 多副本全抓、Pod 重建换 IP 自动跟随、不用关心 svc 域名 |
+| prometheus、thanos-sidecar | 保留 `static_configs: localhost` | 抓的是同一个 Pod 里的自己，SD 没有意义 |
+
+**`role: endpoints` 必须做端口过滤**，否则多端口 Service 会给同一个 Pod 生成多个 target（重复抓取、序列翻倍）：
+
+```yaml
+- job_name: thanos-query
+  kubernetes_sd_configs:
+    - role: endpoints
+      namespaces: {names: [monitoring]}
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+      action: keep
+      regex: thanos-query;http      # 这个 svc 还有 grpc:10901，不过滤就会多抓一份
+```
+
+三个必须记住的坑：
+
+1. **`role: endpoints` 没有 `__meta_kubernetes_endpoint_port_number`**。它只有 `port_name`；`port_number` 是 `role: pod` 的 `__meta_kubernetes_pod_container_port_number`（process SD 也有，endpoints 没有）。用 number 过滤会取到空值 → **所有 target 被静默 drop**，`/api/v1/targets` 的 `activeTargets` 里一条都没有、`up` 里也看不到任何异常，只能去 `droppedTargets` 里翻。
+2. **`kubectl get svc` 的 PORT 列不显示端口名**。ingress-nginx-controller 的 svc 显示 `80/443/10254`（都没有名字），但 endpoints 里的名字是 `http/https/metrics`。要确认 `__meta_kubernetes_endpoint_port_name` 到底取到什么，看 `kubectl get endpoints <svc> -o yaml`。
+3. **改标签集会造成一次性的序列重建**。本次给 kubelet/cAdvisor 加了 `node` 标签，同一份指标会新旧两套标签并存：实测 `container_cpu_usage_seconds_total` 无 `node` 标签 359 条 + 有 `node` 标签 359 条，head 序列从 14.2 万短暂涨到 **26.1 万**。这是**暂时的**——旧序列 5 分钟后再无写入，随 head 压实自然消失（约 1~2 小时回落）。看到曲线翻倍别急着改配置。
+
+改完的实测结果：**48 target / 26 job / 0 个非 up**。比改造前多 1 个，多出来的是 `coredns`——它 2 个副本，之前走 svc 只能抓到 1 个后端，另一个的 DNS 延迟和错误一直是盲区。
 
 ## 6. 规则编写约定（避免告警噪音）
 
