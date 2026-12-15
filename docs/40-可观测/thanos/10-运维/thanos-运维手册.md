@@ -164,7 +164,7 @@ $P='query=sum(rate(thanos_store_index_cache_hits_total[5m]))/sum(rate(thanos_sto
 ## 10. 变更与回退
 
 - 改参数：改 `manifests/monitoring/3x-thanos-*.yaml` → `kubectl apply -f` → 滚动重启（compactor 重启会中断当前合并，不影响已有数据）
-- 改抓取：`30-prometheus.yaml` → apply → **必须 `rollout restart deploy/prometheus`**，ConfigMap 的 symlink 更新不会触发 Prometheus 的 inotify
+- 改抓取：`30-prometheus.yaml` → `kubectl apply -f`，**不用重启**（2026-12-15 起 Pod 内有 `config-reloader` sidecar，每 15s 比对挂载文件 md5，变了自动 `POST /-/reload`，约 1 分钟生效）。细节见 [`prometheus-运维手册` §5](../../prometheus/10-运维/prometheus-运维手册.md)
 - 回退：见 `05-回退/Thanos-回退.md`；最坏情况断开 Thanos，Grafana 数据源指回 Prometheus（只丢历史，最近 7 天还在）
 
 ## 11. 值班速查

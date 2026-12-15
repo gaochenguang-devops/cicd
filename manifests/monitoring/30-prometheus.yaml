@@ -9,6 +9,9 @@ metadata:
   namespace: monitoring
 data:
   prometheus.yml: |
+    # 改这个文件（或 corp-rules.yml）后不需要重启：同 Pod 的 config-reloader sidecar
+    # 每 15s 比对 md5，发现变化会 POST /-/reload，约 1 分钟内生效。
+    # 只有改 Deployment 本体（镜像/args/资源/挂载）才需要 rollout restart。
     global:
       scrape_interval: 30s
       scrape_timeout: 10s
@@ -443,7 +446,9 @@ spec:
     metadata:
       labels: {app: prometheus}
       annotations:
-        rollout-note: "改 CM 后 rollout restart"
+        # 2026-12-15 起：改 ConfigMap 会自动触发 /-/reload（config-reloader sidecar），
+        # 只有改 Deployment 本身（镜像/参数/资源/挂载）才需要 rollout restart。
+        rollout-note: "只改 CM 不用重启；改 Deployment 才 rollout"
     spec:
       serviceAccountName: prometheus
       containers:
@@ -511,6 +516,50 @@ spec:
             # 读写挂载：sidecar 要读 tsdb 目录（并在 --shipper 模式下标记上传进度）
             - {name: data, mountPath: /prometheus}
             - {name: objstore, mountPath: /etc/thanos, readOnly: true}
+
+        # ── 配置热加载器：ConfigMap 变了自动 POST /-/reload，不用重启 Pod ──
+        # 为什么非要它：ConfigMap 走 atomic-writer 挂载，更新时只把 ..data 软链指向新目录，
+        # prometheus.yml 这个软链本身的 mtime 不变 → Prometheus 内建的 file watcher（inotify）
+        # 收不到事件，"改了 CM 但配置没生效"。以前只能 rollout restart 绕，代价是
+        # TSDB 锁释放 + 抓取中断 30~60s（Recreate 策略下，单写者存储没法滚动）。
+        # 现在每 15s 比对两个挂载文件的 md5，变了就打 /-/reload（--web.enable-lifecycle 已开）。
+        # 安全边界：reload 失败时 Prometheus 保留旧配置继续跑，只置
+        # prometheus_config_last_reload_successful=0，由 PrometheusConfigReloadFailed 告警兜住。
+        - name: config-reloader
+          image: harbor.corp.local/library/prometheus:v2.55.1
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -u
+              CFG=/etc/prometheus/prometheus.yml
+              RULES=/etc/prometheus/rules/corp-rules.yml
+              URL=http://127.0.0.1:9090/-/reload
+              sum() { cat "$CFG" "$RULES" 2>/dev/null | md5sum | cut -d' ' -f1; }
+              last=""
+              echo "config-reloader: watching prometheus.yml + corp-rules.yml, interval 15s"
+              while true; do
+                cur=$(sum)
+                if [ -n "$last" ] && [ "$cur" != "$last" ]; then
+                  # 软链切换是原子的，但内容可能还在落盘，稳 2s 再读一次确认
+                  sleep 2
+                  if [ "$(sum)" = "$cur" ]; then
+                    line=$(wget -q -S -O /dev/null --post-data='' "$URL" 2>&1 | head -1)
+                    echo "$(date -u +%FT%TZ) config changed -> reload: $line"
+                    last="$cur"
+                    continue
+                  fi
+                fi
+                if [ -z "$last" ]; then last="$cur"; fi
+                sleep 15
+              done
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/prometheus, readOnly: true}
+            - {name: rules, mountPath: /etc/prometheus/rules, readOnly: true}
+
       volumes:
         - name: config
           configMap:

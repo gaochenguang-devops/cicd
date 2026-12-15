@@ -6,7 +6,7 @@ env: [dev, test, prod]
 version: v2.55.1
 status: active
 owner: Morning
-updated: 2026-12-14
+updated: 2026-12-15
 paths: manifests/monitoring/
 ---
 
@@ -19,7 +19,7 @@ paths: manifests/monitoring/
 | 我负责 | 不归我管 |
 | --- | --- |
 | 抓取配置（scrape_configs）、规则（rules） | 各 exporter 自身是否正常（那是被监控方） |
-| TSDB 存储与保留期（1 周） | 长期存储（Thanos） |
+| TSDB 存储与保留期（3 天） | 长期存储（Thanos） |
 | 告警规则与 for 时长 | 告警怎么发出去（Alertmanager） |
 | 与 Thanos 的 remote-write | 看板（Grafana） |
 
@@ -27,7 +27,7 @@ paths: manifests/monitoring/
 
 | # | 检查项 | 命令 | 期望 | 异常动作 |
 | --- | --- | --- | --- | --- |
-| 1 | Pod | `kubectl -n monitoring get pod -l app=prometheus` | 1/1 | 重启就断图，看 OOM |
+| 1 | Pod | `kubectl -n monitoring get pod -l app.kubernetes.io/name=prometheus` | 3/3（prometheus + thanos-sidecar + config-reloader） | 重启就断图，看 OOM |
 | 2 | target 健康 | `curl -s http://prometheus.monitoring.svc.cluster.local:9090/api/v1/targets \| jq '[.data.activeTargets[] \| select(.health!="up")] \| length'` | **0** | 非 0 见 §4 |
 | 3 | 规则数 | `curl -s .../api/v1/rules \| jq '[.data.groups[].rules[]] \| length'` | 74（13 组） | 变少 = 规则文件没加载 |
 | 4 | 现在 firing 几条 | `curl -s .../api/v1/alerts \| jq '[.data.alerts[] \| select(.state=="firing")] \| length'` | **0** | 多于 0 逐条看 |
@@ -39,9 +39,9 @@ paths: manifests/monitoring/
 | 项 | 值 |
 | --- | --- |
 | ClusterIP | `10.98.134.245:9090` |
-| 保留期 | `retention.time=1w` |
-| 序列数 | 约 18.7 万 |
-| 抓取目标 | 41（kubelet / cAdvisor / ksm / node-exporter / 各产品 / blackbox / 业务 Pod） |
+| 保留期 | `retention.time=3d`（长期数据在 Thanos） |
+| 序列数 | 约 14.2 万（141,801） |
+| 抓取目标 | **47 / 26 job**（kubelet / cAdvisor / ksm / node-exporter / 各产品 / blackbox / 业务 Pod / thanos 四组件 + minio） |
 | 告警规则 | 70 条告警 + 4 条 recording / 13 组（CM `prometheus-rules` 的 `corp-rules.yml`） |
 
 ## 4. target 掉了怎么查（最高频）
@@ -61,23 +61,60 @@ kubectl -n monitoring exec <prom-pod> -- \
 
 > 典型误报：Pod 重建后 IP 变了，而 `Endpoints` 还没刷新（几秒内自愈）；或者某 exporter 挂了但它承载了多个 job，导致一串 `TargetDown` 一起报。
 
-## 5. 加 target / 加规则
+## 5. 加 target / 加规则（改完不用重启）
 
 ```bash
-# 1) 改清单（抓取）
-vim manifests/monitoring/20-prometheus-config.yaml
+# 1) 改清单：抓取配置（CM）和 Deployment 在同一个文件里
+vim manifests/monitoring/30-prometheus.yaml
 
 # 2) 应用
-kubectl apply -f manifests/monitoring/20-prometheus-config.yaml
+kubectl apply -f manifests/monitoring/30-prometheus.yaml
 
-# 3) 热加载（不用重启，前提是开了 --web.enable-lifecycle）
-curl -X POST http://10.98.134.245:9090/-/reload
+# 3) 什么都不用做，等 30~90 秒
+#    同 Pod 的 config-reloader sidecar 每 15s 比对 prometheus.yml + corp-rules.yml 的 md5，
+#    一变就 POST /-/reload。kubelet 把 CM 同步进容器要 30~60s，同步完 15s 内触发 reload。
 
-# 4) 确认规则数没少
-curl -s http://10.98.134.245:9090/api/v1/rules | jq '[.data.groups[].rules[]] | length'
+# 4) 确认真的生效（见 5.3，不能靠 grep 注释）
+kubectl -n monitoring logs deploy/prometheus -c config-reloader --tail=5
+#   期望：2026-12-15T04:20:43Z config changed -> reload:   HTTP/1.1 200 OK
 ```
 
-**关键**：reload 失败时 Prometheus 会保留旧配置，不会挂掉。所以每次 reload 后必须核对 §2 的第 2、3 项数字。
+### 5.1 为什么以前必须重启，现在不用
+
+ConfigMap 是 **atomic-writer** 方式挂载的：kubelet 更新时不改 `prometheus.yml` 本体，而是新建 `..2026_12_15_04_13_37.xxx/` 目录、把新内容写进去，再把 `..data` 这个软链**原子地**指过去。
+
+- Prometheus 内建 file watcher 监听的是 `prometheus.yml` **这个软链的 mtime**。软链本身没被替换 → **inotify 收不到任何事件**，改完 CM 它完全不知道。这是"改了配置却没生效"的真正原因，不是它不支持热加载。
+- 过去只能 `rollout restart`。而 Prometheus 是 `strategy: Recreate`（hostPath 单写者 + TSDB 有 `LOCK` 文件，滚动更新会出现两个 Pod 抢锁 → CrashLoop），所以**每次改一句规则都要中断抓取 30~60s**。
+
+现在补了 `config-reloader` sidecar 专门干这件事，它用的是 prometheus 镜像自带的 busybox（`md5sum`/`wget`/`sh`），不引入新镜像。
+
+### 5.2 什么情况才需要重启
+
+| 改动内容 | 要重启吗 | 说明 |
+| --- | --- | --- |
+| `prometheus.yml`（加 job、改 interval、加 relabel） | **不用** | 1 分钟内自动生效 |
+| `corp-rules.yml`（增删改告警规则） | **不用** | 同上，实测 30~75s |
+| Deployment 本体（镜像 / args / resources / volumeMounts / 副本数 / 探针） | **要** | `rollout restart deploy/prometheus`，Pod 会重建，抓取中断 30~60s |
+| 配置写错（YAML 语法崩了） | **不用** | reload 失败时 Prometheus **保留旧配置继续跑**，只是 `prometheus_config_last_reload_successful=0`，由 `PrometheusConfigReloadFailed` 告警兜住 |
+
+### 5.3 手动触发 + 验证（两个坑）
+
+```bash
+# 不想等 15s 就手动打一次
+kubectl -n monitoring exec deploy/prometheus -c prometheus -- \
+  wget -q -S -O /dev/null --post-data='' http://127.0.0.1:9090/-/reload
+# 期望第一行：HTTP/1.1 200 OK
+
+# 验证：查语义，不是查注释
+kubectl -n monitoring exec deploy/prometheus -c prometheus -- \
+  wget -qO- http://127.0.0.1:9090/api/v1/status/config | grep -o '你新加的job名'
+```
+
+> ⚠️ **坑 1：必须在 Pod 内打 `127.0.0.1:9090`。** 从宿主机 `curl` 集群 ClusterIP 经常不通，`kubectl port-forward svc/prometheus` 实测也是 `Connection refused`，别在宿主上折腾。
+>
+> ⚠️ **坑 2：`/api/v1/status/config` 查不到注释。** 这个接口返回的是 Prometheus 把 YAML **解析后重新序列化**的内容，注释、缩进、键序全丢。用它验证注释会得到"reload 没生效"的假结论。要验证就加真实语义（临时加个 `- job_name: reload-probe` + `static_configs: []`，看它出不出来，验证完删掉）。
+>
+> ⚠️ **坑 3：`prometheus_config_last_reload_successful=1` 只说明"最后一次 reload 语法没问题"**，不代表新内容已经加载。真正的判据是 `/api/v1/status/config` 里能不能搜到新加的东西，或 `/api/v1/targets` / `/api/v1/rules` 的计数变化。
 
 ## 6. 规则编写约定（避免告警噪音）
 
