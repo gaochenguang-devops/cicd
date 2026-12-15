@@ -6,7 +6,7 @@ env: [all]
 version: 2.15.4
 status: active
 owner: Morning
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # harbor
@@ -18,7 +18,7 @@ updated: 2026-12-14
 | 项 | 值 |
 |---|---|
 | 当前版本 | v2.15.4（chart `harbor-1.19.4`） |
-| 部署清单 | `manifests/harbor/` |
+| 部署清单 | `manifests/harbor/`（`helm/` 为 2026-12-15 从运行中 release 反查还原的 chart 1.19.4 + values + 运行态清单） |
 | 依赖 | 内置 PostgreSQL、Valkey、Trivy（均为 StatefulSet）；PVC `harbor-registry-pvc` 30Gi |
 | 备份覆盖 | 见 `10-平台基础/backup/08-设计/全栈备份与恢复方案.md` |
 
@@ -55,6 +55,7 @@ updated: 2026-12-14
 ### 运维（10-运维/）
 
 - [harbor-运维手册](10-运维/harbor-运维手册.md) — 各组件定位、GC 与项目配额、拉取能力验证、registry 容量
+- [helm 部署物](../../../manifests/harbor/helm/README.md) — chart 目录丢失后从 release 反查还原的三件套（values / rendered / tgz），含重建命令与随机 Secret 覆盖步骤
 
 ## 缺口
 

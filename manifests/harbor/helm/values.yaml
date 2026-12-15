@@ -1,0 +1,47 @@
+core:
+  replicas: 1
+database:
+  type: internal
+expose:
+  nodePort:
+    name: harbor
+    ports:
+      http:
+        nodePort: 30090
+        port: 80
+  tls:
+    enabled: false
+  type: nodePort
+externalURL: http://192.168.200.12:30090
+# 管理员口令不落盘：部署时用 --set harborAdminPassword="__HARBOR_ADMIN_PASS__" 注入
+# （ssh_exec.py 上传脚本前会把占位符替换成 .env 里的真值，仓库里不留明文）
+jobservice:
+  replicas: 1
+notary:
+  enabled: false
+persistence:
+  enabled: true
+  persistentVolumeClaim:
+    database:
+      existingClaim: harbor-database-pvc
+    jobservice:
+      jobLog:
+        existingClaim: harbor-joblog-pvc
+    registry:
+      existingClaim: harbor-registry-pvc
+  resourcePolicy: keep
+portal:
+  replicas: 1
+redis:
+  type: internal
+registry:
+  replicas: 1
+trivy:
+  dbRepository:
+  - 192.168.200.12:30090/trivy/trivy-db
+  enabled: true
+  insecure: true
+  javaDBRepository:
+  - 192.168.200.12:30090/trivy/trivy-java-db
+  skipJavaDBUpdate: false
+  skipUpdate: false
