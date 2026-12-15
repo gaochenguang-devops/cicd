@@ -1,0 +1,19 @@
+# 80 端口一律 301 跳到 https（等价旧 nginx 各 server 块的 80 → 443 跳转）
+# 注意：业务 HTTPRoute 必须声明 sectionName: https，否则会同时挂到 http listener 上，
+# 导致该域名的 80 请求被业务处理而不是跳转（迁移时踩过，见 06-排障）
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: http-to-https
+  namespace: gateway
+spec:
+  parentRefs:
+    - name: corp
+      namespace: gateway
+      sectionName: http
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301

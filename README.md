@@ -1,6 +1,6 @@
 # 单节点云原生 CI/CD 与可观测平台
 
-一台 Rocky Linux 单机上的完整云原生平台：kubeadm 拉起 Kubernetes v1.32，其上叠 **CI/CD（GitLab + Jenkins + Harbor + SonarQube + Artifactory + Nexus + ArgoCD + Argo Rollouts）、身份基座（OpenLDAP + Keycloak）、可观测（指标 Prometheus + Thanos + Grafana、日志 ELK、链路 OTel Collector + Jaeger）、服务网格（Istio）、入口与证书（MetalLB + nginx 网关 + ingress-nginx + cert-manager）、存储（Longhorn）、集群管理（Rancher）**，以及一套三语言微服务用于端到端验证。
+一台 Rocky Linux 单机上的完整云原生平台：kubeadm 拉起 Kubernetes v1.32，其上叠 **CI/CD（GitLab + Jenkins + Harbor + SonarQube + Artifactory + Nexus + ArgoCD + Argo Rollouts）、身份基座（OpenLDAP + Keycloak）、可观测（指标 Prometheus + Thanos + Grafana、日志 ELK、链路 OTel Collector + Jaeger）、服务网格（Istio）、入口与证书（MetalLB + Gateway API/Istio + ingress-nginx + cert-manager）、存储（Longhorn）、集群管理（Rancher）**，以及一套三语言微服务用于端到端验证。
 
 本文件是**现状总览**，数字均为现场实测（`kubectl` / `curl` / API 查询），不是设计目标。第 1 节与第 9 节为 2026-12-14 复测，其余章节为 2026-12-10 基线。目录与文档索引覆盖仓库全量内容。逐篇操作手册见 [`docs/README.md`](docs/README.md)。
 
@@ -38,7 +38,7 @@
 | Service | **89 个 ClusterIP + 3 个 LoadBalancer，0 个 NodePort**（2026-12-12 全部收敛） |
 | CPU 请求 / 限制 | 11.46 核（71%） / 68.1 核（425%，严重超卖） |
 | 内存请求 / 限制 | 20.1 GiB（56%） / 62.0 GiB（173%） |
-| 入口域名 | **19 个** `*.corp.local` 全部经 nginx 网关（VIP `192.168.200.210`），按 `gateway/expected-status.tsv` 逐条回归 |
+| 入口域名 | **19 个** `*.corp.local` 全部经 `Gateway/corp`（K8s Gateway API + Istio，VIP `192.168.200.210`），按 `551-verify-gateway-api.sh` 逐条回归 |
 | 镜像仓库 | Harbor `library` 34 个仓库、`trivy` 2 个；另有 Artifactory / Nexus 存制品与依赖 |
 | Git 仓库 | GitLab 4 个项目 / 16 个账号 |
 | 账号目录 | OpenLDAP 12 个人员条目（10 个 `uid=` + 2 个 `cn=`）、5 个组 |
@@ -66,7 +66,7 @@
 2. **信任内部 CA**：导入仓库根目录的 `corp-ca.crt`（`CORP Internal CA`）。
 3. 浏览器访问 `https://gitlab.corp.local`，点「Keycloak 统一登录」。
 
-完整步骤（Windows 证书导入、Host 头校验、421 排障）见 [`docs/20-入口与安全/gateway/08-设计/访问层与证书.md`](docs/20-入口与安全/gateway/08-设计/访问层与证书.md) 第 7 节。
+完整步骤（Windows 证书导入、Host 头校验、404 排障）见 [`docs/20-入口与安全/gateway/08-设计/访问层与证书.md`](docs/20-入口与安全/gateway/08-设计/访问层与证书.md) 第 7 节；入口迁移期的 7 个坑见 [`GatewayAPI-迁移排障.md`](docs/20-入口与安全/gateway/06-排障/GatewayAPI-迁移排障.md)。
 
 ### 2.2 本机跑命令
 
@@ -76,7 +76,7 @@ cp .env.example .env        # 填真实值；.env 已被 .gitignore 忽略
 
 python scripts\tools\ssh_exec.py --ping                        # 连通性
 python scripts\tools\ssh_exec.py "kubectl get nodes; kubectl get pods -A | tail -5"
-python scripts\tools\ssh_exec.py --script scripts\gateway\422-verify-routes.sh --timeout 180
+python scripts\tools\ssh_exec.py --script scripts\gateway\551-verify-gateway-api.sh --timeout 180
 ```
 
 - `--script` 执行的脚本里若有 `__VAR__` 占位，`ssh_exec.py` 会**先按 `.env` 渲染再上传**，不需要手工替换。
@@ -86,9 +86,9 @@ python scripts\tools\ssh_exec.py --script scripts\gateway\422-verify-routes.sh -
 
 ```powershell
 # ① 入口：19 个域名逐条比对基线 + 老 NodePort 端口是否真的关了 + Service 类型统计
-python scripts\tools\ssh_exec.py --script scripts\gateway\447-verify-no-nodeport.sh --timeout 240
-#    看到什么算成功：19 站每行结尾都是 OK；10 个老端口都写「已关闭」；
-#                  最后写「已无 NodePort 类型服务  89 ClusterIP  3 LoadBalancer」
+python scripts\tools\ssh_exec.py --script scripts\gateway\551-verify-gateway-api.sh --timeout 240
+#    看到什么算成功：19 站每行结尾都没有 ★；Gateway 三态全 True；
+#                  最后「已无 NodePort 类型服务」且仓库与线上 diff 为空
 
 # ② 监控：target 数 / 告警条数 / 看板数（Prometheus 只有 ClusterIP，所以在服务器上直连）
 python scripts\tools\ssh_exec.py --script scripts\monitoring\730-quick-stat.sh --timeout 120
@@ -132,7 +132,7 @@ python scripts\tools\ssh_exec.py --script scripts\otel-demo\10-checkout-smoke.sh
 │ Prometheus → Thanos(MinIO)     │   │ MetalLB VIP 池          │
 │  ELK（日志） Jaeger（链路）     │   │  .200 istio-ingress     │
 │ OTel Collector（DaemonSet）     │   │  .201 ingress-nginx     │
-│ Grafana（12 看板，5 全局变量）   │   │  .210 nginx 网关（主入口）│
+│ Grafana（12 看板，5 全局变量）   │   │  .210 GW API（主入口）   │
 │ Alertmanager → aiops/钉钉/微信  │   │ cert-manager + 内部 CA   │
 └────────────────────────────────┘   └────────────────────────┘
 ```
@@ -167,7 +167,7 @@ python scripts\tools\ssh_exec.py --script scripts\otel-demo\10-checkout-smoke.sh
 | maven-demo | K8s `ns dev-app` / `test-app` / `prod-app` | 经 Istio ingressgateway（VIP `192.168.200.200`） | 1 / 1 / 2 |
 | otel-demo | K8s `ns otel-demo` | 仅集群内 ClusterIP `api-gateway:8080`（无对外域名） | api-gateway/order/payment/redis = 4 |
 | MetalLB v0.14.9 | K8s `ns metallb-system` | VIP 池 `192.168.200.200-215` | controller + speaker = 2 |
-| gateway（nginx 1.27） | K8s `ns gateway` | VIP `:80/443` | 2 |
+| **Gateway API v1.2.1 + Istio 1.31.5** | K8s `ns gateway`（`Gateway/corp`，Istio 自动派生 `corp-istio`） | VIP `192.168.200.210:80/443` | corp-istio 1 + auth-proxy 2 |
 | ingress-nginx v1.15.1 | K8s `ns ingress-nginx` | VIP `192.168.200.201` | 1 |
 | cert-manager v1.21.3 | K8s `ns cert-manager` | — | 3 |
 | Istio 1.31.5 | K8s `ns istio-system` | VIP `192.168.200.200` | istiod + ingressgateway = 2 |
@@ -246,46 +246,49 @@ Grafana 里只剩两个数据源：`Thanos`（指标）和 `Elasticsearch`（日
 
 ### 4.1 统一 HTTPS 入口（日常走这里）
 
-入口 = MetalLB VIP `192.168.200.210` + `ns gateway` nginx + 内部 CA 通配符证书（`CN=gateway.corp.local`，SAN 含 `*.corp.local` 与 10 个显式域名，2029-03-01 到期）。路由由 ConfigMap `gateway/gateway-nginx-conf` 的 `set $backend <ClusterIP>` 静态指定（不用 DNS，避开宿主代理污染）。
+入口 = MetalLB VIP `192.168.200.210` + **`Gateway/corp`（K8s 官方 Gateway API v1.2.1，Istio 1.31.5 实现）** + 内部 CA 通配符证书（`CN=gateway.corp.local`，SAN 含 `*.corp.local`，2029-03 到期）。路由由 19 条 `HTTPRoute` 声明，`backendRef` 写 Service 名，由控制面解析 Endpoints（不再硬编码 ClusterIP）。6 个无认证能力的站点经独立 `auth-proxy`（nginx）叠 Basic Auth。
 
-**19 个域名全部在这一个网关上**，包括以前走 ingress-nginx 的 `longhorn.corp.local`（2026-12-13 收敛）。下表的「实测」列是 2026-12-14 的 `447-verify-no-nodeport.sh` 结果。
+> 2026-12-15 迁移完成：`.210` 的响应头已是 `server: istio-envoy`，旧 nginx 方案缩容到 0（Service 挪到 `.213`）仅留回滚。清单在 [`manifests/gateway-api/`](manifests/gateway-api/)，设计与踩坑见 [`GatewayAPI-迁移设计与决策.md`](docs/20-入口与安全/gateway/08-设计/GatewayAPI-迁移设计与决策.md)。
 
-| 系统 | 域名 | 后端（ClusterIP 服务） | 实测 |
+**19 个域名全部在这一个入口上**，包括以前走 ingress-nginx 的 `longhorn.corp.local`（2026-12-13 收敛）。下表「实测」列是 2026-12-15 的 `551-verify-gateway-api.sh` 结果。
+
+| 系统 | 域名 | 后端（ns/svc:port） | 实测 |
 | --- | --- | --- | --- |
-| GitLab | `gitlab.corp.local` | 宿主 `192.168.200.12:80`（经 `gitlab-host`） | 302 → 登录页 |
-| Jenkins | `jenkins.corp.local` | `jenkins:80` → 8080 | 403（匿名禁访，正常） |
-| Harbor | `harbor.corp.local` | `harbor:80` → 8080 | 200 |
-| SonarQube | `sonar.corp.local` | `sonarqube:9000` | 200 |
-| Artifactory | `artifactory.corp.local` | `artifactory-router:8082` | 200 |
-| ArgoCD | `argocd.corp.local` | `argocd-server:80` | 200 |
-| Keycloak | `keycloak.corp.local` | `keycloak:80` → 8080 | 302 → realm 登录 |
-| phpLDAPadmin | `ldapadmin.corp.local` | 宿主 `:8090`（经 `ldapadmin-host`） | 200 |
-| OpenProject | `openproject.corp.local` | `openproject-web:80` → 8080 | 302 → /login |
-| Nexus | `nexus.corp.local` | `nexus:8081` | 200 |
-| Rancher | `rancher.corp.local` | `rancher:443`（https，`proxy_ssl_server_name on`） | 200（API root） |
-| Jaeger | `jaeger.corp.local` | `jaeger:16686` | 200 |
-| Kiali | `kiali.corp.local` | `kiali:20001` | 401（Basic Auth `monitoring`） |
-| Prometheus | `prometheus.corp.local` | `prometheus:9090` | 401（Basic Auth `monitoring`） |
-| Alertmanager | `alertmanager.corp.local` | `alertmanager:9093` | 401（同上） |
-| Thanos | `thanos.corp.local` | `thanos-query:10902` | 401（同上） |
-| Grafana | `grafana.corp.local` | `grafana:3000` | 302（不叠 Basic，Grafana 自己登录） |
-| Kibana | `kibana.corp.local` | `kibana:5601` | 401（Basic Auth） |
-| Longhorn | `longhorn.corp.local` | `longhorn-frontend:80` | 401（Basic Auth，Longhorn UI 本身无登录） |
+| GitLab | `gitlab.corp.local` | `gateway/gitlab-host:80`（指宿主 192.168.200.12） | 302 → 登录页 |
+| Jenkins | `jenkins.corp.local` | `jenkins/jenkins:80` → 8080 | 403（匿名禁访，正常） |
+| Harbor | `harbor.corp.local` | `harbor/harbor:80` → 8080 | 200 |
+| SonarQube | `sonar.corp.local` | `sonar/sonarqube:9000` | 200 |
+| Artifactory | `artifactory.corp.local` | `artifactory/artifactory-router:8082` | 200 |
+| ArgoCD | `argocd.corp.local` | `argocd/argocd-server:80` | 200 |
+| Keycloak | `keycloak.corp.local` | `keycloak/keycloak:80` → 8080 | 302 → realm 登录 |
+| phpLDAPadmin | `ldapadmin.corp.local` | `gateway/ldapadmin-host:8090`（指宿主） | 200 |
+| OpenProject | `openproject.corp.local` | `openproject/openproject-web:80` → 8080 | 302 → /login |
+| Nexus | `nexus.corp.local` | `nexus/nexus:8081` | 200 |
+| Rancher | `rancher.corp.local` | `cattle-system/rancher:443`（https，经 auth-proxy TLS 转发） | 200（API root） |
+| Jaeger | `jaeger.corp.local` | `tracing/jaeger-ui:16686` | 200 |
+| Kiali | `kiali.corp.local` | `istio-system/kiali:20001` | 401（Basic Auth `monitoring`） |
+| Prometheus | `prometheus.corp.local` | `monitoring/prometheus:9090` | 401（Basic Auth `monitoring`） |
+| Alertmanager | `alertmanager.corp.local` | `monitoring/alertmanager:9093` | 401（同上） |
+| Thanos | `thanos.corp.local` | `monitoring/thanos-query:10902` | 401（同上） |
+| Grafana | `grafana.corp.local` | `monitoring/grafana:3000` | 302（不叠 Basic，Grafana 自己登录） |
+| Kibana | `kibana.corp.local` | `elk/kibana:5601` | 401（Basic Auth） |
+| Longhorn | `longhorn.corp.local` | `longhorn-system/longhorn-frontend:80` | 401（Basic Auth，Longhorn UI 本身无登录） |
 
-401 不是故障——是网关对监控类域名做的统一 Basic Auth，用户名 `monitoring`，口令在 `.env` 的 `GATEWAY_BASIC_PASS`。
+401 不是故障——是 `auth-proxy` 对监控类域名做的统一 Basic Auth，用户名 `monitoring`，口令在 `.env` 的 `GATEWAY_BASIC_PASS`。
 
-**改网关配置的唯一正确姿势**（2026-12-13 起，仓库与集群不再漂移）：
+**改入口的唯一正确姿势**（仓库是唯一源）：
 
 ```bash
-# 1. 只改仓库里的 gateway/nginx.conf（19 个 server 段）
-# 2. 提交后按下面发布，脚本会自己生成 CM 段、校验、热重载、回归、失败回滚
-python scripts\tools\ssh_exec.py --script scripts\gateway\448-gen-configmap.sh   # 由 nginx.conf 生成 CM 片段
-python scripts\gateway\440-deploy-gateway.ps1                                     # 发布 + 回归 + 回滚
-# 3. 怀疑有人手改过集群 CM 时
-python scripts\tools\ssh_exec.py --script gateway\drift-check.sh                  # 有漂移 exit 1
+# 1. 只改仓库 manifests/gateway-api/ 下的清单（19 条路由分 31-公开 / 32-认证 两个文件）
+# 2. 看差异，确认只动你要动的那几行
+kubectl diff -f manifests/gateway-api/31-routes-public.yaml
+# 3. 发布 + 19 站回归
+python scripts\tools\ssh_exec.py --script scripts\gateway\550-apply-gateway-api.sh --timeout 300
+python scripts\tools\ssh_exec.py --script scripts\gateway\551-verify-gateway-api.sh --timeout 300
 ```
 
-> 不要 `kubectl -n gateway apply` 仓库里的 `manifests/gateway/20-nginx-config.yaml`——它是 `448-gen-configmap.sh` 的**产物**，手改产物或手改集群 CM 都会在下次发布被覆盖，且 `drift-check.sh` 会报漂移。
+> 路由改动**热生效**（xDS 推送，5–15 秒），不需要重启任何 Pod；只有改 `auth-proxy` 的 ConfigMap 才要 `rollout restart deploy/auth-proxy`。
+> `manifests/gateway/` 是旧 nginx 方案，**已停用**，只用于回滚（`scripts/gateway/552-rollback-gateway-api.sh`）。
 
 ### 4.2 NodePort 已全部关闭（2026-12-12 收敛）
 
@@ -304,7 +307,7 @@ python scripts\tools\ssh_exec.py --script gateway\drift-check.sh                
 | --- | --- | --- |
 | `192.168.200.200` | istio-ingressgateway | 服务网格入口（maven-demo 灰度） |
 | `192.168.200.201` | ingress-nginx | Ingress 类资源（当前无业务域名） |
-| `192.168.200.210` | gateway | **主入口，19 个域名** |
+| `192.168.200.210` | `Gateway/corp`（`corp-istio`） | **主入口，19 个域名** |
 
 为什么不留 NodePort 应急：NodePort 暴露 30000-32767 全段，绕过网关的 TLS、Basic Auth、Host 白名单，之前「ES 匿名可删索引」和一批扫描告警就是这么来的。应急请用 `port-forward`——它只在 SSH 会话内生效，断开自动回收。
 
@@ -312,7 +315,7 @@ python scripts\tools\ssh_exec.py --script gateway\drift-check.sh                
 
 | 归属 | 隐式 nodePort | 从 `192.168.200.12:<port>` 实测 |
 | --- | --- | --- |
-| `gateway` | 31843（80）/ 32636（443） | 301 / 421（**通了**，421 是 Host 不匹配） |
+| `corp-istio`（旧 `gateway` 已 scale 0，svc 在 `.213`） | 以 `kubectl -n gateway get svc corp-istio -o yaml` 为准 | 301 / 404（404 = Host 不匹配） |
 | `ingress-nginx` | 30780 / 30443 / 31972 | 404 / 404 / — |
 | `istio-ingressgateway` | 31738 / 32092 / 30959 | 404 / 拒绝 / 404 |
 
@@ -330,7 +333,7 @@ python scripts\tools\ssh_exec.py --script gateway\drift-check.sh                
 | 8095 | AI 研判网关（`aiops-gateway`） | **当前无监听**，见 [11. 已知缺口](#11-已知缺口) |
 | .200 | MetalLB → istio-ingressgateway | 服务网格入口 |
 | .201 | MetalLB → ingress-nginx | Ingress 类入口（Longhorn） |
-| .210 | MetalLB → gateway | **主入口，19 个域名** |
+| .210 | MetalLB → `corp-istio`（`Gateway/corp`） | **主入口，19 个域名** |
 
 ---
 
@@ -422,7 +425,7 @@ python scripts\secrets\scan.py                        # 泄露扫描：SECRET �
 | Sonar 令牌 | GitLab 变量 `SONAR_TOKEN` + Jenkins 凭据 `sonar-token` |
 | GitLab PAT | GitLab 变量 `GITLAB_PAT` + Jenkins 凭据 `gitlab-pat` + ArgoCD repo 凭据（`repo-demo-maven` / `repo-podinfo` / `gitlab-repo-creds`） |
 | Grafana admin | Secret `monitoring/grafana-admin` → `kubectl -n monitoring rollout restart deploy/grafana`（env 注入，改完必须重启） |
-| 网关 Basic Auth | 改 `ns gateway` 的 `gateway-basic-auth` → `rollout restart deploy/gateway` |
+| 入口 Basic Auth | 改 `ns gateway` 的 `gateway-basic-auth` → `rollout restart deploy/auth-proxy`（Gateway 与 19 条路由都不用动） |
 | LDAP admin 口令 | `ns keycloak` 的 LDAP 联邦凭据 + Artifactory LDAP 配置 + `scripts/ldap/*` 的 `.env` |
 
 完整台账（三处凭据全量审计、待收敛动作、轮换 SOP）见 [`CI凭据治理.md`](docs/30-交付流水线/jenkins/07-配置/CI凭据治理.md)。
@@ -440,7 +443,7 @@ python scripts\secrets\scan.py                        # 泄露扫描：SECRET �
 | `docs/` | 全部文档：00-规范 + 10~70 各域，27 个产品单元，217 篇正文 | 否 |
 | `scripts/` | 运维脚本：38 个产品分组 / 682 个 + 索引 | **是**（本地执行） |
 | `manifests/` | K8s 清单：19 个产品子目录 + `_archive/`（已下线对象） | **是**（apply / 部署脚本） |
-| `gateway/` | 网关**源**：`nginx.conf`（唯一可手改）、发布与漂移检查脚本、回归基线 | **是**（生成 ConfigMap 的源） |
+| `gateway/` | **已停用**的旧 nginx 入口源（`nginx.conf` + 旧发布/漂移脚本 + 回归基线），仅回滚用。现行入口 = `manifests/gateway-api/` | 否（副本已为 0） |
 | `pipeline/` | CI/CD 配置与模板：Jenkins 共享库、示例工程、GitLab overlay、脚手架 | 否（**push 到 GitLab 才生效**） |
 | `apps/` | 应用源码：`otel-demo/` 三语言微服务 | 否（构建镜像用） |
 | `artifacts/` | 已下载的制品包（验收样本） | 否 |
@@ -456,7 +459,7 @@ cicd/
 ├── scripts/                      38 个产品目录 / 680 个脚本 + README 索引
 ├── manifests/                    19 个产品清单 + README + _archive/
 │   └── kustomize/                base + overlays{dev,test,staging,prod}（灰度实验，非现役）
-├── gateway/                      nginx.conf（唯一源）+ apply.sh + drift-check.sh + expected-status.tsv
+├── gateway/                      【已停用】旧 nginx 入口源，仅回滚用
 ├── pipeline/
 │   ├── jenkins/                  shared-library / demo-maven / hello-nexus
 │   ├── gitlab-overlay/           .gitlab-ci.yml、ci/publish-artifact.sh、sonar-project.properties
@@ -472,7 +475,8 @@ cicd/
 | 分类 | 文档 | 一句话 |
 | --- | --- | --- |
 | 索引 | [`docs/README.md`](docs/README.md) | 7 个域、27 个产品单元、三张索引表（按服务/按环境/按类型）+ 审计记录 |
-| 20-入口与安全 | [`访问层与证书.md`](docs/20-入口与安全/gateway/08-设计/访问层与证书.md) | VIP + 内部 CA + nginx 网关，域名路由与客户端接入 |
+| 20-入口与安全 | [`GatewayAPI-迁移设计与决策.md`](docs/20-入口与安全/gateway/08-设计/GatewayAPI-迁移设计与决策.md) | 为什么从 nginx 换到 Gateway API、为什么选 Istio、认证为什么抽 auth-proxy |
+| 20-入口与安全 | [`访问层与证书.md`](docs/20-入口与安全/gateway/08-设计/访问层与证书.md) | VIP + 内部 CA + 19 域名，客户端接入与证书轮换 |
 | 10-平台基础 | [`CI-CD网络流量.md`](docs/10-平台基础/network/08-设计/CI-CD网络流量.md) | 一次 push 的 9 步链路与四层网络走向，排障五步 |
 | 30-交付流水线 | [`CI-CD流水线.md`](docs/30-交付流水线/jenkins/08-设计/CI-CD流水线.md) | 4 个 stage 每一跳做什么、清单与踩坑 |
 | 30-交付流水线 | [`GitOps与ArgoCD.md`](docs/30-交付流水线/argocd/08-设计/GitOps与ArgoCD.md) | `main`/`deploy` 分支模型、门禁、并发保护、回滚 |
@@ -521,7 +525,7 @@ cicd/
 | `istio/` | 12 | istiod、ingressgateway、PeerAuth、VirtualService、DestinationRule |
 | `kustomize/` | 9 | base + overlays，Argo Rollouts 灰度实验，**非现役** |
 | `argocd/` `argocd-zh/` | 5 / 3 | 安装与 app 定义；中文代理覆盖层 |
-| `elk/` `gateway/` | 5 / 4 | ES/Kibana/Filebeat/Logstash；网关 CM、Deployment、CoreDNS 区 |
+| `elk/` `gateway-api/` | 5 / 6 | ES/Kibana/Filebeat/Logstash；Gateway + auth-proxy + 3 个路由文件 + CRD（`gateway/` 旧 nginx 已停用） |
 | `hpa/` `openproject/` `tracing/` | 3 / 3 / 3 | 扩缩容、OpenProject、Jaeger |
 | `artifactory/` `keycloak/` `nexus/` `sonar/` | 各 2 | 组件基础清单 |
 | `harbor/` `infra/` `otel-sidecar/` | 各 1 | Harbor values、基础设施杂项、OTel sidecar 模板 |
@@ -538,7 +542,7 @@ cicd/
 - `apps/otel-demo/`：34 个文件。`api-gateway`（Go + `otelhttp`）、`order-service`（Java + `opentelemetry-javaagent.jar`）、`payment-service`（Python 自动埋点）、`loadgen/load.py`、`k8s/`（namespace/redis/payment/order/api-gateway 五段）。
 - `pipeline/jenkins/`：1360 个文件。`demo-maven/`（Maven 工程 + `Jenkinsfile` 12 阶段 + `helm/maven-demo` chart）、`hello-nexus/`（1312 文件，早期 Nexus 链路验证，查历史用）、`shared-library/`（`vars/` 12 个阶段步骤）。
 - `pipeline/gitlab-overlay/`：`.gitlab-ci.yml`、`ci/publish-artifact.sh`、`sonar-project.properties`——要 push 到 GitLab 项目仓库才生效，MR 流水线靠这套。
-- `gateway/`：`nginx.conf` 是 19 个域名的唯一源，`manifests/gateway/20-nginx-config.yaml` 由它生成（`scripts/gateway/448-gen-configmap.sh`）。**改入口配置只改这里，不要手改集群 ConfigMap。**
+- `gateway/`（**已停用**）：旧 nginx 方案的源，副本 0，仅回滚用。**现行入口在 `manifests/gateway-api/`**（`10-gateway.yaml` + `20-auth-proxy.yaml` + `30/31/32` 三个路由文件），改入口只改那里，改完 `kubectl diff` 应为空。
 ## 8. 日常运维
 
 ### 8.1 发版（Jenkins 主链路）
@@ -565,7 +569,7 @@ python scripts\tools\ssh_exec.py "kubectl get nodes"
 python scripts\tools\ssh_exec.py --script scripts\monitoring\730-quick-stat.sh --timeout 120
 
 # 入口：19 个域名逐条比对基线 + 老 NodePort 是否真关 + Service 类型统计
-python scripts\tools\ssh_exec.py --script scripts\gateway\447-verify-no-nodeport.sh --timeout 240
+python scripts\tools\ssh_exec.py --script scripts\gateway\551-verify-gateway-api.sh --timeout 240
 
 # 业务可用性 + 真实 trace（otel-demo 只有 ClusterIP，必须走脚本，不要直接 curl 端口）
 python scripts\tools\ssh_exec.py --script scripts\otel-demo\10-checkout-smoke.sh --timeout 120
@@ -593,7 +597,7 @@ python scripts\tools\ssh_exec.py --script scripts\ci\600-audit-credentials.sh --
 | Jenkins | 主构建出口中断，ArgoCD 链路可兜底 |
 | Prometheus | 看板与告警全瞎；Grafana 数据源报错 |
 | Alertmanager | 规则仍在评估，但告警发不出去 |
-| 网关（gateway） | 19 个域名全断；已无 NodePort 可绕，只能用 `kubectl port-forward` 临时进 |
+| 入口（`Gateway/corp` → `corp-istio`） | 19 个域名全断；已无 NodePort 可绕，只能用 `kubectl port-forward` 临时进 |
 | Istio istiod | 已有 sidecar 保持最后配置，新 Pod 注入失败 |
 
 一句话：**LDAP/Keycloak 是「人」的单点，Harbor 是「镜像」的单点，GitLab 是「变更」的单点，gateway 是「入口」的单点**。

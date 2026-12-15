@@ -1,0 +1,211 @@
+# 认证中间件：网关侧 Basic Auth（替代旧 nginx gateway 的 auth_basic 段）
+#
+# 为什么需要它：Gateway API 标准能力里没有 Basic Auth；Istio 1.31 的 Envoy 虽然编入了
+# envoy.filters.http.basic_auth，但其 proto 不支持 per-route/per-vhost 关闭（无 disabled 字段），
+# 一旦注入就作用于全部 vhost，会把不认证的站点也拦掉。详见
+# docs/20-入口与安全/gateway/06-排障/GatewayAPI-迁移排障.md
+#
+# 设计：只服务 6 个自认证能力缺失的站点（longhorn/prometheus/alertmanager/thanos/kibana/kiali），
+# 外加 rancher 的 https 上游转发（Gateway API standard 无 BackendTLSPolicy）。
+# 入口与路由仍由 Gateway/corp 负责，本组件不监听 443、不持有证书、不是入口。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: auth-proxy-conf
+  namespace: gateway
+data:
+  nginx.conf: |
+    worker_processes auto;
+    error_log /var/log/nginx/error.log warn;
+    pid /tmp/nginx.pid;
+    events { worker_connections 1024; }
+    http {
+      map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+      include /etc/nginx/mime.types;
+      default_type application/octet-stream;
+      log_format main '$remote_addr - $remote_user [$time_local] "$host" "$request" $status $body_bytes_sent';
+      access_log /var/log/nginx/access.log main;
+      sendfile on;
+      keepalive_timeout 300;
+      client_max_body_size 1g;
+      proxy_http_version 1.1;
+      proxy_buffering off;
+      proxy_connect_timeout 10s;
+      proxy_read_timeout 300s;
+      proxy_send_timeout 300s;
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto https;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection $connection_upgrade;
+      resolver 10.96.0.10 valid=10s ipv6=off;
+
+      server {
+        listen 80 default_server;
+        server_name _;
+        return 404;
+      }
+      server {
+        listen 80;
+        server_name longhorn.corp.local;
+        auth_basic "corp longhorn";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        location = /healthz { auth_basic off; access_log off; return 200 "ok\n"; }
+        location / { set $up "longhorn-frontend.longhorn-system.svc.cluster.local:80"; proxy_pass http://$up; }
+      }
+      server {
+        listen 80;
+        server_name prometheus.corp.local;
+        auth_basic "corp monitoring";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        location = /healthz { auth_basic off; access_log off; return 200 "ok\n"; }
+        location / { set $up "prometheus.monitoring.svc.cluster.local:9090"; proxy_pass http://$up; }
+      }
+      server {
+        listen 80;
+        server_name alertmanager.corp.local;
+        auth_basic "corp monitoring";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        location = /healthz { auth_basic off; access_log off; return 200 "ok\n"; }
+        location / { set $up "alertmanager.monitoring.svc.cluster.local:9093"; proxy_pass http://$up; }
+      }
+      server {
+        listen 80;
+        server_name thanos.corp.local;
+        auth_basic "corp monitoring";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        location = /healthz { auth_basic off; access_log off; return 200 "ok\n"; }
+        location / { set $up "thanos-query.monitoring.svc.cluster.local:10902"; proxy_pass http://$up; }
+      }
+      server {
+        listen 80;
+        server_name kibana.corp.local;
+        auth_basic "corp elk";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        location = /healthz { auth_basic off; access_log off; return 200 "ok\n"; }
+        location / { set $up "kibana.elk.svc.cluster.local:5601"; proxy_pass http://$up; }
+      }
+      server {
+        listen 80;
+        server_name kiali.corp.local;
+        auth_basic "corp kiali";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        location = /healthz { auth_basic off; access_log off; return 200 "ok\n"; }
+        location / { set $up "kiali.istio-system.svc.cluster.local:20001"; proxy_pass http://$up; }
+      }
+      # Rancher 上游是 https（Gateway API standard 无 BackendTLSPolicy，见迁移排障文档）
+      server {
+        listen 80;
+        server_name rancher.corp.local;
+        location / {
+          set $up "rancher.cattle-system.svc.cluster.local:443";
+          proxy_pass https://$up;
+          proxy_ssl_server_name off;
+          proxy_ssl_verify off;
+          proxy_read_timeout 300s;
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-proxy
+  namespace: gateway
+  labels:
+    app: auth-proxy
+    app.kubernetes.io/part-of: corp-entry
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: auth-proxy
+  template:
+    metadata:
+      labels:
+        app: auth-proxy
+        sidecar.istio.io/inject: "false"
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          # 探针走 TCP：kubelet 用 Pod IP 访问 /healthz 会命中 default_server 的 404
+          readinessProbe:
+            tcpSocket:
+              port: 80
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+            - name: auth
+              mountPath: /etc/nginx/auth
+              readOnly: true
+            - name: cache
+              mountPath: /var/cache/nginx
+      volumes:
+        - name: conf
+          configMap:
+            name: auth-proxy-conf
+        # 复用旧 gateway 的 htpasswd（apr1），不改密码、不改 Realm
+        - name: auth
+          secret:
+            secretName: gateway-basic-auth
+        - name: cache
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-proxy
+  namespace: gateway
+  labels:
+    app: auth-proxy
+    app.kubernetes.io/part-of: corp-entry
+spec:
+  selector:
+    app: auth-proxy
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+---
+# 跨命名空间 backendRef 必须显式授权：HTTPRoute 在各自 ns，Service 在 gateway
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-httproutes-to-auth-proxy
+  namespace: gateway
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: longhorn-system
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: monitoring
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: elk
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: istio-system
+  to:
+    - group: ""
+      kind: Service
+      name: auth-proxy

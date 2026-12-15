@@ -3,113 +3,117 @@ title: gateway 对接
 service: gateway
 type: interop
 env: [all]
-version: 1.27-alpine
+version: 1.2.1
 status: active
 owner: Morning
-updated: 2026-12-13
+updated: 2026-12-15
 paths:
-  - gateway/
-  - manifests/gateway/
+  - manifests/gateway-api/
+  - scripts/gateway/
 ---
 
 # gateway 对接
 
 ## 1 我在链路里的位置
 
-**L2 入口，全站唯一的外部入口。** 上游是浏览器，下游是 19 个后端（1 个是宿主进程）。
+**L2 入口，全站唯一的外部入口。** 上游是浏览器，下游是 19 个后端（2 个是宿主进程）。
 
 ```
-浏览器 ──► 192.168.200.210:443 ──► gateway(nginx 2 副本)
-                                      │ server_name 匹配
-                                      ├─► 17 个 ClusterIP（集群内产品）
-                                      └─► 2 个宿主端口（gitlab:80、ldapadmin:8090）
+浏览器 ──► 192.168.200.210:443 ──► Gateway/corp（corp-istio，istio-proxy）
+                                      │ HTTPRoute hostnames 匹配
+                                      ├─► 13 个后端直连（集群内 Service）
+                                      ├─► 6 个经 auth-proxy（Basic Auth）
+                                      └─► 2 个宿主后端（gitlab:80、ldapadmin:8090，经无 selector Service）
 ```
 
 ## 2 上下游
 
 | 方向 | 对象 | 契约 | 说明 |
 |---|---|---|---|
-| 上游 | 用户浏览器 | HTTPS 443，SNI | 自签证书，需信任或点继续 |
-| 上游 | CoreDNS | `*.corp.local → 192.168.200.210` | DNS 错则打不到我 |
-| 下游 | 19 个后端 | HTTP/HTTPS | 见第 3 节 |
+| 上游 | 用户浏览器 | HTTPS 443，SNI | 内部 CA 签发，客户端需信任 CA |
+| 上游 | CoreDNS / hosts | `*.corp.local → 192.168.200.210` | DNS 错则打不到我 |
+| 上游（控制面） | istiod | xDS | istiod 挂了我仍能用旧配置服务，但无法新增/修改路由 |
+| 上游（控制面） | MetalLB | VIP `192.168.200.210` | speaker 挂了我仍在，但 VIP 可能无 ARP 应答 |
+| 下游 | 19 个后端 | HTTP / HTTPS | 见第 3 节 |
 | 下游 | Keycloak | 间接（登录跳转必经我） | 回调 URI 必须与外部域名一致 |
-| 被监控 | Prometheus | 未直接抓 nginx 指标 | 缺口：可加 `nginx-prometheus-exporter` |
+| 被监控 | Prometheus | 未直接抓 corp-istio 指标 | 缺口：可抓 `:15020/stats/prometheus` |
 
-## 3 后端对照（实测 ClusterIP）
+## 3 后端对照
 
-| 域名 | 后端 | 协议 | Basic | 备注 |
+| 域名 | 后端（ns/svc:port） | 协议 | Basic | 备注 |
 |---|---|---|---|---|
-| gitlab | 192.168.200.12:80 | http | ✗ | 宿主 omnibus |
-| jenkins | 10.96.84.76:80 | http | ✗ | → 8080 |
-| harbor | 10.107.110.95:80 | http | ✗ | → 8080 |
-| sonar | 10.96.49.186:9000 | http | ✗ | — |
-| artifactory | 10.109.31.47:8082 | http | ✗ | router |
-| argocd | 10.101.14.25:80 | http | ✗ | — |
-| keycloak | 10.102.197.7:80 | http | ✗ | → 8080 |
-| ldapadmin | 192.168.200.12:8090 | http | ✗ | 宿主 podman |
-| longhorn | 10.97.68.0:80 | http | ✓ | — |
-| prometheus | 10.98.134.245:9090 | http | ✓ | — |
-| alertmanager | 10.103.87.112:9093 | http | ✓ | — |
-| thanos | 10.100.39.106:10902 | http | ✓ | query |
-| grafana | 10.106.157.157:3000 | http | ✗ | — |
-| kibana | 10.99.63.50:5601 | http | ✓ | — |
-| jaeger | 10.97.226.212:16686 | http | ✗ | — |
-| kiali | 10.100.193.35:20001 | http | ✓ | — |
-| rancher | 10.106.240.79:443 | **https** | ✗ | `proxy_ssl_server_name off` |
-| openproject | 10.100.174.45:80 | http | ✗ | — |
-| nexus | 10.109.163.229:8081 | http | ✗ | — |
+| gitlab | gateway/gitlab-host:80 | http | ✗ | 无 selector，Endpoint 指宿主 192.168.200.12:80 |
+| jenkins | jenkins/jenkins:80 | http | ✗ | → 容器 8080 |
+| harbor | harbor/harbor:80 | http | ✗ | → harbor nginx → core 8080 |
+| sonar | **sonar**/sonarqube:9000 | http | ✗ | ns 是 sonar，不是 sonarqube |
+| artifactory | artifactory/artifactory-router:8082 | http | ✗ | — |
+| argocd | argocd/argocd-server:80 | http | ✗ | — |
+| keycloak | keycloak/keycloak:80 | http | ✗ | — |
+| ldapadmin | gateway/ldapadmin-host:8090 | http | ✗ | 无 selector，Endpoint 指宿主 192.168.200.12:8090 |
+| longhorn | longhorn-system/longhorn-frontend:80 | http | ✓ | realm `corp longhorn` |
+| prometheus | monitoring/prometheus:9090 | http | ✓ | realm `corp monitoring` |
+| alertmanager | monitoring/alertmanager:9093 | http | ✓ | 同上 |
+| thanos | monitoring/thanos-query:10902 | http | ✓ | 同上 |
+| kibana | **elk**/kibana:5601 | http | ✓ | realm `corp elk` |
+| kiali | **istio-system**/kiali:20001 | http | ✓ | realm `corp kiali` |
+| grafana | monitoring/grafana:3000 | http | ✗ | Grafana 自身登录 |
+| jaeger | **tracing**/jaeger-ui:16686 | http | ✗ | — |
+| rancher | cattle-system/rancher:443 | **https** | ✗ | 经 auth-proxy 做 TLS 转发（`proxy_ssl_verify off`） |
+| openproject | openproject/openproject-web:80 | http | ✗ | — |
+| nexus | nexus/nexus:8081 | http | ✗ | — |
 
-**21 个 server 块**（含 1 个 80 跳转 + 1 个 default_server），实际对外 19 个域名。podinfo / webapp 已删除。
+> 所有认证站点在 HTTPRoute 里的 backendRef 都指向 `gateway/auth-proxy:80`，由它带 Basic Auth 再转发给真实后端。
 
-## 4 关键配置
+## 4 外部依赖（少一个就出问题）
 
-```nginx
-# 唯一的 https 上游（rancher 自签 443）
-server {
-    listen 443 ssl;
-    server_name rancher.corp.local;
-    set $backend 10.106.240.79:443;
-    location / {
-        proxy_pass https://$backend;
-        proxy_ssl_server_name off;          # 上游证书 CN 不匹配时必须关
-        proxy_set_header Host $host;
-    }
-}
-```
+| 依赖 | 用途 | 缺了会怎样 |
+|---|---|---|
+| `gateway/gateway-tls`（Secret） | listener 证书 | Gateway 报 `ResolvedRefs=False`，443 无法握手 |
+| `gateway/gateway-basic-auth`（Secret） | htpasswd | auth-proxy 启动失败，6 个认证站点 502 |
+| `GatewayClass: istio` | 实现绑定 | Gateway 不 Accepted，无 Service 无 VIP |
+| MetalLB `corp-pool` | VIP 分配 | `corp-istio` 停在 `<pending>` |
+| `ReferenceGrant: allow-httproutes-to-auth-proxy` | 跨 ns 引用 | 6 个认证站点 500 + `ResolvedRefs=False` |
+| CoreDNS `corp.hosts` | 集群内解析 | 集群内互相调域名会失败（外部浏览器不受影响） |
 
-三个必带 header：`Host`、`X-Forwarded-For`、`X-Forwarded-Proto https`。缺最后一个会让后端生成 `http://` 链接，浏览器直接拦。
-
-## 5 自检
+## 5 自检命令
 
 ```bash
-# ① 语法（改配置后第一步，必须）
-kubectl -n gateway exec deploy/gateway -- nginx -t
-# 看到什么算成功：test is successful
+# 入口身份（应返回 server: istio-envoy）
+curl -kI https://harbor.corp.local/ | grep -i ^server:
 
-# ② 已加载的配置里有没有你的域名
-kubectl -n gateway exec deploy/gateway -- nginx -T | grep -c server_name
-# 看到什么算成功：数字与预期一致（当前 21）
+# Gateway 状态
+kubectl -n gateway get gateway corp
+kubectl -n gateway get svc corp-istio -o wide
 
-# ③ 逐域名探活
-for d in gitlab jenkins harbor sonar artifactory argocd keycloak grafana jaeger rancher openproject nexus; do
-  printf '%-12s %s\n' "$d" "$(curl -k -o /dev/null -s -w '%{http_code}' https://$d.corp.local/)"; done
-# 看到什么算成功：200/302；502=后端死，000=gateway 死
+# 全部路由挂载情况
+kubectl get httproute -A
 
-# ④ 后端 IP 是否已过期
-kubectl -n gateway exec deploy/gateway -- sh -c \
-  "grep -oE '10\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+' /etc/nginx/nginx.conf | sort -u" | while read a; do
-    ip=${a%%:*}; kubectl get svc -A -o wide | grep -q "$ip" || echo "STALE $a"; done
-# 看到什么算成功：无 STALE 输出
+# 认证中间件
+kubectl -n gateway get deploy auth-proxy
+kubectl -n gateway exec deploy/auth-proxy -- cat /etc/nginx/auth/htpasswd | cut -d: -f1
 
-# ⑤ 证书有效期
-echo | openssl s_client -connect 192.168.200.210:443 -servername grafana.corp.local 2>/dev/null | openssl x509 -noout -dates
-# 看到什么算成功：notAfter 在未来
+# 一键回归 19 站
+GATEWAY_BASIC_PASS=__GATEWAY_BASIC_PASS__ bash scripts/gateway/551-verify-gateway-api.sh
 ```
 
-## 6 相关
+## 6 断了的症状对照
 
-- [gateway 说明](../01-说明/gateway-说明.md)
-- [流量走向与故障排查](../06-排障/流量走向与故障排查.md)
-- [访问层与证书](../08-设计/访问层与证书.md)
-- [入口与域名对接](../../../70-关联与对接/interop/07-配置/入口与域名对接.md)
-- [network 对接](../../../10-平台基础/network/09-对接/network-对接.md)
+| 现象 | 大概率原因 | 先看 |
+|---|---|---|
+| 全部站点超时 | VIP 没宣告 / corp-istio Pod 挂了 | `kubectl -n gateway get svc,pod` |
+| 全部站点 404 | Gateway 没有 Accepted 的 listener / 路由全丢 | `kubectl get gateway,httproute -A` |
+| 单站点 404 | 缺该域名的 HTTPRoute | `kubectl get httproute -A \| grep <域名>` |
+| 6 个认证站点 401 但密码对 | auth-proxy 挂 / htpasswd 变了 | `kubectl -n gateway logs deploy/auth-proxy` |
+| 6 个认证站点 500 | ReferenceGrant 或 backendRef ns 错 | 路由 status `ResolvedRefs` |
+| 证书告警 | `gateway-tls` 过期或 SAN 不含该域名 | `openssl s_client -servername <域名>` |
+| 浏览器能开、Pod 内不行 | CoreDNS `corp.hosts` 缺行 | Pod 内 `getent hosts <域名>` |
+
+## 7 变更时需要通知谁
+
+| 我改了什么 | 需要同步的方 |
+|---|---|
+| 新增/删除域名 | 客户端 hosts（三处）、证书 SAN、Keycloak 的 redirect URI（若该站点走 OIDC） |
+| 改某站点后端 | 该产品负责人（可能影响其健康检查路径） |
+| 改 Basic Auth 密码 | 所有持有凭据的人与脚本（`.env` 的 `GATEWAY_BASIC_PASS`） |
+| 改 VIP | MetalLB 池、DNS 三处、防火墙白名单、所有 CI 里写死 `192.168.200.210` 的地方 |
+| 改 listener 端口 | 所有 HTTPRoute 的 `sectionName`、客户端 URL |

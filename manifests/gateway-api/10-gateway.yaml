@@ -1,0 +1,36 @@
+# 入口网关：Gateway API（Gateway/corp）
+# 由 Istio 1.31 的 gateway-controller 实现，自动生成 Deployment/Service：gateway/corp-istio
+# 对外 VIP 固定 192.168.200.210（MetalLB corp-pool）
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: corp
+  namespace: gateway
+  labels:
+    app.kubernetes.io/part-of: corp-entry
+spec:
+  gatewayClassName: istio
+  addresses:
+    - type: IPAddress
+      value: 192.168.200.210
+  listeners:
+    # 80：只做 301 跳 https，见 30-routes-redirect.yaml
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: All
+    # 443：统一 TLS 终止，证书复用旧 gateway 的 gateway-tls（SAN 覆盖全部 corp.local）
+    - name: https
+      protocol: HTTPS
+      port: 443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: gateway-tls
+      allowedRoutes:
+        namespaces:
+          from: All

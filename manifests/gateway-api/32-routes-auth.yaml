@@ -1,0 +1,80 @@
+# 需要 Basic Auth 的 6 个站点：后端自身没有登录能力，认证统一由 gateway/auth-proxy 提供
+#   longhorn  —— UI 无登录
+#   prometheus / alertmanager / thanos —— 未开 web.config 原生认证
+#   kibana    —— ELK 关闭了 xpack.security
+#   kiali     —— auth.strategy=anonymous
+#
+# backendRef 必须显式写 namespace: gateway，否则会被解析成「路由所在命名空间」的同名 Service，
+# 报 ResolvedRefs=False backend(...) not found（迁移时踩过）
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: longhorn
+  namespace: longhorn-system
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["longhorn.corp.local"]
+  rules:
+    - backendRefs: [{ name: auth-proxy, namespace: gateway, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: prometheus
+  namespace: monitoring
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["prometheus.corp.local"]
+  rules:
+    - backendRefs: [{ name: auth-proxy, namespace: gateway, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: alertmanager
+  namespace: monitoring
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["alertmanager.corp.local"]
+  rules:
+    - backendRefs: [{ name: auth-proxy, namespace: gateway, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: thanos
+  namespace: monitoring
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["thanos.corp.local"]
+  rules:
+    - backendRefs: [{ name: auth-proxy, namespace: gateway, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: kibana
+  namespace: elk
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["kibana.corp.local"]
+  rules:
+    - backendRefs: [{ name: auth-proxy, namespace: gateway, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: kiali
+  namespace: istio-system
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["kiali.corp.local"]
+  rules:
+    - backendRefs: [{ name: auth-proxy, namespace: gateway, port: 80 }]

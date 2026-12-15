@@ -1,0 +1,159 @@
+# 无需认证的 13 个站点（12 个业务 + rancher）
+# HTTPRoute 放在后端所在命名空间，便于归属；parentRef 跨 ns 由 Gateway 的 allowedRoutes.from=All 放行
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: gitlab
+  namespace: gateway
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["gitlab.corp.local"]
+  rules:
+    - backendRefs: [{ name: gitlab-host, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ldapadmin
+  namespace: gateway
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["ldapadmin.corp.local"]
+  rules:
+    - backendRefs: [{ name: ldapadmin-host, port: 8090 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: rancher
+  namespace: gateway
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["rancher.corp.local"]
+  rules:
+    # rancher 上游是 https，走 auth-proxy 的 TLS 转发段
+    - backendRefs: [{ name: auth-proxy, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: jenkins
+  namespace: jenkins
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["jenkins.corp.local"]
+  rules:
+    - backendRefs: [{ name: jenkins, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: harbor
+  namespace: harbor
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["harbor.corp.local"]
+  rules:
+    - backendRefs: [{ name: harbor, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: sonar
+  namespace: sonar
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["sonar.corp.local"]
+  rules:
+    - backendRefs: [{ name: sonarqube, port: 9000 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: artifactory
+  namespace: artifactory
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["artifactory.corp.local"]
+  rules:
+    - backendRefs: [{ name: artifactory-router, port: 8082 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: argocd
+  namespace: argocd
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["argocd.corp.local"]
+  rules:
+    - backendRefs: [{ name: argocd-server, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: keycloak
+  namespace: keycloak
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["keycloak.corp.local"]
+  rules:
+    - backendRefs: [{ name: keycloak, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grafana
+  namespace: monitoring
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["grafana.corp.local"]
+  rules:
+    - backendRefs: [{ name: grafana, port: 3000 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: jaeger
+  namespace: tracing
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["jaeger.corp.local"]
+  rules:
+    - backendRefs: [{ name: jaeger-ui, port: 16686 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: openproject
+  namespace: openproject
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["openproject.corp.local"]
+  rules:
+    - backendRefs: [{ name: openproject-web, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: nexus
+  namespace: nexus
+  labels: { app.kubernetes.io/part-of: corp-entry }
+spec:
+  parentRefs: [{ name: corp, namespace: gateway, sectionName: https }]
+  hostnames: ["nexus.corp.local"]
+  rules:
+    - backendRefs: [{ name: nexus, port: 8081 }]
