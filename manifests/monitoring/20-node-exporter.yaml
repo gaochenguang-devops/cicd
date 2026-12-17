@@ -38,8 +38,11 @@ spec:
           ports:
             - {name: metrics, containerPort: 9100, hostPort: 9100}
           resources:
-            requests: {cpu: 50m, memory: 64Mi}
-            limits: {cpu: 300m, memory: 256Mi}
+            # 300m 不够：单次 /metrics 要 ~1.9s CPU（processes 538ms + systemd 410ms 为主），
+            # 30s 周期突发式消耗，300m 下 CFS 节流率长期 90%+，抓取墙钟被拉过 10s
+            # scrape_timeout，表现为 up 反复 0/1（NodeExporterDown 抖动）。给到 1 核。
+            requests: {cpu: 200m, memory: 64Mi}
+            limits: {cpu: "1", memory: 256Mi}
           securityContext:
             readOnlyRootFilesystem: true
             runAsNonRoot: true

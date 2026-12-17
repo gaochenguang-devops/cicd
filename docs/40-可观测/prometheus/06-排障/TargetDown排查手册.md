@@ -105,6 +105,41 @@ df -h /                     # 看是不是磁盘触发的
 kubectl -n argocd get events --sort-by=.lastTimestamp | grep -i repo-server | tail
 ```
 
+### 3.3 抓取超时：目标一直活着，up 却在 0/1 之间抖
+
+**症状**：`NodeExporterDown`（或任何 `*Down`）反复 firing → resolved，间隔几分钟一轮；
+`kubectl get pod` 显示 `RESTARTS 0`、`AGE` 好几天；`curl` 直接打目标端口返回 200。
+
+**判据三连**（在 Prometheus 里查，不要猜）：
+
+```promql
+# ① 抓取耗时是不是贴着 scrape_timeout（默认 10s）
+max_over_time(scrape_duration_seconds{job="node-exporter"}[6h])
+
+# ② 6h 内真实失败了几次（不是 up 序列缺失，是真的 0）
+count_over_time((up{job="node-exporter"} == 0)[6h:30s])
+
+# ③ 容器是不是被 CPU 限流（用量很低但节流率很高 = 限流过紧）
+rate(container_cpu_cfs_throttled_periods_total{namespace="monitoring",container="node-exporter"}[5m])
+  / rate(container_cpu_cfs_periods_total{namespace="monitoring",container="node-exporter"}[5m])
+```
+
+本环境 2026-12-17 的实测值：① 10.07s（正好等于超时）② 6h 内 14 次
+③ 节流率 90%（CPU 用量只有 0.018 核）。三者同时成立，就是**限流过紧导致抓取超时**，和网络、Pod 健康无关。
+
+**为什么 node-exporter 这么贵**：本机 1011 个进程，`--collector.processes` 逐个读 `/host/proc`
+要 538 ms，`--collector.systemd` 走 D-Bus 要 410 ms，全量 `/metrics` 约 1.9 s。
+30 s 周期突发式吃 2 s CPU，`limits.cpu: 300m` 下 CFS 每 100 ms 就把它掐一次，
+墙钟被拉过 10 s 的 `scrape_timeout`，于是这一轮 `up=0`、下一轮又恢复。
+
+**为什么 `ContainerCPUThrottledHigh` 没报**：那条规则带「实际用量 > 0.2 核」的守卫
+（为了避免 cron/短突发容器误报），而 node-exporter 是「用 20 毫核但 93% 时间被卡」，
+正好落在守卫的盲区里。这类容器只能靠上面的判据③手工发现。
+
+**修法**（已落地）：`limits.cpu` 300m → 1，`requests.cpu` 50m → 200m；
+全局 `scrape_timeout: 10s` 不动，只给 node-exporter 这个 job 单独放宽到 `15s`。改完 5 分钟实测：
+抓取耗时 avg 2.75 s → **1.05 s**、max 10.07 s → **4.33 s**、节流率 93% → **16.7%**、`up=1` 无失败。
+
 ## 4. 一次性把同类风险全查出来
 
 `scripts/observability/audit-sidecar-scrape.py`：遍历所有带 `istio-proxy` 的 Running Pod，按并集语义判断「被选中的策略里有没有放通 15020」，输出有风险的清单。
@@ -156,3 +191,4 @@ kubectl -n monitoring exec deploy/alertmanager -- wget -qO- http://localhost:909
 | `connection refused` | 没有 Envoy 监听 | `kubectl -n <ns> get pod -o jsonpath` 看容器列表 |
 | 告警 IP 每次都不一样 | Pod 反复重建 | `get events` 看 Evicted/OOMKilled；`df -h /` |
 | 宿主机 curl 200 但 Prometheus 抓不到 | 宿主机流量不过 NetworkPolicy（正常现象） | 别在宿主机验证，用 target 接口 |
+| Pod 一直 Running、`up` 却反复 0/1 | 抓取耗时贴 `scrape_timeout`，容器 CPU 限流过紧 | `max_over_time(scrape_duration_seconds[6h])` + 节流率（§3.3） |

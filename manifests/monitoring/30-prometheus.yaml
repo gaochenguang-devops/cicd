@@ -49,6 +49,10 @@ data:
             replacement: corp-single-node
 
       - job_name: node-exporter
+        # 这个 target 单次抓取要 2s 左右（processes/systemd collector 读宿主 /proc 与 D-Bus），
+        # 是全集群最贵的 target。全局 scrape_timeout 10s 贴着它的耗时上沿，宿主一忙就超时，
+        # 所以单独放宽到 15s；异常时仍能在 15s 内判定失败，不会拖慢整个抓取周期。
+        scrape_timeout: 15s
         kubernetes_sd_configs:
           - role: endpoints
             namespaces: {names: [monitoring]}
