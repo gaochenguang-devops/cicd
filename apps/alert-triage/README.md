@@ -28,11 +28,14 @@ tools/tools.json    工具注册表（9 只读 + 2 高危需审批）
 skills/             3 个 SKILL.md + references/
 knowledge/          12 条知识切片
 config/settings.yaml
-scripts/            50-start / 52-sync-skills / install_skill / import_kb / selftest / probe / smoke
+scripts/            50-start.sh/.ps1 / 52-sync-skills / install_skill / import_kb / selftest / probe / smoke
+deploy/             alert-triage.service（Linux systemd unit）
 tests/test_core.py  19 用例
 ```
 
 ## 快速开始
+
+Windows（当前环境）：
 
 ```powershell
 cd apps\alert-triage
@@ -40,6 +43,19 @@ python -m unittest discover -s tests         # 19 passed
 python scripts\probe.py                      # 8/8 OK
 pwsh scripts\50-start.ps1                    # 起服务（会先停旧进程）
 python -c "import httpx;print(httpx.get('http://127.0.0.1:8095/healthz',trust_env=False).json())"
+```
+
+Linux：
+
+```bash
+cd /opt/alert-triage
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+chmod +x scripts/50-start.sh
+./scripts/50-start.sh              # 后台起（nohup+setsid，PID 写 logs/app.pid，自动等 healthz）
+./scripts/50-start.sh status
+./scripts/50-start.sh stop
+# 生产用 systemd：
+sudo install -m 0644 deploy/alert-triage.service /etc/systemd/system/ && sudo systemctl enable --now alert-triage
 ```
 
 跑一条不经过 AM 的自测告警（`--age-min` 要 >1，否则被瞬态过滤压掉）：

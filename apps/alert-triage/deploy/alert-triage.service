@@ -1,0 +1,37 @@
+[Unit]
+Description=Alert Triage Service (Alertmanager 旁路研判)
+Documentation=file:///opt/cicd/apps/alert-triage/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=alerttriage
+Group=alerttriage
+# 需与仓库结构一致：代码在 <REPO_ROOT>/apps/alert-triage，凭据在 <REPO_ROOT>/.env
+WorkingDirectory=/opt/cicd/apps/alert-triage
+
+# 只读根 / 私有 tmp / 禁提权；服务只读集群，只写 data、logs
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/opt/cicd/apps/alert-triage/data /opt/cicd/apps/alert-triage/logs
+
+Environment=PYTHONUNBUFFERED=1
+# 可选：真值也可从这里注入（环境变量优先级高于 <REPO_ROOT>/.env），权限 0600
+EnvironmentFile=-/etc/alert-triage/triage.env
+
+ExecStart=/opt/cicd/apps/alert-triage/.venv/bin/python -m uvicorn app.main:app \
+    --host 0.0.0.0 --port 8095 --proxy-headers --no-access-log
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+KillSignal=SIGTERM
+
+StandardOutput=append:/opt/cicd/apps/alert-triage/logs/stdout.log
+StandardError=append:/opt/cicd/apps/alert-triage/logs/stderr.log
+
+[Install]
+WantedBy=multi-user.target
