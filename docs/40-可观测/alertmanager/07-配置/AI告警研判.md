@@ -32,7 +32,11 @@ updated: 2026-12-12
 
 ## 2. 现状（**未接入生产路由**）
 
-> **当前运行态（2026-12-12 核实）**：`systemctl is-active aiops-gateway` 为 `inactive`，`:8095` 无监听。该链路曾经是 Alertmanager 的主 receiver，结果导致**所有告警 100% 投递失败**（`AlertmanagerNotifyFailing` 长期 critical），2026-12-12 已把路由切到 `dingtalk-ops`，`aiops` 仅保留 receiver 定义。本文按「设计 + 2026-11-29 实测」阅读，要重新启用见 §9，切回路由前务必把 URL 里的 `${AIOPS_TOKEN}` 换成明文真值（Alertmanager 不展开环境变量），否则网关 401。
+> **2026-12-17 更新：本文已被《[告警研判服务](告警研判服务.md)》取代。** 新方案跑在 Windows 宿主 `apps/alert-triage`（:8095），
+> 规则 skill 必出结论、模型可选、Prometheus 补上下文，并已通过 Alertmanager 的 `triage-local` 旁路路由接入。
+> 下文的 systemd 网关（`aiops-gateway`）与 `AIOPS_TOKEN` 流程**仅作历史设计参考**，排障与新配置一律看新文档。
+>
+> **当时的运行态（2026-12-12 核实）**：`systemctl is-active aiops-gateway` 为 `inactive`，`:8095` 无监听。该链路曾经是 Alertmanager 的主 receiver，结果导致**所有告警 100% 投递失败**（`AlertmanagerNotifyFailing` 长期 critical），2026-12-12 已把路由切到 `dingtalk-ops`，`aiops` 仅保留 receiver 定义。本文按「设计 + 2026-11-29 实测」阅读，要重新启用见 §9，切回路由前务必把 URL 里的 `${AIOPS_TOKEN}` 换成明文真值（Alertmanager 不展开环境变量），否则网关 401。
 
 
 ```

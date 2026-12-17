@@ -520,6 +520,18 @@ data:
           - target_label: cluster
             replacement: corp-single-node
 
+      # ── 告警研判服务（apps/alert-triage，跑在 Windows 宿主 :8095）──
+      # 宿主 IP 用 192.168.200.1（VMnet8 网卡），K8s 节点与 Pod 都能直达；
+      # 抓的是宿主上的进程，不是集群里的 Service，所以只能 static_configs。
+      # 关键序列：alert_triage_triaged_total（吞吐）、alert_triage_queue_depth（积压）、
+      #          alert_triage_llm_failed_total（模型失败率）、alert_triage_skills（skill 数，掉 0 说明目录读不到）
+      - job_name: alert-triage
+        static_configs:
+          - targets: ['192.168.200.1:8095']
+        relabel_configs:
+          - target_label: cluster
+            replacement: corp-single-node
+
 ---
 apiVersion: v1
 kind: ServiceAccount

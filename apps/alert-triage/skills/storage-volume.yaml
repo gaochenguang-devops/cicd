@@ -1,0 +1,35 @@
+id: storage-volume
+title: 持久卷 / Longhorn 存储异常
+priority: 70
+match:
+  alertname: "re:(Longhorn.*|KubePersistentVolume.*|KubePVC.*|Volume.*Degraded.*)"
+category: 平台/存储
+urgency: P1
+verdict_hint: 真实告警（卷降级会直接影响有状态业务写入，可能丢数据）
+summary: "{{ .labels.namespace }} 的存储对象 {{ .labels.persistentvolumeclaim }} 触发 {{ .alertname }}：卷健康度或容量异常。"
+likely_causes:
+  - 副本所在磁盘空间不足，Longhorn 副本无法重建（degraded）
+  - 节点离线导致副本数低于期望，卷进入 degraded 但仍在服务
+  - 卷容量写满，或备份任务把 backupstore 占满
+  - 扩容后文件系统未 resize，Pod 仍看到旧容量
+evidence:
+  promql:
+    - name: 卷健康状态
+      query: 'longhorn_volume_robustness{volume!="healthy"}'
+    - name: 节点可分配存储
+      query: 'longhorn_node_storage_available_bytes'
+    - name: PVC 使用率
+      query: 'kubelet_volume_stats_used_bytes{namespace="{{ .labels.namespace }}"} / kubelet_volume_stats_capacity_bytes{namespace="{{ .labels.namespace }}"}'
+  kubectl:
+    - "kubectl -n longhorn-system get volumes.longhorn.io -o wide | head -20"
+next_checks:
+  - "kubectl -n {{ .labels.namespace }} get pvc：确认 PVC 是否 Bound、容量与使用量"
+  - "kubectl -n longhorn-system get volumes.longhorn.io：看 State 与 Robustness 列"
+  - "kubectl -n longhorn-system get replicas.longhorn.io：确认副本是否够、是否有 failed"
+  - "Longhorn UI → Volume → 看 attach 节点与 replica 分布"
+actions:
+  - degraded 但业务正常：优先补副本（清空间后让它自动重建），不要急着重启工作负载
+  - 空间不足：清旧快照与备份，或扩容磁盘；Longhorn 副本需要额外 20% 余量
+  - 卷写满：先扩 PVC，再看 Pod 内文件系统是否已 resize（df -h 对比）
+noise_when:
+  - 计划内节点维护导致的短时 degraded

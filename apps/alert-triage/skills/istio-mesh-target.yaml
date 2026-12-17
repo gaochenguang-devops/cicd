@@ -1,0 +1,37 @@
+id: istio-mesh-target
+title: Istio sidecar 指标端口（15020）掉线
+priority: 120
+match:
+  alertname: TargetDown
+  labels:
+    job: "re:istio-mesh"
+category: 可观测性/服务网格
+urgency: P2
+verdict_hint: 真实告警（多数是 sidecar 未就绪或 Pod 刚重建，属于短时抖动）
+summary: "Istio sidecar 的 15020 状态端口抓不到：{{ .labels.namespace }} 下的 {{ .labels.pod }}。这个端口由 envoy sidecar 提供，不是业务端口。"
+likely_causes:
+  - Pod 刚被重建，sidecar 还没 ready，15–60 秒会自愈（本次告警如果 2 分钟内 resolved 就是这个）
+  - sidecar 注入成功但 envoy 启动失败（init 容器 iptables 报错、证书申请超时）
+  - Pod 已进入 Terminating，Endpoints 尚未摘除，Prometheus 抓到一个正在消失的地址
+  - istiod 与 sidecar 版本不匹配，xDS 推送失败导致 envoy 反复重启
+evidence:
+  promql:
+    - name: 该 Pod 的 istio 指标是否还在
+      query: 'count(istio_requests_total{destination_workload_namespace="{{ .labels.namespace }}"})'
+    - name: 该 Pod 的容器重启次数
+      query: 'kube_pod_container_status_restarts_total{namespace="{{ .labels.namespace }}", pod="{{ .labels.pod }}"}'
+    - name: 全集群 istio-mesh 掉线数
+      query: 'count(up{job="istio-mesh"} == 0)'
+  kubectl:
+    - "kubectl -n {{ .labels.namespace }} get pod {{ .labels.pod }} -o wide"
+next_checks:
+  - "kubectl -n {{ .labels.namespace }} describe pod {{ .labels.pod }}：看 istio-proxy 容器的 State/Reason 与 Events"
+  - "kubectl -n {{ .labels.namespace }} logs {{ .labels.pod }} -c istio-proxy --tail=50：找 'failed to start' / 'xDS' / 'certificate'"
+  - "kubectl -n {{ .labels.namespace }} get pod {{ .labels.pod }} -o jsonpath='{.status.containerStatuses[*].ready}'：确认 sidecar 是否 ready"
+  - "对比告警时间点：若与一次 kubectl rollout / ArgoCD 同步时间吻合，基本可判为自愈型抖动"
+actions:
+  - 若 Pod 年龄小于 5 分钟且已 ready：判定为重建抖动，可加 5m 的 silence，不用处理
+  - 若 istio-proxy 非 ready：kubectl rollout restart 该工作负载，观察 sidecar 是否正常起
+  - 若多个命名空间同时出现：查 istiod（kubectl -n istio-system logs deploy/istiod）与 CA 证书
+noise_when:
+  - Pod 启动 2 分钟内、sidecar 已 ready 的重建抖动

@@ -1,0 +1,37 @@
+id: node-disk
+title: 节点磁盘或 inode 使用率过高
+priority: 80
+match:
+  alertname: "re:(NodeDisk.*|NodeFilesystem.*|NodeRAID.*)"
+category: 平台/节点资源
+urgency: P1
+verdict_hint: 真实告警（磁盘满会连锁触发 kubelet 驱逐与 etcd 写入失败）
+summary: "节点 {{ .labels.instance }} 的 {{ .labels.mountpoint }}（设备 {{ .labels.device }}）使用率超过阈值，当前告警为 {{ .alertname }}。"
+likely_causes:
+  - 容器日志未轮转，/var/log/pods 与 containerd 日志吃掉根分区
+  - containerd 未配置镜像垃圾回收，/var/lib/containerd 持续增长
+  - Prometheus/Thanos/Loki 本地数据目录或 WAL 无保留上限
+  - 大量 Evicted Pod 残留、临时文件、旧内核与旧 rpm 包
+  - inode 耗尽：单目录海量小文件（日志按秒切分、临时目录未清理）
+evidence:
+  promql:
+    - name: 根分区使用率
+      query: 'node_filesystem_avail_bytes{instance="{{ .labels.instance }}", mountpoint="/"} / node_filesystem_size_bytes{instance="{{ .labels.instance }}", mountpoint="/"}'
+    - name: 该挂载点使用率
+      query: '1 - node_filesystem_avail_bytes{instance="{{ .labels.instance }}", mountpoint="{{ .labels.mountpoint }}"} / node_filesystem_size_bytes{instance="{{ .labels.instance }}", mountpoint="{{ .labels.mountpoint }}"}'
+    - name: inode 使用率
+      query: '1 - node_filesystem_files_free{instance="{{ .labels.instance }}", mountpoint="{{ .labels.mountpoint }}"} / node_filesystem_files{instance="{{ .labels.instance }}", mountpoint="{{ .labels.mountpoint }}"}'
+  kubectl:
+    - "kubectl get node {{ .labels.nodename }} -o wide"
+next_checks:
+  - "df -hT：确认是哪个挂载点、真实剩余百分比"
+  - "df -i：确认是不是 inode 先耗尽（空间还有但写不进去）"
+  - "du -xh --max-depth=1 / 2>/dev/null | sort -h | tail -15：找大头目录"
+  - "du -sh /var/log/pods /var/lib/containerd /var/lib/kubelet 分别看"
+actions:
+  - 先看是否是日志：du -sh /var/log/pods/* | sort -h | tail，再对超大容器日志做 truncate
+  - containerd 空间：crictl rmi --prune，并设置 SystemdCgroup/GC 策略
+  - 根治：给 kubelet 配 containerLogMaxSize/containerLogMaxFiles，Prometheus 配 retention.size
+  - 清理后复跑 df -h 与 df -i，确认两个维度都回落
+noise_when:
+  - 临时挂载点（如 /run、/var/lib/kubelet/pods）短时冲高后自行回落

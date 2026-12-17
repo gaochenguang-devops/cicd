@@ -1,0 +1,36 @@
+id: target-down
+title: Prometheus 抓取目标掉线
+priority: 100
+match:
+  alertname: TargetDown
+  require_labels: [job]
+category: 可观测性/指标采集
+urgency: P2
+verdict_hint: 真实告警（先分辨「目标真挂了」还是「采集链路挂了」）
+summary: "job={{ .labels.job }} 的 target {{ .labels.instance }} 已连续 2 分钟抓不到，该 target 的指标当前全部缺失，依赖它的面板和告警都会失真。"
+likely_causes:
+  - 目标 Pod 重启或被删，Endpoints 已变更，而 ServiceMonitor 仍指向旧地址
+  - 进程还在但端口/路径变了（exporter 升级、配置回滚、改监听地址）
+  - exporter 或 sidecar 容器 CrashLoop，Pod 仍 Running，Endpoints 不会自动摘除
+  - NetworkPolicy 或 mTLS 侧车挡掉了指标端口
+evidence:
+  promql:
+    - name: 该 target 的 up 值
+      query: 'up{job="{{ .labels.job }}", instance="{{ .labels.instance }}"}'
+    - name: 同 job 仍存活的目标数
+      query: 'count(up{job="{{ .labels.job }}"} == 1)'
+    - name: 同 namespace 掉线目标数
+      query: 'count(up{namespace="{{ .labels.namespace }}"} == 0)'
+  kubectl:
+    - "kubectl -n {{ .labels.namespace }} get ep -o wide | grep -E '{{ .labels.instance }}' || kubectl -n {{ .labels.namespace }} get ep"
+next_checks:
+  - "kubectl -n {{ .labels.namespace }} get pod -o wide：Pod 是否 Running，IP 是否就是 {{ .labels.instance }}"
+  - "kubectl -n {{ .labels.namespace }} get ep：该地址是否还在 Endpoints 列表里"
+  - "集群内起临时 Pod 执行 curl -m 3 http://{{ .labels.instance }}/metrics：区分端口不通还是路径 404"
+  - "Prometheus UI → Status → Targets，搜该 instance 看 Last Scrape 的 error 文案"
+actions:
+  - 若同 namespace 多个 target 一起掉，先查采集器/网络，别逐个修目标
+  - 若只是单个目标：滚动重启对应工作负载，或修正 ServiceMonitor 的 selector 与 port 名
+  - 修完在 silence 备注里写结论，避免同一目标反复触发、反复研判
+noise_when:
+  - 处于计划内滚动更新或缩容窗口

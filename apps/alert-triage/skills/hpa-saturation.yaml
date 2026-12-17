@@ -1,0 +1,35 @@
+id: hpa-saturation
+title: HPA 打满 / 扩缩容异常
+priority: 65
+match:
+  alertname: "re:(KubeHpa.*|HPA.*)"
+category: 交付/弹性伸缩
+urgency: P2
+verdict_hint: 真实告警（扩到上限还扛不住，或指标拿不到导致不扩）
+summary: "{{ .labels.namespace }}/{{ .labels.hpa }} 触发 {{ .alertname }}：副本已打到 min/max 边界，或 HPA 无法拿到指标。"
+likely_causes:
+  - 副本已达 maxReplicas：容量真不够，需要提高上限或优化单实例性能
+  - metrics-server 不可用或 Pod 缺 resources.requests，HPA 算不出利用率
+  - 目标负载的 CPU 打满但请求量不大：单实例锁竞争、GC、下游超时拖慢
+  - 与 ArgoCD 冲突：HPA 调了 replicas，ArgoCD 又按 Git 改回，来回抖
+evidence:
+  promql:
+    - name: 当前副本数
+      query: 'kube_horizontalpodautoscaler_status_current_replicas{namespace="{{ .labels.namespace }}", horizontalpodautoscaler="{{ .labels.hpa }}"}'
+    - name: 期望副本数
+      query: 'kube_horizontalpodautoscaler_status_desired_replicas{namespace="{{ .labels.namespace }}", horizontalpodautoscaler="{{ .labels.hpa }}"}'
+    - name: 当前利用率
+      query: 'kube_horizontalpodautoscaler_status_current_replicas{namespace="{{ .labels.namespace }}"}'
+  kubectl:
+    - "kubectl -n {{ .labels.namespace }} describe hpa {{ .labels.hpa }}"
+next_checks:
+  - "kubectl -n {{ .labels.namespace }} get hpa {{ .labels.hpa }}：看 TARGETS 是否显示 <unknown>"
+  - "kubectl top pod -n {{ .labels.namespace }}：确认指标能取到，且 Pod 有 requests"
+  - "kubectl -n {{ .labels.namespace }} describe hpa：看 Conditions 里 ScalingActive / AbleToScale 的原因"
+  - "kubectl -n kube-system get pod -l k8s-app=metrics-server"
+actions:
+  - TARGETS 为 unknown：先修 metrics-server 或补 resources.requests，HPA 才能真正工作
+  - 已到 max：评估提 maxReplicas，同时查是否为单实例瓶颈（连接池、锁、下游）
+  - 与 GitOps 冲突：在 ArgoCD Application 里 ignoreDifferences replicas，别让两边互相覆盖
+noise_when:
+  - 压测窗口内的短时打满

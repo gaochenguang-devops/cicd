@@ -1,0 +1,34 @@
+id: alertmanager-self
+title: 告警链路自身故障（通知发不出去 / AM 不可用）
+priority: 95
+match:
+  alertname: "re:(AlertmanagerNotifyFailing|AlertmanagerDown|AlertmanagerConfigReloadFailed|AlertmanagerCluster.*)"
+category: 可观测性/告警链路
+urgency: P1
+verdict_hint: 真实告警（规则在响但消息送不到人 = 等于没告警，按 P1 处理）
+summary: "告警系统自身出问题：{{ .alertname }}。这意味着其他所有告警可能都没真正送达，先修这条，别去修业务。"
+likely_causes:
+  - webhook receiver 地址不可达（bridge Pod 没起、端口写错、目标服务已下线）
+  - 钉钉/企业微信机器人加签参数或 IP 白名单失效（errcode 310000 一类）
+  - Alertmanager 配置里有语法/模板错误导致 reload 失败，运行的是旧配置
+  - 队列积压：某 receiver 超时把通知管道堵住
+evidence:
+  promql:
+    - name: 通知发送失败速率
+      query: 'rate(alertmanager_notifications_failed_total[5m])'
+    - name: 通知队列长度
+      query: 'alertmanager_notification_latency_seconds_count'
+    - name: Alertmanager 是否存活
+      query: 'up{job="alertmanager"}'
+  kubectl:
+    - "kubectl -n monitoring get pod -l app.kubernetes.io/name=alertmanager -o wide"
+next_checks:
+  - "kubectl -n monitoring logs deploy/alertmanager --tail=80 | grep -i 'notify\\|error'"
+  - "kubectl -n monitoring exec deploy/alertmanager -- wget -qO- http://localhost:9093/api/v2/status | head -40"
+  - "逐个 curl 配置里的 webhook 地址（bridge 的 /webhook），确认可达与返回码"
+  - "amtool alert add 造一条测试告警，验证端到端能否送达"
+actions:
+  - 先把 route.receiver 切到一条确定可用的通道，保证告警能出去，再修故障通道
+  - 修完必须做端到端验证（造告警 → 收到消息），不能只看 Pod Running
+  - 给这条告警配一条独立通道（如邮件），避免「通知坏了靠通知告诉你」的死循环
+noise_when: []

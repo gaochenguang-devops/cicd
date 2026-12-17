@@ -27,6 +27,15 @@ data:
       group_interval: 2m
       repeat_interval: 4h
       routes:
+        # 【2026-12-17】旁路：全部告警同时投给本机「告警研判服务」（Windows 宿主 192.168.200.1:8095）。
+        # continue: true 是关键——它只做复制，不阻断下面 critical → 钉钉 的投递。
+        # 研判服务挂掉时 Alertmanager 会记一条 notify 失败，但钉钉那条已独立发出，主链路不受影响。
+        - receiver: triage-local
+          continue: true
+          group_wait: 10s
+          group_interval: 2m
+          repeat_interval: 4h
+
         # 【2026-12-14】心跳路由已删除：原来这里是 alertname="Watchdog" → dingtalk-ops，
         # group_wait 5s / repeat_interval 1h，每小时推一条"链路还活着"。
         # 对应的 corp-heartbeat 规则同日已从 31-corp-rules.yaml 移除，再留着就是死配置。
@@ -86,6 +95,14 @@ data:
         target_matchers: ['alertname=~"NodeDisk.*|NodeInodeUsageHigh|NodeMemoryUsage.*|NodeLoadHigh|NodePressure|NodeClockSkew"']
 
     receivers:
+      # 本机告警研判服务（apps/alert-triage，Windows 宿主 :8095）
+      # 只做旁路：研判结论落 SQLite / JSONL 供人查，不回推通知通道，避免与钉钉双发
+      - name: triage-local
+        webhook_configs:
+          - url: 'http://192.168.200.1:8095/webhook/alertmanager'
+            send_resolved: true
+            max_alerts: 8
+
       # 现已不参与路由：保留作「网关整体挂掉」时的一键回切目标
       #   把 route.receiver 改回 dingtalk-ops 即可恢复直连通知
       - name: dingtalk-ops

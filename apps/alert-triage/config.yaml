@@ -1,0 +1,52 @@
+# 告警研判服务配置
+# 改完重启进程生效；skills 目录内的规则支持热加载，不用重启。
+
+server:
+  host: 0.0.0.0          # 必须 0.0.0.0，Alertmanager 在 K8s 里要能打进来
+  port: 8095
+  token: ""              # 空 = 不鉴权（仅内网）。要开鉴权填一串随机值，Alertmanager 侧用 ?token=xxx
+
+prometheus:
+  # 本机走网关域名（hosts 已指向 192.168.200.210）；也可直接写 http://192.168.200.12:<nodeport>
+  url: https://prometheus.corp.local
+  username: monitoring
+  # 口令按顺序尝试，第一个成功的会被缓存。
+  # ${GATEWAY_BASIC_PASS} 由 app.py 启动时从仓库根 .env 注入后展开（仓库里不落明文）；
+  # 若 .env 缺该项会自动跳过，不会拿空口令去撞 401。第二个候选兼容把口令临时设成 1 的情况。
+  password_candidates:
+    - "${GATEWAY_BASIC_PASS}"
+    - "1"
+  verify_tls: false      # 内部 CA 自签，跳过校验
+  timeout: 6
+
+ollama:
+  enabled: true          # 关掉就是纯规则研判，零依赖
+  url: http://127.0.0.1:11434    # 本机 Ollama，服务与模型同机，最短路径
+  model: qwen2.5:7b-instruct     # 不要用 deepseek-r1，thinking 会吃光 token
+  timeout: 60
+  num_predict: 700
+
+triage:
+  dedup_ttl: 3600        # 同一 fingerprint 1 小时内重复推送只算一次
+  root_window_sec: 600   # 根因告警确认后开的抑制窗口
+  root_alerts:
+    - TargetDown
+    - BlackboxExporterDown
+    - NodeExporterDown
+    - KubeStateMetricsDown
+    - PrometheusDown
+    - AlertmanagerDown
+  # 只把「确实由根因派生」的告警列进来，别把磁盘/内存这类独立问题也抑制掉
+  derived_alerts:
+    - EntryProbeFailed
+    - TLSCertExpiringSoon
+    - TLSCertExpired
+  max_queue: 32
+  keep_days: 30
+
+storage:
+  db: data/triage.db
+  jsonl: data/triage.jsonl
+
+skills:
+  dir: skills

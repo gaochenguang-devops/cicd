@@ -1,0 +1,30 @@
+id: cert-expiry
+title: 证书即将过期或已过期
+priority: 60
+match:
+  alertname: "re:(TLSCert.*|CertificateExpir.*|KubeClientCertificate.*)"
+category: 入口与安全/证书
+urgency: P1
+verdict_hint: 真实告警（入口证书过期会全站不可用，按 P1 处理）
+summary: "{{ .labels.instance }} 的证书 {{ .labels.cn }} 触发 {{ .alertname }}，到期后所有走该证书的域名（含 gitlab/argocd/harbor 等 corp.local 站点）会直接握手失败。"
+likely_causes:
+  - 内部 CA 签发的通配符证书未按计划续期（cert-manager 未接管或 RenewBefore 配置缺失）
+  - 服务端证书被手工替换但没更新 Secret，实际加载的仍是旧证书
+  - 客户端证书（kubelet/kube-controller-manager）轮换失败，kubeadm 证书过期
+  - 时间漂移导致有效期判断异常
+evidence:
+  promql:
+    - name: 距离到期剩余秒数
+      query: 'probe_ssl_earliest_cert_expiry{instance="{{ .labels.instance }}"} - time()'
+  kubectl:
+    - "kubectl -n gateway get secret gateway-tls -o jsonpath='{.data.tls\\.crt}' | base64 -d | openssl x509 -noout -dates -subject"
+next_checks:
+  - "openssl s_client -connect <域名>:443 -servername <域名> 2>/dev/null | openssl x509 -noout -dates"
+  - "kubectl -n gateway get certificate,secret：确认 cert-manager 是否管理该证书、Ready 状态"
+  - "宿主机 kubeadm certs check-expiration（控制面证书）"
+actions:
+  - cert-manager 场景：修 Certificate 资源的 dnsNames/issuer，让它自动续；不要手工改 Secret
+  - 手工场景：用内部 CA 重签后 kubectl create secret tls --dry-run=client -o yaml | kubectl apply
+  - 续期后在入口侧确认生效：curl -vk 看 notAfter，并 reload 网关（Istio 会自动监听 Secret）
+noise_when:
+  - 已进入自动续期流程且新证书已生效，旧告警尚未 resolved

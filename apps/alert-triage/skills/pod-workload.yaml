@@ -1,0 +1,38 @@
+id: pod-workload
+title: Pod 工作负载异常（重启/挂起/镜像/未就绪）
+priority: 85
+match:
+  alertname: "re:(KubePod.*|Pod.*|KubeDeploymentReplicasMismatch|KubeStatefulSetReplicasMismatch)"
+  labels:
+    namespace: "re:.+"
+category: 业务/工作负载
+urgency: P1
+verdict_hint: 真实告警（P1 需人工确认是否影响在线业务）
+summary: "{{ .labels.namespace }}/{{ .labels.pod }} 触发 {{ .alertname }}：{{ .annotations.description }}"
+likely_causes:
+  - 容器进程退出（异常码/CrashLoopBackOff），常见于配置错、依赖不可达、启动探针过严
+  - 内存超 limit 被 OOMKilled，或节点内存压力触发驱逐
+  - 镜像拉取失败（Harbor 不可达、imagePullSecret 缺失、tag 不存在）
+  - 资源不足导致 Pending（CPU/内存 request 超过可分配，或 PVC 未绑定）
+evidence:
+  promql:
+    - name: 重启次数
+      query: 'kube_pod_container_status_restarts_total{namespace="{{ .labels.namespace }}", pod="{{ .labels.pod }}"}'
+    - name: 容器是否 ready
+      query: 'kube_pod_container_status_ready{namespace="{{ .labels.namespace }}", pod="{{ .labels.pod }}"}'
+    - name: 最近一次退出码
+      query: 'kube_pod_container_status_last_terminated_reason{namespace="{{ .labels.namespace }}", pod="{{ .labels.pod }}"}'
+  kubectl:
+    - "kubectl -n {{ .labels.namespace }} describe pod {{ .labels.pod }} | tail -40"
+next_checks:
+  - "kubectl -n {{ .labels.namespace }} get pod {{ .labels.pod }} -o wide：STATUS / RESTARTS / NODE"
+  - "kubectl -n {{ .labels.namespace }} logs {{ .labels.pod }} --previous --tail=80：看崩溃前最后一段"
+  - "kubectl -n {{ .labels.namespace }} describe pod {{ .labels.pod }}：重点看 Last State 的 Reason/Exit Code 与 Events"
+  - "kubectl -n {{ .labels.namespace }} get events --sort-by=.lastTimestamp | tail -20"
+actions:
+  - OOMKilled：先 kubectl top pod 看实际用量，再决定提 limit 还是查泄漏（别只加 limit）
+  - ImagePullBackOff：在节点上 curl Harbor，并核对 imagePullSecret 与 tag
+  - Pending：kubectl describe node 看 Allocated resources 与节点污点
+  - 修复后确认 readiness 通过，再观察 10 分钟重启计数是否停止增长
+noise_when:
+  - 计划内发布导致的滚动重启
