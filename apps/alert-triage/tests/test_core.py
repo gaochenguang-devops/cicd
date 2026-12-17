@@ -123,9 +123,18 @@ class TestKnowledge(unittest.TestCase):
 class TestSkills(unittest.TestCase):
     def test_load(self):
         reg = SkillRegistry(get_settings())
-        self.assertEqual(reg.load(), 3)
+        # 允许手工/在线装第三方 skill，只要求内置 3 个都在
+        self.assertGreaterEqual(reg.load(), 3)
         names = {s["name"] for s in reg.list()}
-        self.assertIn("istio-sidecar", names)
+        for builtin in ("istio-sidecar", "k8s-alert-triage", "platform-resource"):
+            self.assertIn(builtin, names)
+
+    def test_reload_is_idempotent(self):
+        reg = SkillRegistry(get_settings())
+        first = reg.load()
+        diff = reg.reload()
+        self.assertEqual(diff["count"], first)
+        self.assertEqual(diff["added"], [])
 
     def test_select_istio(self):
         reg = SkillRegistry(get_settings())

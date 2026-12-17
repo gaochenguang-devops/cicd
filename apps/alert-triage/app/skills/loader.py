@@ -64,6 +64,18 @@ class SkillRegistry:
                 self.skills[skill.name] = skill
         return len(self.skills)
 
+    def reload(self) -> dict[str, Any]:
+        """热加载：重新扫描 skills/ 并返回变更。装完新 skill 后调这个即可，不用重启。"""
+        before = set(self.skills)
+        n = self.load()
+        after = set(self.skills)
+        return {
+            "count": n,
+            "added": sorted(after - before),
+            "removed": sorted(before - after),
+            "items": self.list(),
+        }
+
     def _parse(self, md: Path) -> Skill | None:
         text = md.read_text(encoding="utf-8")
         meta: dict[str, Any] = {}
@@ -107,18 +119,28 @@ class SkillRegistry:
             raise PermissionError("reference 路径越界")
         return path.read_text(encoding="utf-8")
 
+    @staticmethod
+    def _keywords(skill: "Skill") -> set[str]:
+        """把 name + description 拆成可匹配关键词：英文/数字词 + 中文 2-gram。"""
+        text = f"{skill.name} {skill.description}".lower()
+        words = set(re.findall(r"[a-z0-9][a-z0-9._\-]{2,}", text))
+        grams = {
+            text[i : i + 2]
+            for i in range(len(text) - 1)
+            if "\u4e00" <= text[i] <= "\u9fff" and "\u4e00" <= text[i + 1] <= "\u9fff"
+        }
+        return words | grams
+
     def select(self, alert: Alert, rule: RuleVerdict) -> Skill | None:
-        """按标签/类别/告警名给 skill 打分，取最高分；0 分不注入。"""
+        """按 tags 打分；无 tags 的社区 skill 用描述关键词兜底（需 ≥2 命中，避免噪声注入）。"""
         hay = " ".join([alert.alertname, rule.category, alert.namespace, alert.labels.get("job", "")]).lower()
         best, best_score = None, 0
         for s in self.skills.values():
-            score = 0
-            for tag in s.tags:
-                if tag.lower() and tag.lower() in hay:
-                    score += 3
-            for kw in s.description.lower().split():
-                if len(kw) > 3 and kw in hay:
-                    score += 1
+            score = sum(3 for tag in s.tags if tag and tag.lower() in hay)
+            if not s.tags:
+                hits = sum(1 for kw in self._keywords(s) if kw in hay)
+                if hits >= 2:
+                    score += hits
             if score > best_score:
                 best, best_score = s, score
         return best

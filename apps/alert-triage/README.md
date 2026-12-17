@@ -28,7 +28,7 @@ tools/tools.json    工具注册表（9 只读 + 2 高危需审批）
 skills/             3 个 SKILL.md + references/
 knowledge/          12 条知识切片
 config/settings.yaml
-scripts/            50-start / 52-sync-skills / selftest / probe / smoke
+scripts/            50-start / 52-sync-skills / install_skill / import_kb / selftest / probe / smoke
 tests/test_core.py  19 用例
 ```
 
@@ -63,6 +63,7 @@ python scripts\smoke.py
 | GET | `/api/alerts?limit=` / `/api/alerts/{fp}` / `/api/recent` | 结论查询 |
 | GET | `/api/stats` | Redis 计数与降噪命中 |
 | GET | `/api/skills` `/api/skills/{name}` | 已加载 skill |
+| POST | `/api/skills/reload` · `/api/knowledge/reload` | 热加载（装 skill / 导知识后不用重启） |
 | GET | `/api/tools` / POST `/api/tools/{name}?approval=` | 工具列表 / 调用（高危需审批） |
 | POST | `/api/approvals` / GET `/api/approvals/{id}` | 审批单 |
 | POST | `/api/feedback` / GET `/api/feedback/stats` `/api/feedback/samples` | 反馈闭环 |
@@ -77,6 +78,6 @@ python scripts\smoke.py
 
 ## 限制
 
-- 7B 模型偶发把邻居 Pod 当日志主角，靠护栏 ④ 拦截并回落规则；追求准确可换 `qwen2.5:14b-instruct`（慢 1–2 min/条）
+- 现用 `qwen2.5:14b-instruct`：结论更细但爱发挥（单条 60–110 s），靠取证裁剪 + 护栏 ④ 兜住；换回 7B 更快却更易跑偏
 - GitLab / Jenkins 变更源无 token，结论里标 `unavailable`
 - SQLite 单实例；多副本需换 Postgres

@@ -237,16 +237,34 @@ class TriagePipeline:
 
     @staticmethod
     def _off_target(llm: LLMVerdict, base: TriageResult) -> str:
-        """根因主语必须落在告警对象上。模型经常被日志里的邻居 Pod 带跑（比如把 thanos 的日志当成告警主体）。"""
+        """结论必须锚定告警对象，且不得把 firing 判成「一切正常」。
+
+        两类真实翻车：①被上下文里邻居对象带跑（把 maven-helm-* 的同步成功当主角）；
+        ②倒因为果（告警在响，结论却是「状态健康、无需处理」）。命中都不予采信。
+        """
         text = f"{llm.summary} {llm.root_cause}"
-        mentioned = set(re.findall(r"[a-z0-9][a-z0-9-]{2,}-[a-z0-9]{5,}-[a-z0-9]{5,}", text))
-        if not mentioned:
-            return ""
+        low = text.lower()
+
+        healthy = ("状态健康", "状态正常", "一切正常", "无需采取", "无需处理", "无需干预", "不需要处理", "无异常")
+        abnormal = ("异常", "失败", "掉线", "未就绪", "不可用", "抓不到", "超时", "不足", "过期", "evicted", "crashloop", "not ready", " down")
+        if any(w in text for w in healthy) and not any(w in text for w in abnormal):
+            return "模型把 firing 告警判成『一切正常』（倒因为果），结论不予采信"
+
+        anchors = [base.alertname or "", base.namespace or "", base.labels.get("pod", "")]
+        inst = base.labels.get("instance", "")
+        if inst:
+            anchors += [inst, inst.split(":")[0]]
+        anchors = [a.lower() for a in anchors if a and len(a) >= 3]
+        generic = ("目标 pod", "该 pod", "该实例", "该对象", "告警对象", "上述对象")
+        if anchors and not any(a in low for a in anchors) and not any(g in low for g in generic):
+            mentioned = set(re.findall(r"[a-z0-9][a-z0-9-]{2,}-[a-z0-9]{5,}-[a-z0-9]{5,}", text))
+            who = ", ".join(sorted(mentioned)) or "其他对象"
+            return f"模型结论没锚定告警对象（主体跑偏到 {who}）"
+
         target = base.labels.get("pod", "")
-        if target and all(p == target or p in target for p in mentioned):
-            return ""
-        if target:
-            return f"模型根因指向了非告警对象（{', '.join(sorted(mentioned))} ≠ {target}）"
+        mentioned_pods = set(re.findall(r"[a-z0-9][a-z0-9-]{2,}-[a-z0-9]{5,}-[a-z0-9]{5,}", text))
+        if target and mentioned_pods and not all(p == target or p in target for p in mentioned_pods):
+            return f"模型根因指向了非告警对象（{', '.join(sorted(mentioned_pods))} ≠ {target}）"
         return ""
 
     @staticmethod

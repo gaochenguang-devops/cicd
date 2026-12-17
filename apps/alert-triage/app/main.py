@@ -208,6 +208,29 @@ async def list_tools(_: None = Depends(auth)):
     return {"items": STATE["toolbox"].describe()}
 
 
+@app.post("/api/skills/reload")
+async def reload_skills(refresh_vectors: bool = False, _: None = Depends(auth)):
+    """热加载 skills/：装完新 skill 不用重启服务。"""
+    diff = STATE["skills"].reload()
+    logger.info("Skill 热加载：共 {} 个，新增 {}，移除 {}", diff["count"], diff["added"], diff["removed"])
+    return diff
+
+
+@app.post("/api/knowledge/reload")
+async def reload_knowledge(refresh_vectors: bool = True, _: None = Depends(auth)):
+    """热加载 knowledge/：导入新文档后重建切片（可选重建向量索引）。"""
+    kb = STATE["kb"]
+    n = kb.load()
+    ok = False
+    if refresh_vectors:
+        try:
+            ok = await asyncio.wait_for(kb.build_vectors(), timeout=180)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("知识库向量重建失败，降级关键词检索: {}", exc)
+    logger.info("知识库热加载：{} 条切片，向量 {}", n, "启用" if ok else "未启用")
+    return {"chunks": n, "vectors": ok, "bm25_terms": len(kb._df)}
+
+
 @app.post("/api/tools/{name}")
 async def call_tool(name: str, body: dict[str, Any], approval: str = "", _: None = Depends(auth)):
     spec = STATE["toolbox"].specs.get(name)

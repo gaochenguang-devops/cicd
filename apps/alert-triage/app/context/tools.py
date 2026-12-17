@@ -245,7 +245,9 @@ class ToolBox:
         out = []
         for p in resp.json().get("items", []):
             meta, status = p.get("metadata", {}), p.get("status", {})
-            restarts = sum(c.get("restartCount", 0) for c in status.get("containerStatuses", []) or [])
+            cs = status.get("containerStatuses", []) or []
+            restarts = sum(c.get("restartCount", 0) for c in cs)
+            ready_n = sum(1 for c in cs if c.get("ready"))
             out.append(
                 {
                     "namespace": meta.get("namespace"),
@@ -253,6 +255,8 @@ class ToolBox:
                     "phase": status.get("phase"),
                     "node": p.get("spec", {}).get("nodeName"),
                     "restarts": restarts,
+                    "ready": f"{ready_n}/{len(cs)}",
+                    "pod_ip": status.get("podIP") or "",
                     "start_time": status.get("startTime"),
                     "reason": status.get("reason") or "",
                 }
@@ -393,6 +397,7 @@ class ToolBox:
                     "revision": (st.get("sync", {}).get("revision") or "")[:8],
                     "operation": (st.get("operationState", {}) or {}).get("phase"),
                     "finished_at": (st.get("operationState", {}) or {}).get("finishedAt", ""),
+                    "dest": ((a.get("spec") or {}).get("destination") or {}).get("namespace", ""),
                 }
             )
         return out
@@ -518,23 +523,54 @@ class ContextCollector:
             if not alert.namespace:
                 return
             try:
-                bundle.pods = await self.tb.k8s_list_pods(namespace=alert.namespace, limit=30)
+                pods = await self.tb.k8s_list_pods(namespace=alert.namespace, limit=60)
+                # 只保留告警对象自己的 Pod：整份 Pod 列表会把模型带跑（14B 实测挑错对象）
+                target = alert.labels.get("pod", "")
+                inst_ip = (alert.labels.get("instance") or "").split(":")[0]
+                if target:
+                    keep = [p for p in pods if p["pod"] == target] or [p for p in pods if target in p["pod"]]
+                elif inst_ip:
+                    keep = [p for p in pods if p.get("pod_ip") == inst_ip]
+                else:
+                    keep = []
+                if keep:
+                    bundle.pods = keep[:3]
+                else:
+                    bundle.pods = pods[:5]
+                    bundle.notes.append(
+                        f"未精确匹配到 {target or inst_ip or '告警对象'} 的 Pod，以下为 {alert.namespace} 内的样本，不作为结论主体"
+                    )
             except Exception as exc:  # noqa: BLE001
                 bundle.unavailable.append(f"k8s-pods: {exc}")
 
         async def change_task():
+            # 只有发布类告警才注入全量变更；其他告警只留「同命名空间」的发布记录。
+            # 否则模型很容易把无关应用的同步成功记录当成告警主体（14B 实测踩过）。
+            name = (alert.alertname or "").upper()
+            release_like = any(k in name for k in ("SYNC", "DEPLOY", "RELEASE", "ROLLOUT", "APPLICATION"))
             try:
                 apps = await self.tb.argocd_app_status(app="")
-                for a in apps[:5]:
-                    if a.get("finished_at"):
-                        bundle.changes.append(
-                            ChangeItem(
-                                source="argocd",
-                                ts=a.get("finished_at", "")[:19],
-                                title=f"{a['app']} {a.get('operation') or ''} {a.get('sync')}",
-                                detail=f"revision={a.get('revision')} health={a.get('health')}",
-                            )
+                kept = 0
+                for a in apps:
+                    if not release_like and alert.namespace and a.get("dest") != alert.namespace:
+                        continue
+                    if not a.get("finished_at"):
+                        continue
+                    bundle.changes.append(
+                        ChangeItem(
+                            source="argocd",
+                            ts=a.get("finished_at", "")[:19],
+                            title=f"{a['app']} {a.get('operation') or ''} {a.get('sync')}",
+                            detail=f"revision={a.get('revision')} health={a.get('health')} dest={a.get('dest') or '-'}",
                         )
+                    )
+                    kept += 1
+                    if kept >= 5:
+                        break
+                if kept == 0:
+                    bundle.unavailable.append(
+                        f"argocd: 最近无与 {alert.namespace or '该对象'} 关联的发布记录（无关应用已过滤）"
+                    )
             except Exception as exc:  # noqa: BLE001
                 bundle.unavailable.append(f"argocd: {exc}")
             if not self.cfg.gitlab_token:

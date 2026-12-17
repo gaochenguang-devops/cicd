@@ -34,10 +34,10 @@ jenkins:
 
 llm:
   base_url: http://127.0.0.1:11434/v1
-  model: qwen2.5:7b-instruct
-  timeout: 75
+  model: qwen2.5:14b-instruct
+  timeout: 300
   temperature: 0.1
-  max_tokens: 900
+  max_tokens: 1200
   min_confidence: 0.60
   enabled: true
 
