@@ -226,11 +226,11 @@ RULES: list[Rule] = [
     ),
     Rule(
         id="cert-expiry",
-        pattern=r"(TLSCert.*|CertificateExpir.*|KubeClientCertificate.*)",
+        pattern=r"(TLSCert.*|CertificateExpir.*|KubeClientCertificate.*|IstioCertExpiring.*)",
         priority=60,
         category="入口与安全/证书",
         risk=RiskLevel.P1,
-        summary="证书 {cn} 触发 {alertname}，到期后所有使用该证书的域名会握手失败。",
+        summary="证书类告警 {alertname}：到期后所有使用该证书的域名会握手失败。",
         causes=["内部 CA 通配符证书未续期", "Secret 未更新（加载的仍是旧证书）", "kubeadm 客户端证书过期", "时间漂移"],
         checks=[
             "openssl s_client -connect <域名>:443 -servername <域名> 2>/dev/null | openssl x509 -noout -dates",
@@ -239,6 +239,30 @@ RULES: list[Rule] = [
         ],
         actions=["cert-manager 场景修 Certificate 资源让其自续", "手工场景重签后 replace secret", "续期后 curl -vk 确认 notAfter"],
         promql=[{"name": "剩余秒数", "query": 'probe_ssl_earliest_cert_expiry{instance="{instance}"} - time()'}],
+    ),
+    Rule(
+        id="istio-cert-rotate",
+        pattern=r"(IstioCertRotat.*|IstioCertRotation.*)",
+        priority=85,
+        category="服务网格/证书轮换",
+        risk=RiskLevel.P2,
+        summary="istiod 证书轮换停滞：{alertname}。Istio 内部 CA 证书没能按时续期/下发，网格内 mTLS 与 sidecar 启动会逐步受影响。",
+        causes=[
+            "istiod 无法写 istio-ca-secret（RBAC 变更 / 集群只读）",
+            "istiod 与 kube-apiserver 连接异常，secret 更新失败",
+            "系统时钟漂移导致证书被判为未到轮换窗口或已过期",
+            "自签 CA 被手工替换后 istiod 未重启",
+        ],
+        checks=[
+            "kubectl -n istio-system get secret istio-ca-secret -o jsonpath='{.metadata.creationTimestamp}'",
+            "kubectl -n istio-system logs deploy/istiod --tail=100 | grep -i -E 'cert|rotate|ca '",
+            "kubectl -n istio-system get pod -l app=istiod",
+        ],
+        actions=[
+            "先看 istiod 日志里 rotator 的报错（权限/连接/时钟）",
+            "确认 istio-ca-secret 的更新时间是否停在几天前",
+            "修好后重启 istiod 触发一次轮换，再用 istioctl proxy-config secret 验证 sidecar 拿到新证书",
+        ],
     ),
     Rule(
         id="alertmanager-self",

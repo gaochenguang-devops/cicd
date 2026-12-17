@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import get_settings  # noqa: E402
 from app.core.rules import RuleEngine  # noqa: E402
+from app.core.state import TransientDetector  # noqa: E402
 from app.llm.client import parse_json_object, to_verdict  # noqa: E402
 from app.models import Alert, FeedbackIn, RiskLevel, TriageResult  # noqa: E402
 from app.rag.knowledge import KnowledgeBase, tokenize  # noqa: E402
@@ -78,6 +79,44 @@ class TestRules(unittest.TestCase):
         self.assertFalse(v.matched)
         self.assertEqual(v.rule_id, "default")
         self.assertLessEqual(v.confidence, 0.5)
+
+    def test_istio_cert_expiring(self):
+        v = self.engine.match(make_alert(alertname="IstioCertExpiringSoon", severity="critical"))
+        self.assertEqual(v.rule_id, "cert-expiry")
+        self.assertEqual(v.risk, RiskLevel.P1)
+
+    def test_istio_cert_rotate_stalled(self):
+        v = self.engine.match(make_alert(alertname="IstioCertRotateStalled", severity="warning"))
+        self.assertEqual(v.rule_id, "istio-cert-rotate")
+        self.assertEqual(v.risk, RiskLevel.P2)
+
+
+class TestTransient(unittest.TestCase):
+    """瞬态过滤：AM 旁路 group_wait 只有 10s，首次投递 duration 天生十几秒。
+
+    所以 critical 必须永远免压，阈值 <=0 时必须整体关闭 —— 两条都是踩过的坑。
+    """
+
+    def _alert(self, sev: str, age_sec: int) -> Alert:
+        from datetime import datetime, timedelta, timezone
+        st = (datetime.now(timezone.utc) - timedelta(seconds=age_sec)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        return Alert(labels={"alertname": "AppErrorRateHigh", "severity": sev}, startsAt=st)
+
+    def test_critical_never_transient(self):
+        d = TransientDetector(60)
+        ok, dur = d.is_transient(self._alert("critical", 14))
+        self.assertFalse(ok)
+        self.assertIsNotNone(dur)
+
+    def test_warning_short_is_transient(self):
+        d = TransientDetector(60)
+        ok, _ = d.is_transient(self._alert("warning", 14))
+        self.assertTrue(ok)
+
+    def test_zero_threshold_disables(self):
+        d = TransientDetector(0)
+        self.assertFalse(d.is_transient(self._alert("warning", 5))[0])
+        self.assertFalse(d.is_transient(self._alert("critical", 5))[0])
 
 
 class TestLlmParsing(unittest.TestCase):

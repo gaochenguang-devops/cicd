@@ -44,7 +44,11 @@ llm:
 dedup_ttl: 3600
 flap_window: 1800
 flap_threshold: 3
-transient_sec: 60
+# 瞬态过滤阈值（秒）。0 = 关闭。
+# 2026-12-17 调整：AM 旁路 route 的 group_wait 只有 10s，首次投递过来的 duration
+# 天生十几秒，60 会把每条首次告警都判成瞬态（实测吞掉了 BlackboxExporterDown）。
+# 关掉后重复上报仍由 dedup_ttl + cooldown_sec 兜住；critical 在代码里永远免瞬态。
+transient_sec: 0
 cooldown_sec: 600
 aggregate_window: 300
 root_window_sec: 600

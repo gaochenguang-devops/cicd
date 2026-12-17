@@ -141,7 +141,16 @@ class StateStore:
 
 
 class TransientDetector:
-    """瞬态判断：告警持续时间太短，本身不构成需要人介入的事件。"""
+    """瞬态判断：告警持续时间太短，本身不构成需要人介入的事件。
+
+    两个必须知道的前提（2026-12-17 修正）：
+    1. 判定用的是「收到时的 duration = now - startsAt」，而 Alertmanager 的
+       旁路路由 group_wait 只有 10s，所以首次投递过来的告警 duration 天然只有
+       十几秒。阈值一旦高于 group_wait，等于把所有首次告警都判成瞬态 —— 实际
+       就漏掉了 BlackboxExporterDown 这类 critical。
+    2. 所以：critical 一律不按瞬态处理（漏报代价远大于省一次模型调用）；
+       阈值 <= 0 表示关闭该过滤器，重复上报交给 dedup + cooldown 兜。
+    """
 
     def __init__(self, threshold_sec: int):
         self.threshold = threshold_sec
@@ -151,6 +160,10 @@ class TransientDetector:
         if dur is None:
             # 没有 startsAt 时用「刚收到」保守判断，不直接当瞬态
             return False, None
+        if self.threshold <= 0:
+            return False, dur
+        if str(alert.severity).lower() == "critical":
+            return False, dur
         return dur < self.threshold, dur
 
 
