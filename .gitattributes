@@ -1,0 +1,26 @@
+# 统一换行符：Linux 上有意义的文本必须 LF，否则 "bad interpreter: ^M" / systemd 解析失败
+/.gitattributes text eol=lf
+*.sh        text eol=lf
+*.py        text eol=lf
+*.service   text eol=lf
+*.conf      text eol=lf
+*.yaml      text eol=lf
+*.yml       text eol=lf
+*.j2        text eol=lf
+*.md        text eol=lf
+Dockerfile* text eol=lf
+*.ps1       text eol=crlf
+*.psm1      text eol=crlf
+
+# 二进制：不要动
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz  binary
+*.jar binary
+*.class binary
+*.exe binary
+*.dll binary
