@@ -1,71 +1,82 @@
-# alert-triage · 告警研判服务
+# alert-triage — 告警研判服务
 
-接 Alertmanager webhook，用**规则 skill + 本地 Ollama + Prometheus 上下文**给告警做结构化研判：
-这条告警是真问题还是噪声、大概什么原因、下一步查什么、该给几级。
+Alertmanager 的**旁路研判**：告警进来自动取证、按硬规则给结论，再让本地大模型补根因与处置建议，
+四道护栏复核后分级推钉钉。只读集群，不改业务、不执行修复。
 
-跑在 Windows 宿主（`192.168.200.1:8095`），因为 Ollama 也在这台机器上，研判不跨网、不占 K8s 资源。
+- 接入：AM `route.routes` 第一条 `receiver: triage-local`（`continue: true`），不影响原通知
+- 监听：`0.0.0.0:8095`（AM Pod 通过宿主 `192.168.200.1:8095` 访问）
+- 设计文档：`docs/40-可观测/alertmanager/07-配置/告警研判服务.md`
+- 使用文档：`docs/40-可观测/alertmanager/03-使用/告警研判服务-使用.md`
 
-```
-Alertmanager(ns monitoring)
-   │  route: triage-local (continue: true，旁路，不影响钉钉)
-   ▼
-alert-triage (:8095, Python 标准库 + PyYAML)
-   ├─ skills/*.yaml       规则层：确定性结论（零延迟、可回归）
-   ├─ Prometheus API      上下文层：把告警相关指标查出来当证据
-   ├─ Ollama :11434       模型层：可选，润色摘要/补根因，失败自动降级
-   └─ SQLite + JSONL     落库，GET /api/alerts 查询
+## 结构
+
+```text
+app/
+  main.py           FastAPI 装配 / 路由 / 鉴权 / /metrics
+  config.py         pydantic-settings（settings.yaml 默认值 + .env 覆盖）
+  models.py         数据模型（Alert / ContextBundle / RuleVerdict / LLMVerdict / TriageResult）
+  core/pipeline.py  编排：指纹去重 → 规则 → 取证 → RAG → 模型 → 护栏 → 推送
+  core/rules.py     10 条硬规则（确定性）
+  core/state.py     Redis：claim / 抖动 / 聚合 / 冷却 / 审批（safe_state.py 为降级包装）
+  context/tools.py  11 个工具 + 五路并发取证
+  llm/              OpenAI 兼容客户端 + 固定 Prompt（few-shot 已脱敏）
+  rag/knowledge.py  BM25-lite + bge-m3 向量混合检索
+  skills/loader.py  SKILL.md 解析、渐进披露、按告警选 skill
+  notify/dingtalk.py 分级渲染（P1 @all / P2 直推 / P3 聚合）
+  storage/db.py     SQLite WAL（alerts / events / feedback）
+tools/tools.json    工具注册表（9 只读 + 2 高危需审批）
+skills/             3 个 SKILL.md + references/
+knowledge/          12 条知识切片
+config/settings.yaml
+scripts/            50-start / 52-sync-skills / selftest / probe / smoke
+tests/test_core.py  19 用例
 ```
 
 ## 快速开始
 
 ```powershell
 cd apps\alert-triage
-
-# 1) 启动（后台），自动装 PyYAML、加防火墙规则
-pwsh scripts\50-start.ps1 -Background
-
-# 2) 健康检查：skills / prometheus / ollama 三项都要 ok
-curl.exe -s http://127.0.0.1:8095/healthz
-
-# 3) 自测：4 条典型告警走同步研判
-pwsh scripts\51-test-webhook.ps1
-
-# 4) 看历史研判
-curl.exe -s "http://127.0.0.1:8095/api/alerts?limit=5"
+python -m unittest discover -s tests         # 19 passed
+python scripts\probe.py                      # 8/8 OK
+pwsh scripts\50-start.ps1                    # 起服务（会先停旧进程）
+python -c "import httpx;print(httpx.get('http://127.0.0.1:8095/healthz',trust_env=False).json())"
 ```
 
-## 目录
+跑一条不经过 AM 的自测告警（`--age-min` 要 >1，否则被瞬态过滤压掉）：
 
-| 路径 | 说明 |
-| --- | --- |
-| `app.py` | 全部逻辑：HTTP、skill 引擎、Prometheus 客户端、Ollama、SQLite |
-| `config.yaml` | 监听、Prometheus 认证、模型、去重/抑制窗口、存储 |
-| `skills/*.yaml` | 研判规则，改完 `POST /api/skills/reload` 或等下次请求自动热加载 |
-| `scripts/50-start.ps1` | 启动（前台/后台），自动依赖与防火墙 |
-| `scripts/51-test-webhook.ps1` | 4 条模拟告警自测 |
-| `data/triage.db` | SQLite，`alerts` 表 |
-| `data/triage.jsonl` | 逐条追加的研判结果，便于 grep / 采集 |
+```powershell
+python scripts\selftest.py --namespace monitoring --pod prometheus-0 --instance 10.244.150.244:15020 --age-min 22
+```
 
-## 接口
+接口冒烟（去重 / resolved / 反馈 / 审批门 / metrics）：
+
+```powershell
+python scripts\smoke.py
+```
+
+## API
 
 | 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| POST | `/webhook/alertmanager` | Alertmanager v4 payload，立即 202，异步入队 |
-| POST | `/api/triage` | 同步研判（单条 alert 或 AM payload），直接返回结论 |
-| GET | `/api/alerts?limit=&alertname=&namespace=` | 历史研判 |
-| GET | `/api/alerts/{id}` | 单条详情 |
-| GET | `/api/skills` | 已加载 skill 列表 |
-| POST | `/api/skills/reload` | 重新加载 skills |
-| GET | `/healthz` | 自身 + Prometheus + Ollama 连通性 |
-| GET | `/metrics` | Prometheus 文本指标 |
-
-配置了 `server.token` 时，需带 `?token=xxx` 或 `Authorization: Bearer xxx`。
-
-## 新增一条 skill
-
-拷 `skills/target-down.yaml` 改 `match` 与文案即可，字段说明见
-`docs/40-可观测/alertmanager/07-配置/告警研判服务.md`。
+|---|---|---|
+| POST | `/webhook/alertmanager` | AM webhook（永远 202，内部兜底） |
+| POST | `/api/triage` | 手工提交一条告警 |
+| GET | `/api/alerts?limit=` / `/api/alerts/{fp}` / `/api/recent` | 结论查询 |
+| GET | `/api/stats` | Redis 计数与降噪命中 |
+| GET | `/api/skills` `/api/skills/{name}` | 已加载 skill |
+| GET | `/api/tools` / POST `/api/tools/{name}?approval=` | 工具列表 / 调用（高危需审批） |
+| POST | `/api/approvals` / GET `/api/approvals/{id}` | 审批单 |
+| POST | `/api/feedback` / GET `/api/feedback/stats` `/api/feedback/samples` | 反馈闭环 |
+| GET | `/healthz` · `/metrics` · `/docs` | 健康 / Prometheus 指标 / OpenAPI |
 
 ## 依赖
 
-Python 3.9+、PyYAML（`requirements.txt`）。其余全部标准库，不需要 FastAPI/Flask。
+- Redis：`manifests/monitoring/44-redis-triage.yaml`（NodePort 30379，PVC 1Gi）
+- K8s 只读身份：`manifests/monitoring/45-triage-rbac.yaml`（SA `monitoring/triage-reader`）
+- 凭据只放仓库根 `.env`（`TRIAGE_REDIS_PASS` / `PROM_PASSWORD` / `ARGOCD_ADMIN_PASS` / `DINGTALK_*`）
+- 运行时数据 `data/`、`logs/`、`.secrets/` 不入库
+
+## 限制
+
+- 7B 模型偶发把邻居 Pod 当日志主角，靠护栏 ④ 拦截并回落规则；追求准确可换 `qwen2.5:14b-instruct`（慢 1–2 min/条）
+- GitLab / Jenkins 变更源无 token，结论里标 `unavailable`
+- SQLite 单实例；多副本需换 Postgres

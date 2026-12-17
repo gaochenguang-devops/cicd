@@ -1,0 +1,154 @@
+{
+  "version": "1.0.0",
+  "description": "告警研判服务的工具注册表。格式遵循 OpenAI function calling，risk 决定是否需要人工审批。",
+  "tools": [
+    {
+      "name": "prometheus_query_range",
+      "description": "在指定时间窗内查询 Prometheus 指标区间数据，返回趋势(rise/falling/flat/spike)与尾部点。用于判断指标是突刺、单调上涨还是已恢复。",
+      "risk": "read",
+      "requires_approval": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {"type": "string", "description": "PromQL 表达式"},
+          "minutes": {"type": "integer", "description": "回看分钟数，默认 30", "default": 30},
+          "step": {"type": "string", "description": "步长，如 60s", "default": "60s"},
+          "name": {"type": "string", "description": "该指标的可读名称，用于展示"}
+        },
+        "required": ["query"]
+      }
+    },
+    {
+      "name": "prometheus_query",
+      "description": "即时查询 Prometheus 当前值，用于确认此刻状态（如 up、副本数、使用率）。",
+      "risk": "read",
+      "requires_approval": false,
+      "parameters": {
+        "type": "object",
+        "properties": {"query": {"type": "string", "description": "PromQL 表达式"}},
+        "required": ["query"]
+      }
+    },
+    {
+      "name": "k8s_list_events",
+      "description": "列出命名空间内最近的事件（按时间倒序），可按对象名过滤。用于定位 OOMKilled、FailedMount、Unhealthy 等直接证据。",
+      "risk": "read",
+      "requires_approval": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "namespace": {"type": "string", "description": "命名空间，空表示全集群"},
+          "minutes": {"type": "integer", "description": "回看分钟数", "default": 30},
+          "involve": {"type": "string", "description": "对象名包含此字符串则保留，用于聚焦单个 Pod"},
+          "limit": {"type": "integer", "description": "最多返回条数", "default": 20}
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "k8s_describe_object",
+      "description": "读取单个 K8s 对象的期望状态与状态摘要（副本数、容器 ready/重启/上次退出原因、conditions）。等价于只读版 describe。",
+      "risk": "read",
+      "requires_approval": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "kind": {"type": "string", "enum": ["pod", "deployment", "statefulset", "daemonset", "service", "endpoints"]},
+          "namespace": {"type": "string"},
+          "name": {"type": "string"}
+        },
+        "required": ["kind", "namespace", "name"]
+      }
+    },
+    {
+      "name": "k8s_list_pods",
+      "description": "列 Pod 状态、节点、重启次数，可按 label 过滤。用于判断是否单 Pod 异常还是整批异常。",
+      "risk": "inspect",
+      "requires_approval": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "namespace": {"type": "string"},
+          "label": {"type": "string", "description": "labelSelector，如 app=api"},
+          "limit": {"type": "integer", "default": 20}
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "elk_search_logs",
+      "description": "在 Elasticsearch 日志索引中按关键字与时间窗检索日志，返回时间、Pod、级别与消息。用于拿到报错原文。",
+      "risk": "read",
+      "requires_approval": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {"type": "string", "description": "query_string 语法，如 kubernetes.pod.name:\"api-xxx\" and error"},
+          "namespace": {"type": "string"},
+          "minutes": {"type": "integer", "default": 30},
+          "size": {"type": "integer", "default": 20}
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "argocd_app_status",
+      "description": "查询 ArgoCD 应用同步/健康状态与最近一次操作时间，用于关联最近变更。",
+      "risk": "read",
+      "requires_approval": false,
+      "parameters": {
+        "type": "object",
+        "properties": {"app": {"type": "string", "description": "应用名，空表示全部"}},
+        "required": []
+      }
+    },
+    {
+      "name": "gitlab_recent_commits",
+      "description": "查询 GitLab 最近提交，用于关联代码变更与故障时间点。",
+      "risk": "read",
+      "requires_approval": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "project": {"type": "string", "description": "项目 API 地址或留空列项目"},
+          "minutes": {"type": "integer", "default": 180},
+          "limit": {"type": "integer", "default": 10}
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "jenkins_recent_builds",
+      "description": "查询 Jenkins Job 最近构建结果，用于关联发布窗口。",
+      "risk": "read",
+      "requires_approval": false,
+      "parameters": {
+        "type": "object",
+        "properties": {"job": {"type": "string"}, "limit": {"type": "integer", "default": 5}},
+        "required": ["job"]
+      }
+    },
+    {
+      "name": "k8s_delete_pod",
+      "description": "删除指定 Pod（触发重建）。高危：会中断该 Pod 上的连接，必须人工审批。",
+      "risk": "write",
+      "requires_approval": true,
+      "parameters": {
+        "type": "object",
+        "properties": {"namespace": {"type": "string"}, "pod": {"type": "string"}},
+        "required": ["namespace", "pod"]
+      }
+    },
+    {
+      "name": "k8s_rollout_restart",
+      "description": "滚动重启 Deployment。高危：会触发全量 Pod 重建，必须人工审批。",
+      "risk": "write",
+      "requires_approval": true,
+      "parameters": {
+        "type": "object",
+        "properties": {"namespace": {"type": "string"}, "deployment": {"type": "string"}},
+        "required": ["namespace", "deployment"]
+      }
+    }
+  ]
+}

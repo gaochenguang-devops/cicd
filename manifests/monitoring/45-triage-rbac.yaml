@@ -1,0 +1,41 @@
+# 告警研判服务的集群只读身份：只取研判需要的观测数据（事件/工作负载/PVC），不给 secrets、不给写权限。
+# 服务跑在 Windows 宿主，拿 token + CA 走 K8s API（https://192.168.200.12:6443），不依赖本地 kubectl。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: triage-reader
+  namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: triage-reader
+rules:
+  - apiGroups: [""]
+    resources: [pods, events, nodes, services, endpoints, persistentvolumeclaims, namespaces, configmaps]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: triage-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: triage-reader
+subjects:
+  - kind: ServiceAccount
+    name: triage-reader
+    namespace: monitoring

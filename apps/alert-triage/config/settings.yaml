@@ -1,0 +1,59 @@
+# 告警研判服务默认配置（非敏感）
+# 敏感口令一律放仓库根 .env，用 TRIAGE_<KEY> 覆盖这里；环境变量优先级最高。
+host: 0.0.0.0
+port: 8095
+log_level: INFO
+
+redis:
+  host: 192.168.200.12
+  port: 30379
+  db: 0
+  prefix: "triage:"
+
+prom:
+  url: https://prometheus.corp.local
+  user: monitoring
+  verify_tls: false
+
+k8s:
+  api: https://192.168.200.12:6443
+
+elk:
+  url: http://192.168.200.12:30200
+  index: "k8s-logs-*"
+
+argocd:
+  url: https://argocd.corp.local
+  user: admin
+
+gitlab:
+  url: https://gitlab.corp.local
+
+jenkins:
+  url: https://jenkins.corp.local
+
+llm:
+  base_url: http://127.0.0.1:11434/v1
+  model: qwen2.5:7b-instruct
+  timeout: 75
+  temperature: 0.1
+  max_tokens: 900
+  min_confidence: 0.60
+  enabled: true
+
+dedup_ttl: 3600
+flap_window: 1800
+flap_threshold: 3
+transient_sec: 60
+cooldown_sec: 600
+aggregate_window: 300
+root_window_sec: 600
+
+dingtalk:
+  enabled: true
+  p1_at_all: true
+
+rag_top_k: 4
+ctx_lookback_min: 30
+ctx_max_events: 20
+ctx_max_logs: 20

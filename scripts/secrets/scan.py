@@ -149,7 +149,7 @@ def variants(v):
 
 SKIP_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", ".idea", ".vscode",
-    ".tmp", "rendered", "dist", "target",
+    ".tmp", "rendered", "dist", "target", ".secrets",
 }
 
 
@@ -276,7 +276,7 @@ def variants_map_hit(line, env_map):
 
 # ---------- 匿名化（默认只写副本，原仓库一个字节都不动） ----------
 
-COPY_SKIP_DIRS = {".git", "rendered", ".tmp", "__pycache__", "node_modules", ".venv", ".idea", ".vscode"}
+COPY_SKIP_DIRS = {".git", "rendered", ".tmp", ".secrets", "__pycache__", "node_modules", ".venv", ".idea", ".vscode"}
 COPY_SKIP_FILES = {".env"}
 IP_RE = re.compile(r"\b(?:10|172|192)\.\d{1,3}\.\d{1,3}\.\d{1,3}\b")
 # 假地址统一用 198.51.100.0/24（RFC 5737 文档专用段），避免和真实 10.x 撞车
