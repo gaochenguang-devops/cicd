@@ -1,4 +1,4 @@
-# 启动告警研判服务（本机 Windows，宿主直跑）
+﻿# 启动告警研判服务（本机 Windows，宿主直跑）
 # 用法：pwsh -File scripts\50-start.ps1 [-Port 8095] [-Foreground]
 param(
     [int]$Port = 8095,
@@ -31,12 +31,20 @@ if ($Foreground) {
 }
 
 New-Item -ItemType Directory -Force -Path logs | Out-Null
-Start-Process -FilePath "python" `
-    -ArgumentList "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "$Port" `
-    -WorkingDirectory $root `
-    -RedirectStandardOutput "$root\logs\stdout.log" `
-    -RedirectStandardError "$root\logs\stderr.log" `
-    -WindowStyle Hidden
+
+# 用 .bat 承载重定向：python 的 stdout/stderr 指向文件句柄（由 cmd 打开），
+# 不继承本脚本的输出管道。直接 Start-Process -RedirectStandardOutput 在 PS 5.1 下会让
+# 调用方（管道/CI）一直等子进程句柄关闭，表现为"脚本卡住不返回"。
+$pyExe = (Get-Command python).Source
+$bat = Join-Path $env:TEMP ("triage-run-{0}.bat" -f $Port)
+$batLines = @(
+    '@echo off',
+    ('cd /d "{0}"' -f $root),
+    ('"{0}" -m uvicorn app.main:app --host 0.0.0.0 --port {1} >> "{2}" 2>> "{3}"' -f `
+        $pyExe, $Port, (Join-Path $root 'logs\stdout.log'), (Join-Path $root 'logs\stderr.log'))
+)
+Set-Content -Path $bat -Value $batLines -Encoding ASCII
+Start-Process -FilePath $bat -WorkingDirectory $root -WindowStyle Hidden | Out-Null
 
 Write-Host "[4/4] 等待就绪" -ForegroundColor Cyan
 for ($i = 1; $i -le 30; $i++) {

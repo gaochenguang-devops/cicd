@@ -41,7 +41,7 @@ Windows（当前环境）：
 cd apps\alert-triage
 python -m unittest discover -s tests         # 19 passed
 python scripts\probe.py                      # 8/8 OK
-pwsh scripts\50-start.ps1                    # 起服务（会先停旧进程）
+pwsh scripts\50-start.ps1                    # 起服务（会先停旧进程）；只有 PS5.1 时用 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\50-start.ps1
 python -c "import httpx;print(httpx.get('http://127.0.0.1:8095/healthz',trust_env=False).json())"
 ```
 

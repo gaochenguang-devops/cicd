@@ -1,4 +1,4 @@
-# 自测：构造 4 条典型告警，走同步研判接口，打印关键结论
+﻿# 自测：构造 4 条典型告警，走同步研判接口，打印关键结论
 # 用法：pwsh scripts\51-test-webhook.ps1 [-Base http://127.0.0.1:8095] [-Token xxx]
 param(
     [string]$Base = 'http://127.0.0.1:8095',

@@ -1,4 +1,4 @@
-# 从 GitHub 同步社区 Skill（SKILL.md 规范）
+﻿# 从 GitHub 同步社区 Skill（SKILL.md 规范）
 #
 # 默认只「列出远程仓库里有哪些 skill」，不动本地；要装就明确指定：
 #   pwsh -File scripts\52-sync-skills.ps1                     # 只列清单
