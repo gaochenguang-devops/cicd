@@ -28,7 +28,7 @@ tools/tools.json    工具注册表（9 只读 + 2 高危需审批）
 skills/             3 个 SKILL.md + references/
 knowledge/          12 条知识切片
 config/settings.yaml
-scripts/            50-start.sh/.ps1 / 52-sync-skills / install_skill / import_kb / selftest / probe / smoke
+scripts/            50-start.sh/.ps1 / 52-sync-skills / install_skill / import_kb / clear_state / selftest / probe / smoke
 deploy/             alert-triage.service（Linux systemd unit）
 tests/test_core.py  19 用例
 ```
