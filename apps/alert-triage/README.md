@@ -41,14 +41,16 @@ Windows（当前环境）：
 cd apps\alert-triage
 python -m unittest discover -s tests         # 19 passed
 python scripts\probe.py                      # 8/8 OK
-pwsh scripts\50-start.ps1                    # 起服务（会先停旧进程）；只有 PS5.1 时用 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\50-start.ps1
+.\scripts\50-start.ps1 start                  # 起服务（会先停旧进程）
+# 起 / 停 / 重启 / 看状态，四个动作一个脚本；只有 PS5.1 时用 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\50-start.ps1 <动作>
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\50-start.ps1 status
 python -c "import httpx;print(httpx.get('http://127.0.0.1:8095/healthz',trust_env=False).json())"
 ```
 
 Linux：
 
 ```bash
-cd /opt/alert-triage
+cd /opt/cicd/apps/alert-triage
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 chmod +x scripts/50-start.sh
 ./scripts/50-start.sh              # 后台起（nohup+setsid，PID 写 logs/app.pid，自动等 healthz）
