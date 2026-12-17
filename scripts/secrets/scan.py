@@ -148,8 +148,8 @@ def variants(v):
 
 
 SKIP_DIRS = {
-    ".git", "node_modules", "__pycache__", ".venv", ".idea", ".vscode",
-    ".tmp", "rendered", "dist", "target", ".secrets",
+    ".git", "node_modules", "__pycache__", ".venv", ".env", "site-packages",
+    ".idea", ".vscode", ".tmp", "rendered", "dist", "target", ".secrets",
 }
 
 
